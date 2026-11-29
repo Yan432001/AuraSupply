@@ -398,48 +398,7 @@ export default function TelegramMiniAppModal({
               </div>
             </div>
           </Card>
-        ) : (
-          <Card
-            style={{
-              borderRadius: 20,
-              background: 'linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%)',
-              border: '1px solid #bae6fd',
-              marginBottom: 20,
-            }}
-            styles={{ body: { padding: 14 } }}
-          >
-            <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
-              <Avatar
-                size={64}
-                src={targetShop?.logo}
-                style={{
-                  background: '#2481cc',
-                  fontWeight: 800,
-                  fontSize: 20,
-                  boxShadow: '0 4px 12px rgba(36, 129, 204, 0.3)',
-                }}
-              >
-                {targetShop?.logoText || targetShop?.name?.slice(0, 2) || 'AS'}
-              </Avatar>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
-                  <Tag color="blue" style={{ borderRadius: 999, fontWeight: 700, margin: 0, fontSize: 10 }}>
-                    {t('telegram_shop', 'TELEGRAM SHOP')}
-                  </Tag>
-                  <span style={{ fontSize: 11, color: '#64748b' }}>
-                    <StarFilled style={{ color: '#f59e0b' }} /> {targetShop?.rating || 4.9}
-                  </span>
-                </div>
-                <div style={{ fontSize: 16, fontWeight: 800, color: '#0f172a', lineHeight: 1.2 }}>
-                  {targetShop?.name}
-                </div>
-                <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                  {t('direct_orders_dispatched_to', 'Direct orders dispatched to')}: <strong>{targetGroup}</strong>
-                </div>
-              </div>
-            </div>
-          </Card>
-        )}
+        ) : null}
 
         {/* Primary Action & QR Code Section */}
         <Row gutter={[20, 20]} align="middle">

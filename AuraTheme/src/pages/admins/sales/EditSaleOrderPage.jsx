@@ -64,6 +64,7 @@ const EditSaleOrderPage = () => {
   const [customers, setCustomers] = useState([]);
   const [billers, setBillers] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [units, setUnits] = useState([]);
   const [taxRates, setTaxRates] = useState([]);
 
   // Selected Warehouse
@@ -96,16 +97,17 @@ const EditSaleOrderPage = () => {
       setLoadingOrder(true);
       // Fetch metadata options
       const metaRes = await axios.get(`${API_BASE}/meta/options`);
-      if (metaRes.data?.success && metaRes.data?.data) {
+      if ((metaRes.data?.status || metaRes.data?.success) && metaRes.data?.data) {
         setCustomers(metaRes.data.data.customers || []);
         setBillers(metaRes.data.data.billers || []);
         setWarehouses(metaRes.data.data.warehouses || []);
+        setUnits(metaRes.data.data.units || []);
         setTaxRates(metaRes.data.data.taxRates || []);
       }
 
       // Fetch single sales order
       const orderRes = await axios.get(`${API_BASE}/${id}`);
-      if (orderRes.data?.success && orderRes.data?.data) {
+      if ((orderRes.data?.status || orderRes.data?.success) && orderRes.data?.data) {
         const order = orderRes.data.data;
 
         setSelectedWarehouseId(order.warehouse_id);
@@ -176,7 +178,7 @@ const EditSaleOrderPage = () => {
           warehouse_id: selectedWarehouseId || 1
         }
       });
-      if (res.data?.success && Array.isArray(res.data?.data)) {
+      if ((res.data?.status || res.data?.success) && Array.isArray(res.data?.data)) {
         setSuggestions(res.data.data);
       } else {
         setSuggestions([]);
@@ -208,10 +210,16 @@ const EditSaleOrderPage = () => {
         net_unit_price: Number(found.price) || 0,
         unit_price: Number(found.price) || 0,
         real_unit_price: Number(found.price) || 0,
+        base_unit_id: found.base_unit_id || found.unit_id || 1,
+        base_unit_price: Number(found.base_unit_price || found.price) || 0,
         quantity: 1,
         unit_quantity: 1,
         product_unit_id: found.unit_id || 1,
-        product_unit_code: found.unit_name || 'Unit',
+        unit_id: found.unit_id || 1,
+        product_unit_code: found.unit_name || found.unit_code || 'Unit',
+        unit_name: found.unit_name || found.unit_code || 'Unit',
+        units: found.units || [],
+        variants: found.variants || [],
         qoh: Number(found.qoh) || 0,
         item_discount: '0',
         item_tax: 0,
@@ -245,15 +253,22 @@ const EditSaleOrderPage = () => {
   const handleSaveEditedItem = (savedData) => {
     if (editingIndex < 0) return;
     const updated = [...formItems];
+    const nextPrice = Number(savedData.unit_price ?? savedData.real_unit_price ?? savedData.net_unit_price ?? updated[editingIndex].net_unit_price);
+    const nextQty = Number(savedData.unit_quantity ?? savedData.quantity ?? updated[editingIndex].quantity);
     updated[editingIndex] = {
       ...updated[editingIndex],
       ...savedData,
-      quantity: Number(savedData.quantity) || updated[editingIndex].quantity,
-      net_unit_price: Number(savedData.net_unit_cost || savedData.net_unit_price) || updated[editingIndex].net_unit_price,
-      item_discount: savedData.discount || updated[editingIndex].item_discount,
+      quantity: nextQty,
+      unit_quantity: nextQty,
+      net_unit_price: nextPrice,
+      unit_price: nextPrice,
+      real_unit_price: nextPrice,
+      item_discount: savedData.discount !== undefined ? String(savedData.discount) : updated[editingIndex].item_discount,
       expiry: savedData.expiry || updated[editingIndex].expiry,
       product_unit_id: savedData.product_unit_id || updated[editingIndex].product_unit_id,
-      product_unit_code: savedData.product_unit_code || updated[editingIndex].product_unit_code,
+      unit_id: savedData.product_unit_id || updated[editingIndex].unit_id,
+      product_unit_code: savedData.product_unit_code || savedData.unit_name || updated[editingIndex].product_unit_code,
+      unit_name: savedData.unit_name || savedData.product_unit_code || updated[editingIndex].unit_name,
       description: savedData.description !== undefined ? savedData.description : updated[editingIndex].description
     };
     setFormItems(updated);
@@ -365,13 +380,18 @@ const EditSaleOrderPage = () => {
       };
 
       const res = await axios.put(`${API_BASE}/${id}`, payload);
-      if (res.data?.success) {
+      if (res.data?.status || res.data?.success) {
         message.success(t('sale_order_updated_success', 'Sales order updated successfully!'));
         navigate('/admins/sales/orders');
       } else {
         message.error(res.data?.message || t('failed_update_sale_order', 'Failed to update sales order'));
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       console.error('Error updating sales order:', err);
       message.error(err.response?.data?.message || t('error_saving_sale_order', 'Error saving sales order'));
     } finally {
@@ -921,10 +941,13 @@ const EditSaleOrderPage = () => {
       {/* BPAS Item Edit Modal */}
       {editingItem && (
         <BpasItemEditModal
-          visible={editModalVisible}
+          open={editModalVisible}
           item={editingItem}
-          onCancel={() => setEditModalVisible(false)}
+          onClose={() => setEditModalVisible(false)}
           onSave={handleSaveEditedItem}
+          units={units}
+          taxRates={taxRates}
+          mode="sales"
         />
       )}
     </div>

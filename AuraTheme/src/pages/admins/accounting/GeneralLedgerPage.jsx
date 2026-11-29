@@ -27,6 +27,8 @@ import {
 import dayjs from 'dayjs';
 import axios from 'axios';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -40,6 +42,7 @@ const GeneralLedgerPage = ({ defaultAccountCode }) => {
   const [dateRange, setDateRange] = useState([dayjs().startOf('year'), dayjs()]);
   const [tranType, setTranType] = useState(null);
   const [ledgerData, setLedgerData] = useState(null);
+  const ledgerSelection = useTableBulkSelection({ dataSource: ledgerData?.transactions || [], rowKey: 'tran_id' });
 
   // Load account list
   useEffect(() => {
@@ -260,10 +263,18 @@ const GeneralLedgerPage = ({ defaultAccountCode }) => {
 
       {/* Ledger Table */}
       <Card bordered={false} style={{ borderRadius: 10 }}>
+        <ListBulkActionsBar
+          selectedCount={ledgerSelection.selectedCount}
+          totalCount={(ledgerData?.transactions || []).length}
+          itemLabel="ledger transactions"
+          onExportSelected={() => ledgerSelection.exportSelected({ columns, fileName: `aura_ledger_${selectedAccountCode || 'all'}` })}
+          onClear={ledgerSelection.clearSelection}
+        />
         <Table
           dataSource={ledgerData?.transactions || []}
           columns={columns}
           rowKey="tran_id"
+          rowSelection={ledgerSelection.rowSelection}
           loading={loading}
           pagination={false}
           size="middle"

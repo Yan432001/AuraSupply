@@ -3,6 +3,7 @@ const { sendOrderToShopGroup, retryOrderNotification } = require('../../services
 const telegramStoreConfigService = require('../../services/telegramStoreConfig.service');
 const { validateTelegramInitData } = require('../../services/crypto.service');
 const { db } = require('../../config/utill/helper');
+const { isTelegramModuleActive } = require('../admin/adminModules.controller');
 
 // In-memory sequential order counter starting at 123 so the first generated order is ORD-000123
 let orderCounter = 122;
@@ -542,7 +543,7 @@ const OrderController = {
 
       if (!store) {
         const [rows] = await db.query(
-          "SELECT id, name, company, slug, phone, email, address, logo, telegram_chat_id FROM aura_companies WHERE (group_id IS NULL OR group_id = 0) AND group_name = 'biller' AND (slug = ? OR id = ? OR store_slug = ?) LIMIT 1",
+          "SELECT id, name, company, slug, phone, email, address, logo, telegram_chat_id, COALESCE(telegram_enabled, 1) AS telegram_enabled FROM aura_companies WHERE (group_id IS NULL OR group_id = 0) AND group_name = 'biller' AND (slug = ? OR id = ? OR store_slug = ?) LIMIT 1",
           [storeSlug, isNaN(storeSlug) ? 0 : Number(storeSlug), storeSlug]
         );
         store = rows[0] || null;
@@ -550,6 +551,14 @@ const OrderController = {
 
       if (!store) {
         return res.status(404).json({ status: false, message: 'Store not found' });
+      }
+
+      const telegramActive = await isTelegramModuleActive();
+      if (!telegramActive) {
+        return res.status(403).json({ status: false, message: 'Telegram Mini App module is currently disabled.' });
+      }
+      if (Number(store.telegram_enabled) !== 1) {
+        return res.status(403).json({ status: false, message: 'Telegram Mini App is currently disabled for this store.' });
       }
 
       // Load THAT store's dedicated Telegram settings

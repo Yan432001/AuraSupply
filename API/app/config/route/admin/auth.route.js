@@ -4,6 +4,11 @@ const {
   login, 
   logout,
   activity,
+  getSessionPolicy,
+  updateSessionPolicy,
+  listSessions,
+  revokeSessionById,
+  logoutOtherSessions,
   token_key_login 
 } = require("../../../controller/admin/auth.controller");
 const adminAuthCtrl = require("../../../controller/admin/adminAuth.controller");
@@ -29,7 +34,17 @@ module.exports = (app) => {
   app.post("/api/admin/auth/change-password", verifyAdminSession, adminAuthCtrl.changePassword);
   app.put("/api/admin/auth/change-password", verifyAdminSession, adminAuthCtrl.changePassword);
 
-  // 4. Admin Session Refresh & Heartbeat Activity
+  // 4. Admin Session Refresh, Heartbeat Activity, Inactivity Policy & Session Management
   app.post("/api/admin/auth/refresh", adminAuthCtrl.refreshToken);
   app.post("/api/admin/auth/activity", verifyAdminSession, activity);
+
+  // Public read-only session inactivity policy (so login pages show current auto-logout policy)
+  app.get("/api/auth/session-policy", getSessionPolicy);
+  app.get("/api/admin/auth/session-policy", verifyAdminSession, getSessionPolicy);
+  app.put("/api/admin/auth/session-policy", verifyAdminSession, updateSessionPolicy);
+
+  // Active Sessions Listing & Remote Logout Session controls
+  app.get("/api/admin/auth/sessions", verifyAdminSession, listSessions);
+  app.delete("/api/admin/auth/sessions/:id", verifyAdminSession, revokeSessionById);
+  app.post("/api/admin/auth/sessions/logout-others", verifyAdminSession, logoutOtherSessions);
 };

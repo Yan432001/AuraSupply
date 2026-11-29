@@ -437,9 +437,9 @@ export default function BpasEditRewardsExchangePage({ onBack = null, onSuccess =
   }
 
   return (
-    <div style={{ padding: '20px', maxWidth: 1250, margin: '0 auto' }}>
+    <div style={{ width: '100%', minHeight: 'calc(100vh - 132px)', display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Header bar */}
-      <Card bordered={false} style={{ marginBottom: 16, borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
+      <Card bordered={false} style={{ marginBottom: 0, width: '100%', borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
         <Row justify="space-between" align="middle">
           <Col>
             <Space align="center" size={12}>
@@ -497,14 +497,19 @@ export default function BpasEditRewardsExchangePage({ onBack = null, onSuccess =
         />
       )}
 
-      <Form form={form} layout="vertical" onFinish={handleSubmit}>
-        <Row gutter={[16, 16]}>
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={handleSubmit}
+        style={{ width: '100%', flex: 1, display: 'flex', flexDirection: 'column' }}
+      >
+        <Row gutter={[16, 16]} style={{ flex: 1 }}>
           {/* Main Form Fields */}
-          <Col xs={24} lg={16}>
+          <Col xs={24} lg={16} xl={17} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <Card
               title={<Space><FileTextOutlined style={{ color: '#2563eb' }} /><span>Voucher Information</span></Space>}
               bordered={false}
-              style={{ borderRadius: 12, marginBottom: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}
+              style={{ borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}
             >
               <Row gutter={16}>
                 <Col xs={24} sm={12}>
@@ -613,7 +618,7 @@ export default function BpasEditRewardsExchangePage({ onBack = null, onSuccess =
             <Card
               title={<Space><GiftOutlined style={{ color: '#d97706' }} /><span>Exchange & Redemption Items</span></Space>}
               bordered={false}
-              style={{ borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}
+              style={{ borderRadius: 12, flex: 1, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}
             >
               {/* Product Search Bar */}
               <div style={{ marginBottom: 16 }}>
@@ -639,6 +644,8 @@ export default function BpasEditRewardsExchangePage({ onBack = null, onSuccess =
                 columns={itemColumns}
                 rowKey="key"
                 pagination={false}
+                scroll={{ x: 'max-content' }}
+                style={{ width: '100%' }}
                 locale={{ emptyText: 'No reward items added yet. Search above to add products.' }}
               />
 
@@ -660,13 +667,12 @@ export default function BpasEditRewardsExchangePage({ onBack = null, onSuccess =
           </Col>
 
           {/* Right Summary Sidebar */}
-          <Col xs={24} lg={8}>
+          <Col xs={24} lg={8} xl={7} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             {/* Customer Loyalty Profile Card */}
             <Card
               bordered={false}
               style={{
                 borderRadius: 12,
-                marginBottom: 16,
                 background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
                 border: '1px solid #fde68a',
                 boxShadow: '0 2px 8px rgba(0,0,0,0.03)'
@@ -723,7 +729,7 @@ export default function BpasEditRewardsExchangePage({ onBack = null, onSuccess =
             <Card
               title={<Space><CheckCircleOutlined style={{ color: '#10b981' }} /><span>Voucher Summary</span></Space>}
               bordered={false}
-              style={{ borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}
+              style={{ borderRadius: 12, flex: 1, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}
             >
               <Space direction="vertical" style={{ width: '100%' }} size={14}>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>

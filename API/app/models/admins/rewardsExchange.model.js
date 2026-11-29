@@ -1,4 +1,5 @@
 const db = require('../../config/dbPool');
+const StockLedger = require('../../services/stockLedger.service');
 
 function logError(context, err) {
   console.error(`[RewardsExchangeModel Error] [${context}]:`, err?.message || err);
@@ -575,48 +576,32 @@ class RewardsExchangeModel {
           0,
         ]);
 
-        // If completed, deduct stock and record stock movement
+        // If completed, deduct stock strictly via StockLedgerService (triggers update all summary tables)
         if (shouldApplyDeductions) {
-          // Warehouse stock
-          const [existingWh] = await conn.query('SELECT id FROM aura_warehouses_products WHERE product_id = ? AND warehouse_id = ? LIMIT 1', [prodId, warehouse_id]);
-          if (existingWh.length > 0) {
-            await conn.query('UPDATE aura_warehouses_products SET quantity = quantity - ? WHERE id = ?', [qty, existingWh[0].id]);
-          } else {
-            await conn.query('INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity) VALUES (?, ?, ?)', [prodId, warehouse_id, -qty]);
-          }
-
-          // Product total stock
-          await conn.query(`
-            UPDATE aura_products 
-            SET quantity = quantity - ? 
-            WHERE id = ?
-          `, [qty, prodId]);
-
-          // Stock movement audit
-          await conn.query(`
-            INSERT INTO aura_stock_movement (
-              date, reference_no, transaction, transaction_id,
-              warehouse_id, product_id, product_type, product_code, product_name,
-              real_unit_cost, quantity, unit_quantity,
-              unit_code, unit_id, user_id, actual_date
-            ) VALUES (?, ?, 'Reward', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `, [
+          await StockLedger.postStockOut(conn, {
             date,
-            finalRef,
-            exchangeId,
+            reference_no: finalRef,
+            transaction: StockLedger.TX.REWARD,
+            transaction_id: exchangeId,
             warehouse_id,
-            prodId,
-            item.product_type || 'standard',
-            prodCode,
-            prodName,
-            unitCost,
-            -qty,
-            -qty,
-            unitCode,
-            unitId,
-            user.id || 1,
-            new Date().toISOString().slice(0, 10),
-          ]);
+            biller_id: biller_id || null,
+            product_id: prodId,
+            product_type: item.product_type || 'standard',
+            product_code: prodCode,
+            product_name: prodName,
+            option_id: item.option_id || null,
+            rack_id: item.rack_id || null,
+            rack_code: item.rack_code || item.rack || null,
+            batch_no: item.batch_no || null,
+            expiry: item.expiry || null,
+            serial_no: item.serial_no || null,
+            unit_id: unitId || null,
+            unit_code: unitCode,
+            quantity: qty,
+            base_quantity: qty,
+            unit_cost: unitCost,
+            user_id: user.id || 1,
+          });
         }
       }
 
@@ -684,30 +669,8 @@ class RewardsExchangeModel {
           `, [prevPointsUsed, prevCustomerId]);
         }
 
-        // Restore previous inventory
-        for (const item of prevItems) {
-          const prodId = item.product_id || item.exchange_product_id;
-          const qty = parseFloat(item.quantity || item.exchange_quantity || 0);
-
-          const [existingWh] = await conn.query('SELECT id FROM aura_warehouses_products WHERE product_id = ? AND warehouse_id = ? LIMIT 1', [prodId, prevWarehouseId]);
-          if (existingWh.length > 0) {
-            await conn.query('UPDATE aura_warehouses_products SET quantity = quantity + ? WHERE id = ?', [qty, existingWh[0].id]);
-          } else {
-            await conn.query('INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity) VALUES (?, ?, ?)', [prodId, prevWarehouseId, qty]);
-          }
-
-          await conn.query(`
-            UPDATE aura_products 
-            SET quantity = quantity + ? 
-            WHERE id = ?
-          `, [qty, prodId]);
-        }
-
-        // Remove previous stock movement records
-        await conn.query(`
-          DELETE FROM aura_stock_movement 
-          WHERE transaction = 'Reward' AND transaction_id = ?
-        `, [id]);
+        // Revert previous stock movements via ledger (deleteStock trigger restores all balances deterministically)
+        await StockLedger.deleteTransactionMovements(conn, StockLedger.TX.REWARD, id);
       }
 
       // 4. Validate and prepare new payload
@@ -889,45 +852,32 @@ class RewardsExchangeModel {
           0,
         ]);
 
-        // Deduct inventory if completed
+        // Deduct inventory via StockLedgerService if completed
         if (shouldApplyDeductions) {
-          const [existingWh] = await conn.query('SELECT id FROM aura_warehouses_products WHERE product_id = ? AND warehouse_id = ? LIMIT 1', [prodId, warehouse_id]);
-          if (existingWh.length > 0) {
-            await conn.query('UPDATE aura_warehouses_products SET quantity = quantity - ? WHERE id = ?', [qty, existingWh[0].id]);
-          } else {
-            await conn.query('INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity) VALUES (?, ?, ?)', [prodId, warehouse_id, -qty]);
-          }
-
-          await conn.query(`
-            UPDATE aura_products 
-            SET quantity = quantity - ? 
-            WHERE id = ?
-          `, [qty, prodId]);
-
-          await conn.query(`
-            INSERT INTO aura_stock_movement (
-              date, reference_no, transaction, transaction_id,
-              warehouse_id, product_id, product_type, product_code, product_name,
-              real_unit_cost, quantity, unit_quantity,
-              unit_code, unit_id, user_id, actual_date
-            ) VALUES (?, ?, 'Reward', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `, [
+          await StockLedger.postStockOut(conn, {
             date,
             reference_no,
-            id,
+            transaction: StockLedger.TX.REWARD,
+            transaction_id: id,
             warehouse_id,
-            prodId,
-            item.product_type || 'standard',
-            prodCode,
-            prodName,
-            unitCost,
-            -qty,
-            -qty,
-            unitCode,
-            unitId,
-            user.id || 1,
-            new Date().toISOString().slice(0, 10),
-          ]);
+            biller_id: biller_id || null,
+            product_id: prodId,
+            product_type: item.product_type || 'standard',
+            product_code: prodCode,
+            product_name: prodName,
+            option_id: item.option_id || null,
+            rack_id: item.rack_id || null,
+            rack_code: item.rack_code || item.rack || null,
+            batch_no: item.batch_no || null,
+            expiry: item.expiry || null,
+            serial_no: item.serial_no || null,
+            unit_id: unitId || null,
+            unit_code: unitCode,
+            quantity: qty,
+            base_quantity: qty,
+            unit_cost: unitCost,
+            user_id: user.id || 1,
+          });
         }
       }
 
@@ -993,28 +943,8 @@ class RewardsExchangeModel {
           `, [prevPointsUsed, prevCustomerId]);
         }
 
-        for (const item of prevItems) {
-          const prodId = item.product_id || item.exchange_product_id;
-          const qty = parseFloat(item.quantity || item.exchange_quantity || 0);
-
-          const [existingWh] = await conn.query('SELECT id FROM aura_warehouses_products WHERE product_id = ? AND warehouse_id = ? LIMIT 1', [prodId, prevWarehouseId]);
-          if (existingWh.length > 0) {
-            await conn.query('UPDATE aura_warehouses_products SET quantity = quantity + ? WHERE id = ?', [qty, existingWh[0].id]);
-          } else {
-            await conn.query('INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity) VALUES (?, ?, ?)', [prodId, prevWarehouseId, qty]);
-          }
-
-          await conn.query(`
-            UPDATE aura_products 
-            SET quantity = quantity + ? 
-            WHERE id = ?
-          `, [qty, prodId]);
-        }
-
-        await conn.query(`
-          DELETE FROM aura_stock_movement 
-          WHERE transaction = 'Reward' AND transaction_id = ?
-        `, [id]);
+        // Revert stock movements via ledger (deleteStock trigger restores all balances deterministically)
+        await StockLedger.deleteTransactionMovements(conn, StockLedger.TX.REWARD, id);
       }
 
       // Delete items and header

@@ -15,7 +15,8 @@ const PosTodaySaleModal = ({
   themeMode,
   t,
 }) => {
-  const isDark = themeMode === 'dark';
+  // POS modals strictly run in clean default light theme
+  const isDark = false;
 
   const totalSales = parseFloat(todayData?.total_sales || todayData?.gross_revenue || 3826.1);
   const cashSales = parseFloat(todayData?.cash_sales || 2450.0);
@@ -34,49 +35,58 @@ const PosTodaySaleModal = ({
       open={visible}
       onCancel={onClose}
       footer={null}
-      width={560}
+      width="min(560px, 96vw)"
       centered
       destroyOnClose
-      style={{ borderRadius: 20, overflow: 'hidden' }}
-      styles={{ body: { padding: '24px 28px' } }}
+      className="pos-modal pos-responsive-modal"
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
-            Today's Sales Performance
+      <div className="pos-modal-header">
+        <div className="pos-modal-header-main">
+          <div
+            className="pos-modal-header-icon"
+            style={{ background: 'rgba(47, 111, 237, 0.12)', color: '#2F6FED' }}
+          >
+            <RiseOutlined />
           </div>
-          <div style={{ fontSize: 12, color: '#94a3b8' }}>
-            Telemetry for {new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+          <div style={{ minWidth: 0 }}>
+            <div className="pos-modal-header-title">
+              Today's Sales Performance
+            </div>
+            <div className="pos-modal-header-sub">
+              Telemetry for {new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+            </div>
           </div>
         </div>
 
-        <Button icon={<PrinterOutlined />} onClick={handlePrint} size="middle" style={{ borderRadius: 8 }}>
-          Print Report
-        </Button>
+        <div className="pos-modal-header-actions">
+          <Button icon={<PrinterOutlined />} onClick={handlePrint} size="middle" style={{ borderRadius: 10 }}>
+            Print Report
+          </Button>
+        </div>
       </div>
 
       {/* Top 3 Statistic Cards */}
-      <Row gutter={10} style={{ marginBottom: 16 }}>
-        <Col span={8}>
+      <Row gutter={[10, 10]} style={{ marginBottom: 16 }}>
+        <Col xs={24} sm={8}>
           <Card size="small" style={{ borderRadius: 12, textAlign: 'center', background: isDark ? '#1e293b' : '#eff6ff', borderColor: '#bfdbfe' }}>
             <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Total Revenue</div>
-            <div style={{ fontSize: 18, fontWeight: 900, color: '#2F6FED' }}>${totalSales.toFixed(2)}</div>
+            <div style={{ fontSize: 'clamp(16px, 1.8vw, 18px)', fontWeight: 900, color: '#2F6FED' }}>${totalSales.toFixed(2)}</div>
             <div style={{ fontSize: 10, color: '#94a3b8' }}>៛{(totalSales * khrExchangeRate).toLocaleString()}</div>
           </Card>
         </Col>
 
-        <Col span={8}>
+        <Col xs={12} sm={8}>
           <Card size="small" style={{ borderRadius: 12, textAlign: 'center', background: isDark ? '#1e293b' : '#f0fdf4', borderColor: '#bbf7d0' }}>
             <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Cash In Drawer</div>
-            <div style={{ fontSize: 18, fontWeight: 900, color: '#16a34a' }}>${netCash.toFixed(2)}</div>
+            <div style={{ fontSize: 'clamp(16px, 1.8vw, 18px)', fontWeight: 900, color: '#16a34a' }}>${netCash.toFixed(2)}</div>
             <div style={{ fontSize: 10, color: '#94a3b8' }}>Net after expenses</div>
           </Card>
         </Col>
 
-        <Col span={8}>
+        <Col xs={12} sm={8}>
           <Card size="small" style={{ borderRadius: 12, textAlign: 'center', background: isDark ? '#1e293b' : '#faf5ff', borderColor: '#e9d5ff' }}>
             <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Total Invoices</div>
-            <div style={{ fontSize: 18, fontWeight: 900, color: '#9333ea' }}>{totalOrders}</div>
+            <div style={{ fontSize: 'clamp(16px, 1.8vw, 18px)', fontWeight: 900, color: '#9333ea' }}>{totalOrders}</div>
             <div style={{ fontSize: 10, color: '#94a3b8' }}>Orders completed</div>
           </Card>
         </Col>

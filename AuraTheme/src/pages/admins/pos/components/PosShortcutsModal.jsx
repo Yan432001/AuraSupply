@@ -3,7 +3,8 @@ import { Modal, Button, Tag, Divider } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
 
 const PosShortcutsModal = ({ visible, onClose, themeMode, t }) => {
-  const isDark = themeMode === 'dark';
+  // POS modals strictly run in clean default light theme
+  const isDark = false;
 
   const shortcuts = [
     { key: 'F1', desc: 'Display Keyboard Shortcuts Cheatsheet' },
@@ -23,34 +24,26 @@ const PosShortcutsModal = ({ visible, onClose, themeMode, t }) => {
       open={visible}
       onCancel={onClose}
       footer={null}
-      width={520}
+      width="min(520px, 96vw)"
       centered
       destroyOnClose
-      style={{ borderRadius: 20, overflow: 'hidden' }}
-      styles={{ body: { padding: '24px 28px' } }}
+      className="pos-modal pos-responsive-modal"
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
-        <div
-          style={{
-            width: 40,
-            height: 40,
-            borderRadius: 10,
-            background: 'rgba(47, 111, 237, 0.1)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#2F6FED',
-            fontSize: 20,
-          }}
-        >
-          <QuestionCircleOutlined />
-        </div>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
-            POS Keyboard Shortcuts
+      <div className="pos-modal-header">
+        <div className="pos-modal-header-main">
+          <div
+            className="pos-modal-header-icon"
+            style={{ background: 'rgba(47, 111, 237, 0.1)', color: '#2F6FED' }}
+          >
+            <QuestionCircleOutlined />
           </div>
-          <div style={{ fontSize: 12, color: '#94a3b8' }}>
-            Speed up your sales checkout workflow with physical keyboard shortcuts
+          <div style={{ minWidth: 0 }}>
+            <div className="pos-modal-header-title">
+              POS Keyboard Shortcuts
+            </div>
+            <div className="pos-modal-header-sub">
+              Speed up your sales checkout workflow with physical keyboard shortcuts
+            </div>
           </div>
         </div>
       </div>
@@ -67,12 +60,14 @@ const PosShortcutsModal = ({ visible, onClose, themeMode, t }) => {
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
+              gap: 10,
+              flexWrap: 'wrap',
             }}
           >
-            <Tag color="blue" style={{ borderRadius: 6, fontWeight: 800, fontSize: 13, padding: '2px 8px', margin: 0 }}>
+            <Tag color="blue" style={{ borderRadius: 6, fontWeight: 800, fontSize: 12.5, padding: '2px 8px', margin: 0, flexShrink: 0 }}>
               {s.key}
             </Tag>
-            <span style={{ fontSize: 13, fontWeight: 600, color: isDark ? '#cbd5e1' : '#334155' }}>
+            <span style={{ fontSize: 'clamp(12px, 1vw, 13px)', fontWeight: 600, color: isDark ? '#cbd5e1' : '#334155', flex: '1 1 180px' }}>
               {s.desc}
             </span>
           </div>

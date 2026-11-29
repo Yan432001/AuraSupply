@@ -204,21 +204,21 @@ const AccountingDashboard = ({ onNavigateTab }) => {
           >
             <Row gutter={[16, 16]}>
               <Col span={8}>
-                <div style={{ background: '#f0fdf4', padding: '12px 16px', borderRadius: 8, borderLeft: '4px solid #16a34a' }}>
+                <div style={{ background: themeTokens.isDark ? 'rgba(22, 163, 74, 0.14)' : '#f0fdf4', padding: '12px 16px', borderRadius: 8, borderLeft: '4px solid #16a34a' }}>
                   <Text type="secondary" style={{ fontSize: 12 }}>{t('total_assets', 'Total Assets')}</Text>
                   <div style={{ fontSize: 18, fontWeight: 700, color: '#16a34a' }}>${(data?.assets || 0).toLocaleString()}</div>
                 </div>
               </Col>
               <Col span={8}>
-                <div style={{ background: '#fef2f2', padding: '12px 16px', borderRadius: 8, borderLeft: '4px solid #dc2626' }}>
+                <div style={{ background: themeTokens.isDark ? 'rgba(220, 38, 38, 0.14)' : '#fef2f2', padding: '12px 16px', borderRadius: 8, borderLeft: '4px solid #dc2626' }}>
                   <Text type="secondary" style={{ fontSize: 12 }}>{t('total_liabilities', 'Total Liabilities')}</Text>
-                  <div style={{ fontSize: 18, fontWeight: 700, color: '#dc2626' }}>${(data?.liabilities || 0).toLocaleString()}</div>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: '#ef4444' }}>${(data?.liabilities || 0).toLocaleString()}</div>
                 </div>
               </Col>
               <Col span={8}>
-                <div style={{ background: '#eff6ff', padding: '12px 16px', borderRadius: 8, borderLeft: '4px solid #2563eb' }}>
+                <div style={{ background: themeTokens.isDark ? 'rgba(37, 99, 235, 0.14)' : '#eff6ff', padding: '12px 16px', borderRadius: 8, borderLeft: '4px solid #2563eb' }}>
                   <Text type="secondary" style={{ fontSize: 12 }}>{t('equity', 'Owner Equity')}</Text>
-                  <div style={{ fontSize: 18, fontWeight: 700, color: '#2563eb' }}>${(data?.equity || 0).toLocaleString()}</div>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: '#3b82f6' }}>${(data?.equity || 0).toLocaleString()}</div>
                 </div>
               </Col>
             </Row>

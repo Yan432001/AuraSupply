@@ -1,4 +1,5 @@
 const db = require('../../config/dbPool');
+const StockLedger = require('../../services/stockLedger.service');
 
 function logError(context, err) {
   console.error(`[ConsignmentsModel Error] [${context}]:`, err?.message || err);
@@ -524,62 +525,30 @@ class ConsignmentsModel {
           item.batch_no || null,
         ]);
 
-        // If dispatched or pending, deduct from warehouse stock and log movement
+        // If dispatched or pending, deduct strictly via StockLedgerService (triggers sync all 6 balance tables!)
         if (deductStock) {
-          await conn.query(`
-            UPDATE aura_warehouses_products 
-            SET quantity = quantity - ? 
-            WHERE product_id = ? AND warehouse_id = ?
-          `, [qty, productId, warehouse_id]);
-
-          await conn.query(`
-            UPDATE aura_products 
-            SET quantity = quantity - ? 
-            WHERE id = ?
-          `, [qty, productId]);
-
-          if (item.option_id) {
-            await conn.query(`
-              UPDATE aura_warehouses_products_variants 
-              SET quantity = quantity - ? 
-              WHERE option_id = ? AND warehouse_id = ?
-            `, [qty, item.option_id, warehouse_id]);
-
-            await conn.query(`
-              UPDATE aura_product_variants 
-              SET quantity = quantity - ? 
-              WHERE id = ?
-            `, [qty, item.option_id]);
-          }
-
-          // Insert stock movement record (outward dispatch)
-          await conn.query(`
-            INSERT INTO aura_stock_movement (
-              date, reference_no, transaction, transaction_id,
-              warehouse_id, product_id, product_type, product_code, product_name,
-              real_unit_cost, quantity, unit_quantity,
-              unit_code, unit_id, option_id, serial_no, expiry, user_id, actual_date
-            ) VALUES (?, ?, 'Consignment', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `, [
+          await StockLedger.postStockOut(conn, {
             date,
-            finalRef,
-            consignmentId,
+            reference_no: finalRef,
+            transaction: StockLedger.TX.CONSIGNMENT,
+            transaction_id: consignmentId,
             warehouse_id,
-            productId,
-            item.product_type || 'standard',
-            item.product_code || '',
-            item.product_name || '',
-            unitCost,
-            -qty,
-            -qty,
-            item.product_unit_code || 'Unit',
-            item.product_unit_id || null,
-            item.option_id || null,
-            item.serial_no || null,
-            item.expiry || null,
-            user.id || 1,
-            date,
-          ]);
+            biller_id: biller_id || null,
+            product_id: productId,
+            product_type: item.product_type || 'standard',
+            product_code: item.product_code || '',
+            product_name: item.product_name || '',
+            base_unit_cost: unitCost,
+            quantity: qty,
+            unit_code: item.product_unit_code || 'Unit',
+            unit_id: item.product_unit_id || null,
+            option_id: item.option_id || null,
+            rack_id: item.rack_id || null,
+            batch_no: item.batch_no || null,
+            serial_no: item.serial_no || null,
+            expiry: item.expiry || null,
+            user_id: user.id || 1,
+          });
         }
       }
 
@@ -610,44 +579,10 @@ class ConsignmentsModel {
       const oldRecord = existingHeader[0];
       const [oldItems] = await conn.query('SELECT * FROM aura_consignment_items WHERE consignment_id = ?', [id]);
 
-      // Revert previous stock deductions if old status was dispatched or pending
+      // Revert previous stock movements cleanly via StockLedgerService (deleteStock trigger restores all 6 balance tables!)
       const oldDeducted = (oldRecord.status === 'dispatched' || oldRecord.status === 'pending' || oldRecord.status === 'approved' || oldRecord.status === 'partially_sold' || oldRecord.status === 'partially_returned');
       if (oldDeducted) {
-        for (const oItem of oldItems) {
-          const qty = parseFloat(oItem.quantity || 0);
-
-          await conn.query(`
-            UPDATE aura_warehouses_products 
-            SET quantity = quantity + ? 
-            WHERE product_id = ? AND warehouse_id = ?
-          `, [qty, oItem.product_id, oldRecord.warehouse_id]);
-
-          await conn.query(`
-            UPDATE aura_products 
-            SET quantity = quantity + ? 
-            WHERE id = ?
-          `, [qty, oItem.product_id]);
-
-          if (oItem.option_id) {
-            await conn.query(`
-              UPDATE aura_warehouses_products_variants 
-              SET quantity = quantity + ? 
-              WHERE option_id = ? AND warehouse_id = ?
-            `, [qty, oItem.option_id, oldRecord.warehouse_id]);
-
-            await conn.query(`
-              UPDATE aura_product_variants 
-              SET quantity = quantity + ? 
-              WHERE id = ?
-            `, [qty, oItem.option_id]);
-          }
-        }
-
-        // Delete previous movement records for this parent consignment
-        await conn.query(`
-          DELETE FROM aura_stock_movement 
-          WHERE transaction = 'Consignment' AND transaction_id = ?
-        `, [id]);
+        await StockLedger.deleteTransactionMovements(conn, StockLedger.TX.CONSIGNMENT, id);
       }
 
       // Prepare updated payload
@@ -778,59 +713,28 @@ class ConsignmentsModel {
         ]);
 
         if (newDeduct) {
-          await conn.query(`
-            UPDATE aura_warehouses_products 
-            SET quantity = quantity - ? 
-            WHERE product_id = ? AND warehouse_id = ?
-          `, [qty, productId, warehouse_id]);
-
-          await conn.query(`
-            UPDATE aura_products 
-            SET quantity = quantity - ? 
-            WHERE id = ?
-          `, [qty, productId]);
-
-          if (item.option_id) {
-            await conn.query(`
-              UPDATE aura_warehouses_products_variants 
-              SET quantity = quantity - ? 
-              WHERE option_id = ? AND warehouse_id = ?
-            `, [qty, item.option_id, warehouse_id]);
-
-            await conn.query(`
-              UPDATE aura_product_variants 
-              SET quantity = quantity - ? 
-              WHERE id = ?
-            `, [qty, item.option_id]);
-          }
-
-          await conn.query(`
-            INSERT INTO aura_stock_movement (
-              date, reference_no, transaction, transaction_id,
-              warehouse_id, product_id, product_type, product_code, product_name,
-              real_unit_cost, quantity, unit_quantity,
-              unit_code, unit_id, option_id, serial_no, expiry, user_id, actual_date
-            ) VALUES (?, ?, 'Consignment', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `, [
+          await StockLedger.postStockOut(conn, {
             date,
             reference_no,
-            id,
+            transaction: StockLedger.TX.CONSIGNMENT,
+            transaction_id: id,
             warehouse_id,
-            productId,
-            item.product_type || 'standard',
-            item.product_code || '',
-            item.product_name || '',
-            unitCost,
-            -qty,
-            -qty,
-            item.product_unit_code || 'Unit',
-            item.product_unit_id || null,
-            item.option_id || null,
-            item.serial_no || null,
-            item.expiry || null,
-            user.id || 1,
-            date,
-          ]);
+            biller_id: biller_id || null,
+            product_id: productId,
+            product_type: item.product_type || 'standard',
+            product_code: item.product_code || '',
+            product_name: item.product_name || '',
+            base_unit_cost: unitCost,
+            quantity: qty,
+            unit_code: item.product_unit_code || 'Unit',
+            unit_id: item.product_unit_id || null,
+            option_id: item.option_id || null,
+            rack_id: item.rack_id || null,
+            batch_no: item.batch_no || null,
+            serial_no: item.serial_no || null,
+            expiry: item.expiry || null,
+            user_id: user.id || 1,
+          });
         }
       }
 
@@ -958,61 +862,28 @@ class ConsignmentsModel {
           pItem.serial_no,
         ]);
 
-        // Add stock BACK to warehouse
-        await conn.query(`
-          UPDATE aura_warehouses_products 
-          SET quantity = quantity + ? 
-          WHERE product_id = ? AND warehouse_id = ?
-        `, [retQty, pItem.product_id, parent.warehouse_id]);
-
-        await conn.query(`
-          UPDATE aura_products 
-          SET quantity = quantity + ? 
-          WHERE id = ?
-        `, [retQty, pItem.product_id]);
-
-        if (pItem.option_id) {
-          await conn.query(`
-            UPDATE aura_warehouses_products_variants 
-            SET quantity = quantity + ? 
-            WHERE option_id = ? AND warehouse_id = ?
-          `, [retQty, pItem.option_id, parent.warehouse_id]);
-
-          await conn.query(`
-            UPDATE aura_product_variants 
-            SET quantity = quantity + ? 
-            WHERE id = ?
-          `, [retQty, pItem.option_id]);
-        }
-
-        // Insert positive movement log (return to warehouse)
-        await conn.query(`
-          INSERT INTO aura_stock_movement (
-            date, reference_no, transaction, transaction_id,
-            warehouse_id, product_id, product_type, product_code, product_name,
-            real_unit_cost, quantity, unit_quantity,
-            unit_code, unit_id, option_id, serial_no, expiry, user_id, actual_date
-          ) VALUES (?, ?, 'Consignment', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `, [
+        // Return stock back to warehouse strictly via StockLedgerService
+        await StockLedger.postStockIn(conn, {
           date,
-          returnRef,
-          returnId,
-          parent.warehouse_id,
-          pItem.product_id,
-          pItem.product_type,
-          pItem.product_code,
-          pItem.product_name,
-          pItem.unit_cost,
-          retQty,
-          retQty,
-          pItem.product_unit_code,
-          pItem.product_unit_id,
-          pItem.option_id,
-          pItem.serial_no,
-          pItem.expiry,
-          user.id || 1,
-          date,
-        ]);
+          reference_no: returnRef,
+          transaction: StockLedger.TX.CONSIGNMENT,
+          transaction_id: returnId,
+          warehouse_id: parent.warehouse_id,
+          biller_id: parent.biller_id || null,
+          product_id: pItem.product_id,
+          product_type: pItem.product_type || 'standard',
+          product_code: pItem.product_code,
+          product_name: pItem.product_name,
+          base_unit_cost: pItem.unit_cost,
+          quantity: retQty,
+          unit_code: pItem.product_unit_code,
+          unit_id: pItem.product_unit_id,
+          option_id: pItem.option_id,
+          batch_no: pItem.batch_no || null,
+          serial_no: pItem.serial_no,
+          expiry: pItem.expiry,
+          user_id: user.id || 1,
+        });
 
         // Update parent item's return_qty
         await conn.query(`
@@ -1104,68 +975,16 @@ class ConsignmentsModel {
       if (headerRows.length === 0) throw new Error(`Consignment #${id} not found`);
       const record = headerRows[0];
 
-      // Retrieve items
-      const [items] = await conn.query('SELECT * FROM aura_consignment_items WHERE consignment_id = ?', [id]);
-
-      // Revert parent stock deductions if dispatched
-      const wasDeducted = (record.status === 'dispatched' || record.status === 'pending' || record.status === 'approved' || record.status === 'partially_sold' || record.status === 'partially_returned');
-      if (wasDeducted) {
-        for (const it of items) {
-          const qty = parseFloat(it.quantity || 0);
-
-          await conn.query(`
-            UPDATE aura_warehouses_products 
-            SET quantity = quantity + ? 
-            WHERE product_id = ? AND warehouse_id = ?
-          `, [qty, it.product_id, record.warehouse_id]);
-
-          await conn.query(`
-            UPDATE aura_products 
-            SET quantity = quantity + ? 
-            WHERE id = ?
-          `, [qty, it.product_id]);
-
-          if (it.option_id) {
-            await conn.query(`
-              UPDATE aura_warehouses_products_variants 
-              SET quantity = quantity + ? 
-              WHERE option_id = ? AND warehouse_id = ?
-            `, [qty, it.option_id, record.warehouse_id]);
-
-            await conn.query(`
-              UPDATE aura_product_variants 
-              SET quantity = quantity + ? 
-              WHERE id = ?
-            `, [qty, it.option_id]);
-          }
-        }
-      }
-
-      // Revert associated returns (if any goods were returned back, remove them so stock is clean)
+      // Revert associated returns cleanly via StockLedgerService (deleteStock trigger restores all 6 tables!)
       const [childReturns] = await conn.query('SELECT * FROM aura_consignments WHERE consignment_id = ?', [id]);
       for (const cr of childReturns) {
-        const [crItems] = await conn.query('SELECT * FROM aura_consignment_items WHERE consignment_id = ?', [cr.id]);
-        for (const crit of crItems) {
-          const retQty = Math.abs(parseFloat(crit.quantity || 0));
-          await conn.query(`
-            UPDATE aura_warehouses_products 
-            SET quantity = quantity - ? 
-            WHERE product_id = ? AND warehouse_id = ?
-          `, [retQty, crit.product_id, cr.warehouse_id]);
-
-          await conn.query(`
-            UPDATE aura_products 
-            SET quantity = quantity - ? 
-            WHERE id = ?
-          `, [retQty, crit.product_id]);
-        }
-        await conn.query('DELETE FROM aura_stock_movement WHERE transaction = "Consignment" AND transaction_id = ?', [cr.id]);
+        await StockLedger.deleteTransactionMovements(conn, [StockLedger.TX.CONSIGNMENT, StockLedger.TX.CONSIGNMENT_RETURN], cr.id);
         await conn.query('DELETE FROM aura_consignment_items WHERE consignment_id = ?', [cr.id]);
         await conn.query('DELETE FROM aura_consignments WHERE id = ?', [cr.id]);
       }
 
-      // Delete parent movement logs, items, and record
-      await conn.query('DELETE FROM aura_stock_movement WHERE transaction = "Consignment" AND transaction_id = ?', [id]);
+      // Delete parent movement logs, items, and record (deleteStock trigger restores stock!)
+      await StockLedger.deleteTransactionMovements(conn, StockLedger.TX.CONSIGNMENT, id);
       await conn.query('DELETE FROM aura_consignment_items WHERE consignment_id = ?', [id]);
       await conn.query('DELETE FROM aura_consignments WHERE id = ?', [id]);
 

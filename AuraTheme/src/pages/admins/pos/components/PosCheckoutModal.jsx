@@ -23,6 +23,7 @@ import {
   CloseCircleOutlined,
   CheckOutlined,
 } from '@ant-design/icons';
+import { roundKhrCash } from '../../../../utils/currencyUtils';
 import axios from 'axios';
 import { useAdminTheme } from '../../../../hooks/useAdminTheme';
 
@@ -49,8 +50,8 @@ const PosCheckoutModal = ({
   grossSubtotal = 0,
   totalDiscount = 0,
   orderDiscountId = null,
-  khrExchangeRate = 4200,
-  thbExchangeRate = 36.5,
+  khrExchangeRate = 4100,
+  thbExchangeRate = 36.0,
   onFinalizePayment,
   isSubmittingSale,
   selectedCustomerName,
@@ -59,19 +60,19 @@ const PosCheckoutModal = ({
   currentTable = 'Takeaway / Walk-in',
   t,
 }) => {
-  const adminTheme = useAdminTheme();
-  const isDark = Boolean(adminTheme?.isDark);
-  const primaryColor = adminTheme?.colorPrimary || '#2F6FED';
-  const modalBg = isDark ? (adminTheme?.cardBg || '#1e293b') : '#ffffff';
-  const surfaceBg = isDark ? (adminTheme?.cardMuted || '#0f172a') : '#f8fafc';
-  const borderColor = isDark ? (adminTheme?.border || 'rgba(255, 255, 255, 0.12)') : '#e2e8f0';
-  const textColor = isDark ? (adminTheme?.text || '#f8fafc') : '#0f172a';
-  const subtextColor = isDark ? (adminTheme?.subtext || '#94a3b8') : '#64748b';
-  const inputBg = isDark ? '#1e293b' : '#ffffff';
-  const inputBorder = isDark ? '#334155' : '#cbd5e1';
+  // POS strictly runs in clean default light theme (like website default)
+  const isDark = false;
+  const primaryColor = '#2F6FED';
+  const modalBg = '#ffffff';
+  const surfaceBg = '#f8fafc';
+  const borderColor = 'rgba(226, 232, 240, 0.85)';
+  const textColor = '#0f172a';
+  const subtextColor = '#64748b';
+  const inputBg = '#ffffff';
+  const inputBorder = '#cbd5e1';
 
   const totalUSD = Math.max(0, parseFloat(grandTotal) || 0);
-  const totalKHR = Math.round(totalUSD * khrExchangeRate);
+  const totalKHR = roundKhrCash(totalUSD * khrExchangeRate);
   const totalTHB = parseFloat((totalUSD * thbExchangeRate).toFixed(2));
   const totalItemsCount = Array.isArray(cartItems)
     ? cartItems.reduce((acc, item) => acc + (parseFloat(item.quantity) || 1), 0)
@@ -147,7 +148,7 @@ const PosCheckoutModal = ({
 
   // Compute Live Balance / Change
   const balanceUSD = totalPayingUSD - totalUSD;
-  const balanceKHR = Math.round(balanceUSD * khrExchangeRate);
+  const balanceKHR = roundKhrCash(balanceUSD * khrExchangeRate);
 
   // Quick Cash handlers
   const handleQuickPayableExact = () => {
@@ -265,7 +266,7 @@ const PosCheckoutModal = ({
     <Modal
       open={visible}
       onCancel={onClose}
-      width={940}
+      width="min(940px, 96vw)"
       className="pos-modal pos-checkout-modal"
       centered
       styles={{
@@ -274,23 +275,26 @@ const PosCheckoutModal = ({
           borderRadius: 18,
           boxShadow: isDark ? '0 25px 60px -15px rgba(0, 0, 0, 0.6)' : '0 25px 60px -15px rgba(15, 23, 42, 0.2)',
           border: `1px solid ${borderColor}`,
-          padding: '20px 24px',
+          padding: 'clamp(14px, 2vw, 24px)',
         },
         header: {
           background: modalBg,
           borderBottom: `1px solid ${borderColor}`,
           paddingBottom: 14,
-          marginBottom: 16,
+          marginBottom: 14,
         },
         body: {
           background: modalBg,
           padding: 0,
+          maxHeight: 'min(74dvh, 720px)',
+          overflowY: 'auto',
+          paddingRight: 2,
         },
         footer: {
           background: modalBg,
           borderTop: `1px solid ${borderColor}`,
           paddingTop: 14,
-          marginTop: 16,
+          marginTop: 14,
         },
       }}
       title={
@@ -358,8 +362,8 @@ const PosCheckoutModal = ({
           onClick={handleSubmitSale}
           icon={<CheckOutlined />}
           style={{
-            height: 52,
-            fontSize: 17,
+            height: 'clamp(44px, 5.5vh, 52px)',
+            fontSize: 'clamp(14px, 1.35vw, 17px)',
             fontWeight: 800,
             borderRadius: 12,
             background: `linear-gradient(135deg, ${primaryColor} 0%, #1D4ED8 100%)`,
@@ -377,16 +381,13 @@ const PosCheckoutModal = ({
       }
       destroyOnClose
     >
-      <div style={{ display: 'flex', gap: 20, paddingTop: 4 }}>
+      <div className="pos-checkout-shell">
         {/* LEFT COLUMN: PAYABLE, TENDERS, AND NOTES (cyspharma col-md-10) */}
-        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* 1. TOP HEADER DETAILS: Biller, Saleman, Project, Table */}
           <div
+            className="pos-checkout-meta"
             style={{
-              display: 'grid',
-              gridTemplateColumns: currentTable && currentTable !== 'Takeaway / Walk-in' ? '1fr 1fr 1fr auto' : '1fr 1fr 1fr',
-              alignItems: 'center',
-              gap: 10,
               padding: '10px 14px',
               background: surfaceBg,
               borderRadius: 10,
@@ -467,20 +468,21 @@ const PosCheckoutModal = ({
             style={{
               border: `1px solid ${borderColor}`,
               borderRadius: 12,
-              overflow: 'hidden',
+              overflowX: 'auto',
+              overflowY: 'hidden',
               background: modalBg,
               boxShadow: isDark ? '0 4px 12px rgba(0,0,0,0.3)' : '0 4px 12px rgba(15, 23, 42, 0.03)',
             }}
           >
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
+            <table style={{ width: '100%', minWidth: 340, borderCollapse: 'collapse', textAlign: 'left' }}>
               <thead>
-                <tr style={{ background: `linear-gradient(135deg, ${primaryColor} 0%, #1D4ED8 100%)`, color: '#ffffff', fontWeight: 800, fontSize: 13 }}>
-                  <th style={{ padding: '10px 14px', width: '30%' }}>Currency</th>
-                  <th style={{ padding: '10px 14px', textAlign: 'center', width: '35%', borderLeft: '1px solid rgba(255, 255, 255, 0.2)' }}>
+                <tr style={{ background: `linear-gradient(135deg, ${primaryColor} 0%, #1D4ED8 100%)`, color: '#ffffff', fontWeight: 800, fontSize: 'clamp(11.5px, 1vw, 13px)' }}>
+                  <th style={{ padding: 'clamp(8px, 1vw, 10px) clamp(8px, 1.2vw, 14px)', width: '28%' }}>Currency</th>
+                  <th style={{ padding: 'clamp(8px, 1vw, 10px) clamp(8px, 1.2vw, 14px)', textAlign: 'center', width: '36%', borderLeft: '1px solid rgba(255, 255, 255, 0.2)' }}>
                     USD ($)
                   </th>
-                  <th style={{ padding: '10px 14px', textAlign: 'center', width: '35%', borderLeft: '1px solid rgba(255, 255, 255, 0.2)' }}>
-                    KH (៛ Riel @ {khrExchangeRate.toLocaleString()})
+                  <th style={{ padding: 'clamp(8px, 1vw, 10px) clamp(8px, 1.2vw, 14px)', textAlign: 'center', width: '36%', borderLeft: '1px solid rgba(255, 255, 255, 0.2)' }}>
+                    KH (៛ @ {khrExchangeRate.toLocaleString()})
                   </th>
                 </tr>
               </thead>
@@ -488,16 +490,16 @@ const PosCheckoutModal = ({
                 {/* Total Discount Row (if any) */}
                 {totalDiscount > 0 && (
                   <tr style={{ borderBottom: `1px solid ${isDark ? 'rgba(239, 68, 68, 0.25)' : '#fee2e2'}`, background: isDark ? 'rgba(239, 68, 68, 0.12)' : '#fff1f2' }}>
-                    <td style={{ padding: '10px 14px', fontWeight: 700, fontSize: 13, color: '#f43f5e' }}>
+                    <td style={{ padding: 'clamp(8px, 1vw, 10px) clamp(8px, 1.2vw, 14px)', fontWeight: 700, fontSize: 'clamp(11.5px, 1vw, 13px)', color: '#f43f5e' }}>
                       Discount {orderDiscountId ? `(${orderDiscountId})` : ''}
                     </td>
-                    <td style={{ padding: '10px 14px', textAlign: 'center', borderLeft: `1px solid ${isDark ? 'rgba(239, 68, 68, 0.25)' : '#fee2e2'}` }}>
-                      <span style={{ fontSize: 16, fontWeight: 800, color: '#f43f5e' }}>
+                    <td style={{ padding: 'clamp(8px, 1vw, 10px) clamp(8px, 1.2vw, 14px)', textAlign: 'center', borderLeft: `1px solid ${isDark ? 'rgba(239, 68, 68, 0.25)' : '#fee2e2'}` }}>
+                      <span style={{ fontSize: 'clamp(13.5px, 1.2vw, 16px)', fontWeight: 800, color: '#f43f5e' }}>
                         -${totalDiscount.toFixed(2)}
                       </span>
                     </td>
-                    <td style={{ padding: '10px 14px', textAlign: 'center', borderLeft: `1px solid ${isDark ? 'rgba(239, 68, 68, 0.25)' : '#fee2e2'}` }}>
-                      <span style={{ fontSize: 16, fontWeight: 800, color: '#f43f5e' }}>
+                    <td style={{ padding: 'clamp(8px, 1vw, 10px) clamp(8px, 1.2vw, 14px)', textAlign: 'center', borderLeft: `1px solid ${isDark ? 'rgba(239, 68, 68, 0.25)' : '#fee2e2'}` }}>
+                      <span style={{ fontSize: 'clamp(13.5px, 1.2vw, 16px)', fontWeight: 800, color: '#f43f5e' }}>
                         -៛{Math.round(totalDiscount * khrExchangeRate).toLocaleString()}
                       </span>
                     </td>
@@ -506,16 +508,16 @@ const PosCheckoutModal = ({
 
                 {/* Total Payable Row */}
                 <tr style={{ borderBottom: `1px solid ${borderColor}`, background: surfaceBg }}>
-                  <td style={{ padding: '10px 14px', fontWeight: 700, fontSize: 13, color: isDark ? '#cbd5e1' : '#334155' }}>
+                  <td style={{ padding: 'clamp(8px, 1vw, 10px) clamp(8px, 1.2vw, 14px)', fontWeight: 700, fontSize: 'clamp(11.5px, 1vw, 13px)', color: isDark ? '#cbd5e1' : '#334155' }}>
                     Total Payable
                   </td>
-                  <td style={{ padding: '10px 14px', textAlign: 'center', borderLeft: `1px solid ${borderColor}` }}>
-                    <span style={{ fontSize: 19, fontWeight: 900, color: textColor }}>
+                  <td style={{ padding: 'clamp(8px, 1vw, 10px) clamp(8px, 1.2vw, 14px)', textAlign: 'center', borderLeft: `1px solid ${borderColor}` }}>
+                    <span style={{ fontSize: 'clamp(15px, 1.5vw, 19px)', fontWeight: 900, color: textColor }}>
                       ${totalUSD.toFixed(2)}
                     </span>
                   </td>
-                  <td style={{ padding: '10px 14px', textAlign: 'center', borderLeft: `1px solid ${borderColor}` }}>
-                    <span style={{ fontSize: 19, fontWeight: 900, color: primaryColor }}>
+                  <td style={{ padding: 'clamp(8px, 1vw, 10px) clamp(8px, 1.2vw, 14px)', textAlign: 'center', borderLeft: `1px solid ${borderColor}` }}>
+                    <span style={{ fontSize: 'clamp(15px, 1.5vw, 19px)', fontWeight: 900, color: primaryColor }}>
                       ៛{totalKHR.toLocaleString()}
                     </span>
                   </td>
@@ -523,10 +525,10 @@ const PosCheckoutModal = ({
 
                 {/* Paid Input Row */}
                 <tr style={{ background: modalBg }}>
-                  <td style={{ padding: '10px 14px', fontWeight: 700, fontSize: 13, color: '#10b981' }}>
+                  <td style={{ padding: 'clamp(8px, 1vw, 10px) clamp(8px, 1.2vw, 14px)', fontWeight: 700, fontSize: 'clamp(11.5px, 1vw, 13px)', color: '#10b981' }}>
                     Paid
                   </td>
-                  <td style={{ padding: '8px 12px', borderLeft: `1px solid ${borderColor}` }}>
+                  <td style={{ padding: 'clamp(6px, 0.8vw, 8px) clamp(6px, 1vw, 12px)', borderLeft: `1px solid ${borderColor}` }}>
                     <Input
                       size="large"
                       prefix={<span style={{ fontWeight: 800, color: primaryColor }}>$</span>}
@@ -535,7 +537,7 @@ const PosCheckoutModal = ({
                       onChange={(e) => setPaidUSD(e.target.value)}
                       style={{
                         fontWeight: 800,
-                        fontSize: 16,
+                        fontSize: 'clamp(14px, 1.2vw, 16px)',
                         borderColor: primaryColor,
                         borderRadius: 8,
                         textAlign: 'right',
@@ -545,7 +547,7 @@ const PosCheckoutModal = ({
                       autoFocus
                     />
                   </td>
-                  <td style={{ padding: '8px 12px', borderLeft: `1px solid ${borderColor}` }}>
+                  <td style={{ padding: 'clamp(6px, 0.8vw, 8px) clamp(6px, 1vw, 12px)', borderLeft: `1px solid ${borderColor}` }}>
                     <Input
                       size="large"
                       prefix={<span style={{ fontWeight: 800, color: '#5B8DEF' }}>៛</span>}
@@ -554,7 +556,7 @@ const PosCheckoutModal = ({
                       onChange={(e) => setPaidKHR(e.target.value)}
                       style={{
                         fontWeight: 800,
-                        fontSize: 16,
+                        fontSize: 'clamp(14px, 1.2vw, 16px)',
                         borderColor: inputBorder,
                         borderRadius: 8,
                         textAlign: 'right',
@@ -580,7 +582,7 @@ const PosCheckoutModal = ({
               gap: 10,
             }}
           >
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="pos-checkout-tender-grid">
               <div>
                 <span style={{ fontSize: 12, fontWeight: 700, color: subtextColor, display: 'block', marginBottom: 4 }}>
                   Paying By:
@@ -618,14 +620,12 @@ const PosCheckoutModal = ({
             {/* Credit Card Inputs */}
             {paidBy === 'CreditCard' && (
               <div
+                className="pos-checkout-cc-grid"
                 style={{
                   padding: 10,
                   background: modalBg,
                   borderRadius: 8,
                   border: `1px solid ${borderColor}`,
-                  display: 'grid',
-                  gridTemplateColumns: '2fr 2fr 1fr 1fr',
-                  gap: 8,
                 }}
               >
                 <Input
@@ -667,13 +667,14 @@ const PosCheckoutModal = ({
                   display: 'flex',
                   gap: 8,
                   alignItems: 'center',
+                  flexWrap: 'wrap',
                 }}
               >
                 <Input
                   placeholder="Enter Member Card / Gift Card Number"
                   value={giftCardNo}
                   onChange={(e) => setGiftCardNo(e.target.value)}
-                  style={{ flex: 1, background: inputBg, color: textColor, borderColor: inputBorder }}
+                  style={{ flex: '1 1 180px', background: inputBg, color: textColor, borderColor: inputBorder }}
                 />
                 <Button
                   type="primary"
@@ -724,6 +725,7 @@ const PosCheckoutModal = ({
                     display: 'flex',
                     gap: 8,
                     alignItems: 'center',
+                    flexWrap: 'wrap',
                     background: modalBg,
                     padding: '8px 10px',
                     borderRadius: 8,
@@ -737,12 +739,12 @@ const PosCheckoutModal = ({
                     prefix="$"
                     value={p.amount}
                     onChange={(val) => handleUpdatePaymentRow(p.id, 'amount', val)}
-                    style={{ width: 130 }}
+                    style={{ flex: '1 1 110px', minWidth: 100 }}
                   />
                   <Select
                     value={p.paid_by}
                     onChange={(val) => handleUpdatePaymentRow(p.id, 'paid_by', val)}
-                    style={{ width: 180 }}
+                    style={{ flex: '1 1 145px', minWidth: 135 }}
                     options={[
                       { value: 'CreditCard', label: '💳 Credit Card' },
                       { value: 'Cash', label: '💵 Cash' },
@@ -755,7 +757,7 @@ const PosCheckoutModal = ({
                     placeholder="Note..."
                     value={p.note}
                     onChange={(e) => handleUpdatePaymentRow(p.id, 'note', e.target.value)}
-                    style={{ flex: 1, background: inputBg, color: textColor, borderColor: inputBorder }}
+                    style={{ flex: '2 1 140px', minWidth: 120, background: inputBg, color: textColor, borderColor: inputBorder }}
                   />
                   <Button
                     danger
@@ -777,7 +779,7 @@ const PosCheckoutModal = ({
           </Button>
 
           {/* 5. NOTES (Sale Note & Staff Note) */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div className="pos-checkout-notes">
             <Input.TextArea
               rows={2}
               placeholder="Sale Note (Printed on Receipt)"
@@ -843,11 +845,8 @@ const PosCheckoutModal = ({
 
         {/* RIGHT COLUMN: QUICK CASH KEYPAD (cyspharma col-md-2 text-center lines 1181-1191) */}
         <div
+          className="pos-checkout-quickcash"
           style={{
-            width: 176,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
             padding: '12px 10px',
             background: surfaceBg,
             borderRadius: 12,
@@ -859,6 +858,8 @@ const PosCheckoutModal = ({
             <DollarOutlined style={{ color: primaryColor }} />
             <span>Quick Cash</span>
           </div>
+
+          <div className="pos-checkout-quickcash-grid">
 
           {/* Exact Payable Quick Button */}
           <button
@@ -990,6 +991,7 @@ const PosCheckoutModal = ({
           >
             Clear
           </button>
+          </div>
         </div>
       </div>
     </Modal>

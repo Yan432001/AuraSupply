@@ -25,6 +25,10 @@ const MODULE_CATEGORY_MAP = {
   pos: 'Commerce & Orders',
   crm: 'Commerce & Orders',
   ecommerce: 'Commerce & Orders',
+  emenu: 'Commerce & Orders',
+  telegram: 'Commerce & Orders',
+  telegram_mini_app: 'Commerce & Orders',
+  enable_telegram: 'Commerce & Orders',
   accounting: 'Finance & Banking',
   loan: 'Finance & Banking',
   installment: 'Finance & Banking',
@@ -37,7 +41,11 @@ const MODULE_CATEGORY_MAP = {
   payroll: 'Human Resources',
   attendance: 'Human Resources',
   property: 'Real Estate & Property',
-  rental: 'Real Estate & Property',
+  rental: 'Logistics & Fleet',
+  leasing: 'Logistics & Fleet',
+  repair: 'Operations & Servicing',
+  repairs: 'Operations & Servicing',
+  store_sales: 'Commerce & Orders',
   clinic: 'Healthcare & Clinical',
   school: 'Education & Schools',
   hotel_apartment: 'Hospitality & Real Estate',
@@ -48,6 +56,323 @@ const MODULE_CATEGORY_MAP = {
   users: 'System Administration',
   settings: 'System Administration'
 };
+
+// Default operational module settings (merged with aura_module_settings.config JSON)
+const DEFAULT_MODULE_CONFIGS = {
+  leasing: {
+    category: 'Logistics & Fleet',
+    accent: '#0284c7',
+    description: 'Vehicle fleet management, equipment lease contracts, amortization calculator, recurring billing, and risk blacklist governance.',
+    contract_prefix: 'LS-',
+    default_term_months: 12,
+    default_interest_rate: 10,
+    grace_period_days: 7,
+    blacklist_overdue_days: 60,
+    auto_generate_schedule: true,
+    require_deposit: false
+  },
+  repairs: {
+    category: 'Operations & Servicing',
+    accent: '#e11d48',
+    description: 'Workshop service repair tickets, pre-repair intake checklists, diagnostics, spare parts tracking, warranty management, and preventive maintenance contracts.',
+    ticket_prefix: 'REP-',
+    maintenance_prefix: 'MNT-',
+    default_warranty_days: 90,
+    maintenance_reminder_days: 7,
+    default_labor_rate: 25,
+    require_intake_checklist: true,
+    auto_notify_ready: true
+  }
+};
+
+const DEFAULT_SUBMODULE_META = {
+  'leasing-fleet-assets': {
+    module_key: 'leasing',
+    label: 'Fleet & Vehicle Assets',
+    description: 'Manage fleet vehicles, license plates, chassis numbers, and odometer logs.'
+  },
+  'leasing-billing': {
+    module_key: 'leasing',
+    label: 'Auto Recurring Billing',
+    description: 'Automatically generate monthly lease invoices and amortization schedules.'
+  },
+  'leasing-calculator': {
+    module_key: 'leasing',
+    label: 'Lease & Loan Calculator',
+    description: 'Enable interactive financing & monthly amortization simulation calculator.'
+  },
+  'leasing-blacklists-toggle': {
+    module_key: 'leasing',
+    label: 'Blacklist & Risk Governance',
+    description: 'Flag defaulting lessees (60+ days overdue) and enforce repossession checks.'
+  },
+  'repair-intake-checks': {
+    module_key: 'repairs',
+    label: 'Intake Checklists',
+    description: 'Enable pre-repair device inspection checklists, physical condition & accessories log.'
+  },
+  'repair-diagnostics-toggle': {
+    module_key: 'repairs',
+    label: 'Diagnostics & Trouble Codes',
+    description: 'Track technical fault symptoms, trouble codes, and standard labor estimates.'
+  },
+  'maintenance-schedules-toggle': {
+    module_key: 'repairs',
+    label: 'Preventive Maintenance Schedules',
+    description: 'Enable scheduled post-sale maintenance contracts, visit frequency & due dates.'
+  },
+  'sms-repair-notify': {
+    module_key: 'repairs',
+    label: 'SMS Customer Alerts',
+    description: 'Notify clients via SMS when repairs are ready for collection.'
+  },
+  'maintenance-alerts': {
+    module_key: 'repairs',
+    label: 'Maintenance Due Reminders',
+    description: 'Alert dispatchers before scheduled preventive maintenance visits are due.'
+  },
+  'purchase-request-toggle': {
+    module_key: 'procurement',
+    label: 'Purchase Request',
+    description: 'Enable multi-tier PR approval workflow.'
+  },
+  'purchase-order-toggle': {
+    module_key: 'procurement',
+    label: 'Purchase Order',
+    description: 'Formalize vendor agreements via POs.'
+  },
+  'stock-received-toggle': {
+    module_key: 'procurement',
+    label: 'Stock Received',
+    description: 'Require GRN confirmation before adding stock (turn OFF to receive directly on Purchase Final).'
+  },
+  quotation: {
+    module_key: 'sales',
+    label: 'Quotation',
+    description: 'Enable presales customer quotations before Sale Orders or Sale Invoices.'
+  },
+  sale_order: {
+    module_key: 'sales',
+    label: 'Sale Order',
+    description: 'Enable customer Sale Order confirmation & advance deposit workflow before final invoicing.'
+  },
+  'delivery-toggle': {
+    module_key: 'sales',
+    label: 'Delivery',
+    description: 'Manage shipping requests, delivery notes, and logistics dispatch.'
+  },
+  'maintenance-toggle': {
+    module_key: 'sales',
+    label: 'Maintenance',
+    description: 'Enable post-sale maintenance service schedules.'
+  }
+};
+
+function canonicalizeModuleKey(rawKey) {
+  const k = String(rawKey || '').trim();
+  if (k === 'rental' || k === 'leasing' || k === 'module_rental') return 'leasing';
+  if (k === 'repair' || k === 'repairs' || k === 'module_repair') return 'repairs';
+  if (k === 'emenu' || k === 'e_menu' || k === 'module_emenu') return 'emenu';
+  if (k === 'telegram' || k === 'telegram_mini_app' || k === 'tma' || k === 'enable_telegram' || k === 'module_telegram') return 'telegram';
+  return k;
+}
+
+function getFriendlyModuleTitle(canonicalKey, fallbackTitle) {
+  if (canonicalKey === 'leasing') return 'Leasing / Vehicles';
+  if (canonicalKey === 'repairs') return 'Repairs & Maintenance';
+  if (canonicalKey === 'store_sales') return 'Store Sales';
+  if (canonicalKey === 'emenu') return 'eMenu';
+  if (canonicalKey === 'telegram') return 'Telegram Mini App';
+  if (fallbackTitle) return fallbackTitle;
+  return canonicalKey ? canonicalKey.charAt(0).toUpperCase() + canonicalKey.slice(1).replace(/_/g, ' ') : '';
+}
+
+// Complete bidirectional alias groups linking aura_settings columns, aura_modules names,
+// aura_module_settings keys, and frontend ErpModuleSidebar / erpModules.js keys.
+const MODULE_ALIAS_GROUPS = [
+  ['inventory', 'module_inventory', 'products'],
+  ['asset', 'assets', 'module_asset'],
+  ['procurement', 'purchases', 'module_purchase'],
+  ['sales', 'sale', 'module_sale'],
+  ['pos'],
+  ['projects', 'project'],
+  ['workorder', 'manufaturing', 'manufacturing', 'module_manufacturing'],
+  ['accounting', 'account', 'module_account'],
+  ['hr', 'module_hr'],
+  ['payroll'],
+  ['attendance'],
+  ['crm', 'module_crm'],
+  ['property', 'module_property'],
+  ['clinic', 'module_clinic'],
+  ['tax', 'module_tax'],
+  ['schools', 'school', 'module_school'],
+  ['rooms', 'hotel_apartment', 'module_hotel_apartment'],
+  ['front-end', 'ecommerce', 'shop', 'cms', 'frontend', 'storefront'],
+  ['emenu', 'e_menu', 'module_emenu'],
+  ['telegram', 'telegram_mini_app', 'tma', 'enable_telegram', 'module_telegram'],
+  ['email_marketing', 'module_email'],
+  ['express', 'module_express'],
+  ['loans', 'loan', 'module_loan'],
+  ['pawns', 'pawn', 'module_pawn'],
+  ['savings', 'saving', 'module_save'],
+  ['installments', 'installment', 'module_installment'],
+  ['gym', 'module_gym'],
+  ['repairs', 'repair', 'module_repair'],
+  ['maintenance', 'maintenance-toggle'],
+  ['leasing', 'rental', 'module_rental'],
+  ['concretes', 'concrete', 'module_concrete'],
+  ['truckings', 'module_truckings'],
+  ['clearances', 'clearance', 'module_clearance'],
+  ['reward_exchange', 'reward-exchange'],
+  ['money_change', 'exchange', 'module_exchange'],
+  ['fuel', 'module_fuel'],
+  ['tickets', 'e_ticket', 'module_e_ticket'],
+  ['expenses', 'expense', 'module_expense'],
+  ['store_sales'],
+  ['commission', 'sale_man'],
+  ['multi_level', 'multi-level'],
+  ['multi_biller', 'multi-biller', 'multi-biller-toggle', 'companies'],
+  ['multi_warehouse', 'multi-warehouse'],
+  ['stock_using', 'stock-using-toggle'],
+  ['stock_received', 'stock-received-toggle'],
+  ['purchase_request', 'purchase-request-toggle'],
+  ['purchase_order', 'purchase-order-toggle'],
+  ['quotation'],
+  ['sale_order'],
+  ['sale_consignment'],
+  ['monthly_auto_invoice'],
+  ['delivery', 'delivery-toggle'],
+  ['member_card', 'member-card-toggle'],
+  ['coupon', 'coupon-toggle'],
+  ['pos_has_customer_stock', 'customer-stock-toggle'],
+  ['api_keys', 'api-keys-toggle'],
+  ['reports'],
+  ['settings', 'system_settings']
+];
+
+const CLASSIC_SUBMODULE_KEYS = [
+  'multi_level',
+  'multi_biller',
+  'multi_warehouse',
+  'stock_using',
+  'stock_received',
+  'purchase_request',
+  'purchase_order',
+  'quotation',
+  'sale_order',
+  'sale_consignment',
+  'monthly_auto_invoice',
+  'commission',
+  'sale_man'
+];
+
+const SUBMODULE_TO_SETTING_COL_MAP = {
+  'purchase-request-toggle': 'purchase_request',
+  purchase_request: 'purchase_request',
+  'purchase-order-toggle': 'purchase_order',
+  purchase_order: 'purchase_order',
+  'stock-received-toggle': 'stock_received',
+  stock_received: 'stock_received',
+  'stock-using-toggle': 'stock_using',
+  stock_using: 'stock_using',
+  'multi-biller-toggle': 'multi_biller',
+  multi_biller: 'multi_biller',
+  'multi-warehouse': 'multi_warehouse',
+  multi_warehouse: 'multi_warehouse',
+  'delivery-toggle': 'delivery',
+  delivery: 'delivery',
+  quotation: 'quotation',
+  'quotation-toggle': 'quotation',
+  sale_order: 'sale_order',
+  'sale-order-toggle': 'sale_order',
+  'maintenance-toggle': 'maintenance',
+  maintenance: 'maintenance',
+  monthly_auto_invoice: 'monthly_auto_invoice',
+  sale_consignment: 'sale_consignment',
+};
+
+function getAliasesForKey(rawKey) {
+  if (!rawKey) return [];
+  const k = String(rawKey).trim();
+  for (const group of MODULE_ALIAS_GROUPS) {
+    if (group.includes(k)) {
+      return group;
+    }
+  }
+  return [k];
+}
+
+function buildNormalizedModulesState(settingsRow = {}, auraMods = [], moduleSettings = [], subRows = []) {
+  const modulesMap = {};
+  const classicSubmodules = {};
+
+  const setGroupState = (key, boolVal) => {
+    const aliases = getAliasesForKey(key);
+    for (const alias of aliases) {
+      modulesMap[alias] = Boolean(boolVal);
+    }
+  };
+
+  // 1. Seed from aura_module_settings first (lowest precedence)
+  for (const ms of moduleSettings) {
+    if (ms && ms.module_key) {
+      setGroupState(ms.module_key, Number(ms.is_enabled) === 1);
+    }
+  }
+
+  // 2. Apply aura_modules combined with aura_settings
+  for (const m of auraMods) {
+    if (!m) continue;
+    const hasSettingCol = Boolean(m.module && settingsRow[m.module] !== undefined);
+    const isEnabled = hasSettingCol
+      ? Number(settingsRow[m.module]) === 1
+      : Number(m.active) === 1;
+    setGroupState(m.name, isEnabled);
+    if (m.module) setGroupState(m.module, isEnabled);
+  }
+
+  // 3. Apply all known classic module columns from aura_settings (authoritative master row)
+  for (const group of MODULE_ALIAS_GROUPS) {
+    for (const candidateCol of group) {
+      if (settingsRow[candidateCol] !== undefined && settingsRow[candidateCol] !== null && !CLASSIC_SUBMODULE_KEYS.includes(candidateCol)) {
+        const isEnabled = Number(settingsRow[candidateCol]) === 1;
+        setGroupState(candidateCol, isEnabled);
+        break;
+      }
+    }
+  }
+
+  // 4. Apply classic submodules from aura_settings
+  for (const subKey of CLASSIC_SUBMODULE_KEYS) {
+    if (settingsRow[subKey] !== undefined && settingsRow[subKey] !== null) {
+      const isEnabled = Number(settingsRow[subKey]) === 1;
+      classicSubmodules[subKey] = isEnabled;
+      setGroupState(subKey, isEnabled);
+    }
+  }
+
+  // 5. Apply sub_module_settings rows
+  for (const s of subRows) {
+    if (s && s.sub_module_key) {
+      const isEnabled = Number(s.is_enabled) === 1;
+      modulesMap[s.sub_module_key] = isEnabled;
+      setGroupState(s.sub_module_key, isEnabled);
+    }
+  }
+
+  // Core settings, reports & unified People directory (follows any enabled ERP business module)
+  if (modulesMap.reports === undefined) modulesMap.reports = true;
+  const hasAnyBusinessModuleOpen = Object.entries(modulesMap).some(
+    ([k, v]) => v === true && !['settings', 'system_settings', 'dashboard', 'reports', 'people'].includes(k)
+  );
+  if (hasAnyBusinessModuleOpen || modulesMap.people === undefined) {
+    modulesMap.people = true;
+  }
+  modulesMap.settings = true;
+  modulesMap.system_settings = true;
+
+  return { modulesMap, classicSubmodules };
+}
 
 /**
  * Helper to validate enterprise license key
@@ -252,34 +577,67 @@ exports.listModules = async (req, res) => {
     // Map each module from aura_modules
     for (const m of auraMods) {
       processedKeys.add(m.name);
-      const ms = settingMap[m.name];
+      if (m.module) processedKeys.add(m.module);
+      getAliasesForKey(m.name).forEach((alias) => processedKeys.add(alias));
+
+      const canonicalKey = canonicalizeModuleKey(m.name);
+      const msCanonical = settingMap[canonicalKey];
+      const msRaw = settingMap[m.name];
+      const ms = msCanonical || msRaw;
 
       // Determine active status:
       // In AURA_v1: $this->site->activeModule($row->module) checks $Settings->{$row->module} == 1
-      const isActInSettings = m.module && settingsRow[m.module] !== undefined
+      const hasSettingsCol = Boolean(m.module && settingsRow[m.module] !== undefined);
+      const isActInSettings = hasSettingsCol
         ? Number(settingsRow[m.module]) === 1
         : false;
       const isActInModules = Number(m.active) === 1;
       const isActInModuleSettings = ms ? Number(ms.is_enabled) === 1 : false;
 
-      // Module is open/active if active in aura_settings, aura_modules, or aura_module_settings
-      const isEnabled = isActInSettings || isActInModules || isActInModuleSettings;
+      // Authoritative check: if aura_settings column exists, use it; otherwise fallback to aura_modules / aura_module_settings
+      const isEnabled = hasSettingsCol
+        ? isActInSettings
+        : (ms !== undefined ? isActInModuleSettings : isActInModules);
 
-      let configObj = {};
-      try {
-        if (ms?.config) {
-          configObj = typeof ms.config === 'string' ? JSON.parse(ms.config) : ms.config;
+      const parseConfig = (rawCfg) => {
+        if (!rawCfg) return {};
+        try {
+          return typeof rawCfg === 'string' ? JSON.parse(rawCfg) : rawCfg;
+        } catch (_) {
+          return {};
         }
-      } catch (_) {}
+      };
 
-      const cleanTitle = ms?.title || m.name.charAt(0).toUpperCase() + m.name.slice(1).replace(/_/g, ' ');
-      const accentColor = STYLE_COLOR_MAP[m.style] || configObj.accent || '#2563eb';
-      const category = MODULE_CATEGORY_MAP[m.name] || configObj.category || 'Core Operations';
+      const configObj = {
+        ...(DEFAULT_MODULE_CONFIGS[canonicalKey] || {}),
+        ...parseConfig(msRaw?.config),
+        ...parseConfig(msCanonical?.config)
+      };
+
+      const cleanTitle = getFriendlyModuleTitle(canonicalKey, ms?.title);
+      const accentColor = configObj.accent || STYLE_COLOR_MAP[m.style] || '#2563eb';
+      const category = MODULE_CATEGORY_MAP[canonicalKey] || MODULE_CATEGORY_MAP[m.name] || configObj.category || 'Core Operations';
+
+      // Merge submodules from both canonicalKey and raw aura_modules name without duplicates
+      const combinedSubs = [];
+      const seenSubKeys = new Set();
+      for (const s of [...(subMap[canonicalKey] || []), ...(subMap[m.name] || [])]) {
+        if (s && s.key && !seenSubKeys.has(s.key)) {
+          seenSubKeys.add(s.key);
+          combinedSubs.push(s);
+        }
+      }
+
+      const cleanController = canonicalKey === 'leasing'
+        ? 'leasing'
+        : (canonicalKey === 'repairs' ? 'repairs' : m.controller);
 
       payload.push({
         id: m.id,
         name: m.name,
-        key: m.name,
+        key: canonicalKey,
+        canonicalKey,
+        altKey: m.name === 'rental' ? 'rental' : (m.name === 'repair' ? 'repair' : undefined),
         title: cleanTitle,
         label: cleanTitle,
         status: m.status,
@@ -289,14 +647,15 @@ exports.listModules = async (req, res) => {
         image: m.image,
         favicon: m.favicon,
         style: m.style,
-        controller: m.controller,
-        description: m.description || configObj.description || `Enterprise ${cleanTitle} management`,
+        controller: cleanController,
+        description: configObj.description || m.description || `Enterprise ${cleanTitle} management`,
         sort_order: ms?.sort_order || m.id,
         accent: accentColor,
         category,
         active_template: configObj.active_template || 'default',
+        has_module_settings: Boolean(DEFAULT_MODULE_CONFIGS[canonicalKey]),
         config: configObj,
-        submodules: subMap[m.name] || []
+        submodules: combinedSubs
       });
     }
 
@@ -341,10 +700,18 @@ exports.listModules = async (req, res) => {
 
     const totalModules = payload.length;
     const activeModules = payload.filter(m => m.enabled).length;
+    const { modulesMap, classicSubmodules } = buildNormalizedModulesState(
+      settingsRow,
+      auraMods,
+      moduleSettings,
+      submodules
+    );
 
     return sendSuccess(res, {
       modules: payload,
       settings: settingsRow,
+      modules_map: modulesMap,
+      classic_submodules: classicSubmodules,
       stats: {
         total: totalModules,
         active: activeModules,
@@ -424,45 +791,95 @@ exports.toggleModule = async (req, res) => {
       });
     }
 
-    // 2. Look up module field in aura_modules
+    // 2. Look up module field in aura_settings / aura_modules using full alias group
     let settingField = null;
-    try {
-      const [aRows] = await db.query(
-        'SELECT id, name, module FROM aura_modules WHERE name = ? OR module = ? LIMIT 1',
-        [module_key, module_key]
-      );
-      if (aRows && aRows.length > 0) {
-        settingField = aRows[0].module;
-      }
-    } catch (_) {}
+    const normalizedModuleKey = canonicalizeModuleKey(module_key);
 
-    // 3. Update aura_modules table
+    const aliasCandidates = getAliasesForKey(normalizedModuleKey);
+    const searchAliases = aliasCandidates.length > 0 ? aliasCandidates : [module_key];
+
+    if (module_key === 'leasing' || module_key === 'rental' || module_key === 'module_rental') {
+      settingField = 'module_rental';
+    } else if (module_key === 'repair' || module_key === 'repairs' || module_key === 'module_repair') {
+      settingField = 'module_repair';
+    } else if (normalizedModuleKey === 'emenu') {
+      settingField = 'module_emenu';
+    } else if (normalizedModuleKey === 'telegram') {
+      settingField = 'enable_telegram';
+    } else if (module_key === 'store_sales') {
+      settingField = 'store_sales';
+    } else {
+      try {
+        const [aRows] = await db.query(
+          'SELECT id, name, module FROM aura_modules WHERE name IN (?) OR module IN (?) LIMIT 1',
+          [searchAliases, searchAliases]
+        );
+        if (aRows && aRows.length > 0) {
+          settingField = aRows[0].module;
+        } else {
+          // Fallback to any module_* column matching searchAliases in aura_settings
+          const [cols] = await db.query('SHOW COLUMNS FROM aura_settings');
+          const colSet = new Set((cols || []).map((c) => c.Field));
+          const matchedCol = searchAliases.find((a) => colSet.has(a));
+          if (matchedCol) settingField = matchedCol;
+        }
+      } catch (_) {}
+    }
+
+    // 3. Update aura_modules table using all aliases
     try {
-      await db.query(`
-        UPDATE aura_modules
-        SET active = ?
-        WHERE name = ? OR module = ?
-      `, [isEnabled, module_key, module_key]);
+      const modKeys = settingField ? [...new Set([...searchAliases, settingField])] : searchAliases;
+      await db.query(
+        'UPDATE aura_modules SET active = ? WHERE name IN (?) OR module IN (?)',
+        [isEnabled, modKeys, modKeys]
+      );
     } catch (mErr) {
       console.warn('[toggleModule] aura_modules update error:', mErr.message);
     }
 
-    // 4. Update aura_settings table (e.g. module_inventory, module_purchase, pos, etc.)
-    if (settingField) {
-      try {
-        await db.query(`UPDATE aura_settings SET \`${settingField}\` = ? LIMIT 1`, [isEnabled]);
-      } catch (colErr) {
-        console.warn(`[toggleModule] sync to aura_settings.${settingField} error:`, colErr.message);
+    // 4. Update aura_settings table (sync primary column + any alias columns like accounting / module_account)
+    try {
+      const [settingCols] = await db.query('SHOW COLUMNS FROM aura_settings');
+      const validSettingColSet = new Set((settingCols || []).map((c) => c.Field));
+      const candidateCols = new Set();
+      if (settingField && validSettingColSet.has(settingField)) {
+        candidateCols.add(settingField);
       }
+      const lookupKey = settingField || req.params?.key || req.body?.module_key || req.body?.key;
+      for (const alias of getAliasesForKey(lookupKey)) {
+        if (validSettingColSet.has(alias) && !CLASSIC_SUBMODULE_KEYS.includes(alias)) {
+          candidateCols.add(alias);
+        }
+      }
+      if (candidateCols.size > 0) {
+        const setClause = Array.from(candidateCols).map((col) => `\`${col}\` = ?`).join(', ');
+        const values = Array.from(candidateCols).map(() => isEnabled);
+        await db.query(`UPDATE aura_settings SET ${setClause} LIMIT 1`, values);
+      }
+    } catch (colErr) {
+      console.warn(`[toggleModule] sync to aura_settings.${settingField} error:`, colErr.message);
     }
 
-    // 5. Update or Insert in aura_module_settings
-    await db.query(`
-      INSERT INTO aura_module_settings (module_key, title, is_enabled, sort_order)
-      VALUES (?, ?, ?, 0)
-      ON DUPLICATE KEY UPDATE
-        is_enabled = VALUES(is_enabled)
-    `, [module_key, module_key.charAt(0).toUpperCase() + module_key.slice(1).replace(/_/g, ' '), isEnabled]);
+    // 5. Update or Insert in aura_module_settings (and sync all alias keys)
+    try {
+      const moduleTitle = getFriendlyModuleTitle(normalizedModuleKey);
+      await db.query(`
+        INSERT INTO aura_module_settings (module_key, title, is_enabled, sort_order)
+        VALUES (?, ?, ?, 0)
+        ON DUPLICATE KEY UPDATE
+          is_enabled = VALUES(is_enabled)
+      `, [normalizedModuleKey, moduleTitle, isEnabled]);
+
+      const aliasList = getAliasesForKey(normalizedModuleKey);
+      if (aliasList.length > 0) {
+        await db.query(
+          'UPDATE aura_module_settings SET is_enabled = ? WHERE module_key IN (?)',
+          [isEnabled, aliasList]
+        );
+      }
+    } catch (msErr) {
+      console.warn('[toggleModule] aura_module_settings update error:', msErr.message);
+    }
 
     // 6. Audit Log
     await logActivity({
@@ -527,11 +944,12 @@ exports.bulkUpdateModules = async (req, res) => {
       'module_property', 'module_clinic', 'module_tax', 'module_school', 'module_hotel_apartment', 'shop',
       'module_email', 'module_express', 'module_loan', 'module_pawn', 'module_save', 'module_installment',
       'module_gym', 'module_repair', 'module_rental', 'module_concrete', 'module_truckings', 'module_clearance',
-      'reward_exchange', 'module_fuel', 'module_e_ticket', 'e_ticket', 'module_expense'
+      'reward_exchange', 'module_fuel', 'module_e_ticket', 'e_ticket', 'module_expense', 'module_emenu', 'emenu',
+      'enable_telegram', 'telegram', 'telegram_mini_app'
     ];
 
     const subModuleColNames = [
-      'multi_level', 'multi_biller', 'multi_warehouse', 'stock_using', 'sale_consignment',
+      'multi_level', 'multi_biller', 'multi_warehouse', 'stock_using', 'stock_received', 'sale_consignment',
       'quotation', 'sale_order', 'monthly_auto_invoice', 'purchase_request', 'purchase_order',
       'sale_man', 'commission', 'maintenance', 'delivery', 'driver', 'school_level'
     ];
@@ -571,22 +989,40 @@ exports.bulkUpdateModules = async (req, res) => {
     }
 
     // 3. Process and synchronize each module state
-    const moduleEntries = Object.entries(modules);
-    for (const [key, val] of moduleEntries) {
+    // Deduplicate alias pairs (e.g. rental + leasing, repair + repairs) preferring the canonical key
+    const dedupedModules = new Map();
+    for (const [rawKey, val] of Object.entries(modules)) {
+      const canon = canonicalizeModuleKey(rawKey);
+      if (!dedupedModules.has(canon) || rawKey === canon) {
+        dedupedModules.set(canon, { key: canon, rawKey, val });
+      }
+    }
+    const moduleEntries = Array.from(dedupedModules.values());
+    for (const { key, val } of moduleEntries) {
       const isEnabled = (val === true || val === 1 || val === '1') ? 1 : 0;
 
       // Security rule: Never allow disabling core settings
       if (key === 'settings' && isEnabled === 0) continue;
 
-      const modRow = modByCode[key];
+      const modRow = modByCode[key] || (key === 'leasing' ? modByCode['rental'] : (key === 'repairs' ? modByCode['repair'] : null));
       let settingCol = null;
 
       if (key === 'e_ticket' || key === 'module_e_ticket') {
         settingCol = 'module_e_ticket';
       } else if (key === 'shop' || key === 'ecommerce') {
         settingCol = 'shop';
+      } else if (key === 'emenu' || key === 'e_menu' || key === 'module_emenu') {
+        settingCol = 'module_emenu';
+      } else if (key === 'telegram' || key === 'telegram_mini_app' || key === 'tma' || key === 'enable_telegram' || key === 'module_telegram') {
+        settingCol = 'enable_telegram';
       } else if (key === 'procurement' || key === 'purchase' || key === 'module_purchase') {
         settingCol = 'module_purchase';
+      } else if (key === 'leasing' || key === 'rental' || key === 'module_rental') {
+        settingCol = 'module_rental';
+      } else if (key === 'repair' || key === 'repairs' || key === 'module_repair') {
+        settingCol = 'module_repair';
+      } else if (key === 'store_sales') {
+        settingCol = 'store_sales';
       } else if (validSettingCols.has(key)) {
         settingCol = key;
       } else if (modRow?.module && validSettingCols.has(modRow.module)) {
@@ -597,49 +1033,107 @@ exports.bulkUpdateModules = async (req, res) => {
 
       // a. Synchronize aura_modules table
       try {
-        await db.query(
-          'UPDATE aura_modules SET active = ? WHERE name = ? OR module = ?',
-          [isEnabled, key, settingCol || key]
-        );
+        if (key === 'leasing' || key === 'rental' || key === 'module_rental') {
+          await db.query(
+            'UPDATE aura_modules SET active = ? WHERE name IN ("rental", "leasing") OR module = "module_rental"',
+            [isEnabled]
+          );
+        } else if (key === 'repair' || key === 'repairs' || key === 'module_repair') {
+          await db.query(
+            'UPDATE aura_modules SET active = ? WHERE name IN ("repair", "repairs") OR module = "module_repair"',
+            [isEnabled]
+          );
+        } else if (key === 'store_sales') {
+          await db.query(
+            'UPDATE aura_modules SET active = ? WHERE name = "store_sales" OR module = "store_sales"',
+            [isEnabled]
+          );
+        } else if (key === 'emenu' || key === 'e_menu' || key === 'module_emenu') {
+          await db.query(
+            'UPDATE aura_modules SET active = ? WHERE name = "emenu" OR module = "module_emenu"',
+            [isEnabled]
+          );
+        } else if (key === 'telegram' || key === 'telegram_mini_app' || key === 'tma' || key === 'enable_telegram' || key === 'module_telegram') {
+          await db.query(
+            'UPDATE aura_modules SET active = ? WHERE name IN ("telegram", "telegram_mini_app") OR module = "enable_telegram"',
+            [isEnabled]
+          );
+        } else {
+          await db.query(
+            'UPDATE aura_modules SET active = ? WHERE name = ? OR module = ?',
+            [isEnabled, key, settingCol || key]
+          );
+        }
       } catch (err) {
         console.warn(`[bulkUpdateModules] aura_modules update failed for ${key}:`, err.message);
       }
 
-      // b. Synchronize aura_settings table column
-      if (settingCol && validSettingCols.has(settingCol)) {
+      // b. Synchronize all matching aura_settings table columns (including alias twins like accounting & module_account)
+      const aliasSettingCols = new Set();
+      if (settingCol && validSettingCols.has(settingCol)) aliasSettingCols.add(settingCol);
+      if (modRow?.module && validSettingCols.has(modRow.module)) aliasSettingCols.add(modRow.module);
+      if (validSettingCols.has(key)) aliasSettingCols.add(key);
+      if (validSettingCols.has(`module_${key}`)) aliasSettingCols.add(`module_${key}`);
+      for (const alias of getAliasesForKey(key)) {
+        if (validSettingCols.has(alias) && !CLASSIC_SUBMODULE_KEYS.includes(alias)) {
+          aliasSettingCols.add(alias);
+        }
+      }
+      if (aliasSettingCols.size > 0) {
         try {
-          await db.query(`UPDATE aura_settings SET \`${settingCol}\` = ? LIMIT 1`, [isEnabled]);
+          const setClause = Array.from(aliasSettingCols).map((col) => `\`${col}\` = ?`).join(', ');
+          const values = Array.from(aliasSettingCols).map(() => isEnabled);
+          await db.query(`UPDATE aura_settings SET ${setClause} LIMIT 1`, values);
         } catch (_) {}
       }
 
       // c. Synchronize aura_module_settings table
-      const canonicalKey = modRow?.name || (key.startsWith('module_') ? key.replace('module_', '') : key);
+      const canonicalKey = canonicalizeModuleKey(
+        modRow?.name || (key.startsWith('module_') ? key.replace('module_', '') : key)
+      );
+      const moduleTitle = getFriendlyModuleTitle(canonicalKey);
       try {
         await db.query(`
           INSERT INTO aura_module_settings (module_key, title, is_enabled, sort_order)
           VALUES (?, ?, ?, 0)
           ON DUPLICATE KEY UPDATE is_enabled = VALUES(is_enabled)
-        `, [canonicalKey, canonicalKey.charAt(0).toUpperCase() + canonicalKey.slice(1).replace(/_/g, ' '), isEnabled]);
+        `, [canonicalKey, moduleTitle, isEnabled]);
+
+        const aliasList = getAliasesForKey(canonicalKey);
+        if (aliasList.length > 0) {
+          await db.query(
+            'UPDATE aura_module_settings SET is_enabled = ? WHERE module_key IN (?)',
+            [isEnabled, aliasList]
+          );
+        }
       } catch (_) {}
     }
 
-    // 4. Synchronize sub-modules if provided
+    // 4. Synchronize sub-modules if provided (deduping UI *-toggle vs DB *_col aliases cleanly)
+    const dedupedSubEntries = new Map();
     for (const [subKey, subVal] of Object.entries(submodules)) {
+      const mappedCol = SUBMODULE_TO_SETTING_COL_MAP[subKey] || subKey;
+      // Prefer explicit *-toggle key from UI card over legacy alias when both exist in payload
+      const isUiToggleKey = subKey.endsWith('-toggle');
+      if (!dedupedSubEntries.has(mappedCol) || isUiToggleKey) {
+        dedupedSubEntries.set(mappedCol, { subKey, mappedCol, subVal });
+      }
+    }
+    for (const { subKey, mappedCol, subVal } of dedupedSubEntries.values()) {
       const finalVal = subKey === 'school_level'
         ? String(subVal)
         : (subVal === true || subVal === 1 || subVal === '1' ? 1 : 0);
 
-      if (validSettingCols.has(subKey)) {
+      if (validSettingCols.has(mappedCol)) {
+        try {
+          await db.query(`UPDATE aura_settings SET \`${mappedCol}\` = ? LIMIT 1`, [finalVal]);
+        } catch (_) {}
+      } else if (validSettingCols.has(subKey)) {
         try {
           await db.query(`UPDATE aura_settings SET \`${subKey}\` = ? LIMIT 1`, [finalVal]);
         } catch (_) {}
       }
-      try {
-        await db.query(
-          'UPDATE aura_sub_module_settings SET is_enabled = ?, updated_at = NOW() WHERE sub_module_key = ?',
-          [finalVal === 1 || finalVal === '1' ? 1 : 0, subKey]
-        );
-      } catch (_) {}
+      await upsertAndSyncSubmodule(subKey, finalVal === 1 || finalVal === '1' ? 1 : 0);
     }
 
     // Synchronize license_key in aura_settings
@@ -736,6 +1230,87 @@ exports.updateWebsiteTemplate = async (req, res) => {
  * GET /api/public/website-status
  * Public endpoint (no auth required) returning online status and active template for the storefront
  */
+const POS_SUBMODULE_COL_MAP = {
+  'pos-table-toggle': 'pos_has_table',
+  'pos-room-toggle': 'pos_has_room',
+  'pos-emenu-toggle': 'pos_has_emenu',
+  'pos-kitchen-toggle': 'pos_has_kitchen',
+  'pos-split-bill-toggle': 'pos_has_split_bill',
+  'member-card-toggle': 'member_card',
+  'coupon-toggle': 'coupon_card',
+  'customer-stock-toggle': 'pos_has_customer_stock',
+};
+
+function inferSubmoduleModuleKey(subKey = '') {
+  if (DEFAULT_SUBMODULE_META[subKey]?.module_key) return DEFAULT_SUBMODULE_META[subKey].module_key;
+  if (POS_SUBMODULE_COL_MAP[subKey] || subKey.startsWith('pos-')) return 'pos';
+  if (subKey.startsWith('purchase-') || subKey.startsWith('purchase_') || subKey.startsWith('stock-received') || subKey === 'stock_received') return 'procurement';
+  if (subKey.startsWith('ecommerce-') || subKey.startsWith('frontend-')) return 'ecommerce';
+  if (subKey.startsWith('leasing-') || subKey.startsWith('rental-')) return 'leasing';
+  if (subKey.startsWith('repair-') || subKey.startsWith('repairs-') || subKey.startsWith('sms-repair') || subKey.startsWith('maintenance-')) return 'repairs';
+  if (subKey.startsWith('loan-')) return 'loans';
+  if (subKey.startsWith('emenu')) return 'emenu';
+  if (subKey.startsWith('tma_')) return 'telegram';
+  return 'settings';
+}
+
+async function syncPosSubmoduleToSettings(subKey, isEnabled) {
+  const col = POS_SUBMODULE_COL_MAP[subKey];
+  if (!col) return;
+  try {
+    const val = col === 'coupon_card' ? String(isEnabled ? 1 : 0) : (isEnabled ? 1 : 0);
+    await db.query(`UPDATE aura_pos_settings SET \`${col}\` = ?`, [val]);
+  } catch (_) {}
+}
+
+async function upsertAndSyncSubmodule(subKey, isEnabled) {
+  const enabledInt = isEnabled ? 1 : 0;
+  const aliases = getAliasesForKey(subKey);
+  const settingCol = SUBMODULE_TO_SETTING_COL_MAP[subKey] || null;
+
+  try {
+    // 1. Sync aura_settings column if mapped (e.g. purchase-request-toggle -> purchase_request, stock-received-toggle -> stock_received)
+    if (settingCol) {
+      await db.query(`UPDATE aura_settings SET \`${settingCol}\` = ? LIMIT 1`, [enabledInt]).catch(() => {});
+    }
+
+    // 2. Update any existing alias rows in aura_sub_module_settings so UI toggle key & DB key never diverge
+    if (aliases.length > 0) {
+      await db.query(
+        'UPDATE aura_sub_module_settings SET is_enabled = ?, updated_at = NOW() WHERE sub_module_key IN (?)',
+        [enabledInt, aliases]
+      );
+    }
+
+    // 3. Ensure primary key exists in aura_sub_module_settings
+    const [upd] = await db.query(
+      'UPDATE aura_sub_module_settings SET is_enabled = ?, updated_at = NOW() WHERE sub_module_key = ?',
+      [enabledInt, subKey]
+    );
+    if (!upd || upd.affectedRows === 0) {
+      const meta = DEFAULT_SUBMODULE_META[subKey] || {};
+      await db.query(
+        `INSERT INTO aura_sub_module_settings (module_key, sub_module_key, label, description, is_enabled)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE is_enabled = VALUES(is_enabled), updated_at = NOW()`,
+        [inferSubmoduleModuleKey(subKey), subKey, meta.label || subKey, meta.description || '', enabledInt]
+      );
+    }
+  } catch (_) {}
+  await syncPosSubmoduleToSettings(subKey, enabledInt);
+}
+
+exports.syncPosSettingsToSubmodules = async (posSettingsPatch = {}) => {
+  for (const [subKey, col] of Object.entries(POS_SUBMODULE_COL_MAP)) {
+    if (posSettingsPatch[col] !== undefined) {
+      const val = posSettingsPatch[col] === true || posSettingsPatch[col] === 1 || posSettingsPatch[col] === '1' ? 1 : 0;
+      await upsertAndSyncSubmodule(subKey, val);
+    }
+  }
+};
+
+exports.POS_SUBMODULE_COL_MAP = POS_SUBMODULE_COL_MAP;
+
 exports.getPublicWebsiteStatus = async (req, res) => {
   try {
     let isEcommerceActive = true;
@@ -753,6 +1328,30 @@ exports.getPublicWebsiteStatus = async (req, res) => {
       }
     } catch (_) {}
 
+    let hasEmenuModRow = false;
+    let isEmenuActive = false;
+    try {
+      const [emRows] = await db.query("SELECT active FROM aura_modules WHERE name = 'emenu' OR module = 'module_emenu' LIMIT 1");
+      if (emRows && emRows.length > 0) {
+        hasEmenuModRow = true;
+        isEmenuActive = Number(emRows[0].active) === 1;
+      } else {
+        const [msEmRows] = await db.query("SELECT is_enabled FROM aura_module_settings WHERE module_key = 'emenu' LIMIT 1");
+        if (msEmRows && msEmRows.length > 0) {
+          hasEmenuModRow = true;
+          isEmenuActive = Number(msEmRows[0].is_enabled) === 1;
+        }
+      }
+    } catch (_) {}
+
+    try {
+      const [sEmRows] = await db.query("SELECT module_emenu FROM aura_settings LIMIT 1");
+      if (sEmRows && sEmRows.length > 0 && sEmRows[0].module_emenu !== undefined) {
+        const settingEnabled = Number(sEmRows[0].module_emenu) === 1;
+        isEmenuActive = hasEmenuModRow ? (isEmenuActive && settingEnabled) : settingEnabled;
+      }
+    } catch (_) {}
+
     let activeTemplate = 'default';
     try {
       const [msRows] = await db.query("SELECT config, is_enabled FROM aura_module_settings WHERE module_key = 'ecommerce' LIMIT 1");
@@ -764,20 +1363,248 @@ exports.getPublicWebsiteStatus = async (req, res) => {
       }
     } catch (_) {}
 
-    let submodules = [];
+    let isPosActive = true;
     try {
-      const [subRows] = await db.query("SELECT * FROM aura_sub_module_settings WHERE module_key = 'ecommerce' ORDER BY sort_order ASC, id ASC");
+      const [pMod] = await db.query("SELECT active FROM aura_modules WHERE name = 'pos' OR module = 'pos' LIMIT 1");
+      if (pMod && pMod.length > 0) {
+        isPosActive = Number(pMod[0].active) === 1;
+      } else {
+        const [pMs] = await db.query("SELECT is_enabled FROM aura_module_settings WHERE module_key = 'pos' LIMIT 1");
+        if (pMs && pMs.length > 0) {
+          isPosActive = Number(pMs[0].is_enabled) === 1;
+        }
+      }
+    } catch (_) {}
+
+    let submodules = [];
+    const posSubmodulesMap = {};
+    try {
+      const [subRows] = await db.query(
+        "SELECT * FROM aura_sub_module_settings WHERE module_key IN ('ecommerce', 'pos') ORDER BY module_key ASC, sort_order ASC, id ASC"
+      );
       submodules = subRows;
+      for (const s of subRows) {
+        if (s.module_key === 'pos') {
+          posSubmodulesMap[s.sub_module_key] = s.is_enabled === 1;
+        }
+      }
+    } catch (_) {}
+
+    const isTelegramActive = await exports.isTelegramModuleActive();
+
+    // Build complete normalized modules_map & classic_submodules from DB so AdminModulesContext
+    // and ErpModuleSidebar stay 100% synchronized with the database on every load/refresh.
+    let settingsRow = {};
+    let auraMods = [];
+    let moduleSettings = [];
+    let allSubRows = submodules;
+    try {
+      const [sRows] = await db.query('SELECT * FROM aura_settings LIMIT 1');
+      if (sRows && sRows.length > 0) settingsRow = sRows[0];
+    } catch (_) {}
+    try {
+      const [mRows] = await db.query('SELECT name, module, active FROM aura_modules');
+      if (mRows) auraMods = mRows;
+    } catch (_) {}
+    try {
+      const [msRows] = await db.query('SELECT module_key, is_enabled FROM aura_module_settings');
+      if (msRows) moduleSettings = msRows;
+    } catch (_) {}
+    try {
+      const [subAll] = await db.query('SELECT * FROM aura_sub_module_settings');
+      if (subAll && subAll.length > 0) allSubRows = subAll;
+    } catch (_) {}
+
+    const { modulesMap, classicSubmodules } = buildNormalizedModulesState(
+      settingsRow,
+      auraMods,
+      moduleSettings,
+      allSubRows
+    );
+
+    // Ensure explicit ecommerce / emenu / telegram / pos flags are reflected across all aliases
+    getAliasesForKey('ecommerce').forEach((k) => { modulesMap[k] = Boolean(isEcommerceActive); });
+    getAliasesForKey('emenu').forEach((k) => { modulesMap[k] = Boolean(isEmenuActive); });
+    getAliasesForKey('telegram').forEach((k) => { modulesMap[k] = Boolean(isTelegramActive); });
+    getAliasesForKey('pos').forEach((k) => { modulesMap[k] = Boolean(isPosActive); });
+
+    let adminLoginUi = null;
+    try {
+      const [loginUiRows] = await db.query(
+        "SELECT setting_value FROM aura_theme_settings WHERE setting_key = 'admin_login_ui' ORDER BY biller_id DESC LIMIT 1"
+      );
+      if (loginUiRows && loginUiRows.length > 0 && loginUiRows[0].setting_value) {
+        adminLoginUi = JSON.parse(loginUiRows[0].setting_value);
+      }
     } catch (_) {}
 
     return sendSuccess(res, {
       is_ecommerce_active: isEcommerceActive,
       is_online: isEcommerceActive,
+      is_emenu_active: Boolean(isEmenuActive),
+      emenu_visible: Boolean(isEmenuActive),
+      is_telegram_active: Boolean(isTelegramActive),
+      telegram_visible: Boolean(isEcommerceActive && isTelegramActive),
+      is_pos_active: isPosActive,
+      pos_submodules: posSubmodulesMap,
       active_template: activeTemplate,
-      submodules
+      submodules: allSubRows,
+      modules_map: modulesMap,
+      classic_submodules: classicSubmodules,
+      admin_login_ui: adminLoginUi
     });
   } catch (err) {
     return sendError(res, 'Failed to fetch public website status', 500, err.message);
+  }
+};
+
+/**
+ * GET /api/admin/modules/:moduleKey/config
+ * Fetch merged module configuration settings & sub-module capabilities (e.g. leasing, repairs)
+ */
+exports.getModuleConfig = async (req, res) => {
+  try {
+    const canonicalKey = canonicalizeModuleKey(req.params.moduleKey);
+    if (!canonicalKey) {
+      return sendError(res, 'moduleKey is required', 400);
+    }
+
+    const aliasList = getAliasesForKey(canonicalKey);
+    const [msRows] = await db.query(
+      'SELECT id, module_key, title, is_enabled, sort_order, config FROM aura_module_settings WHERE module_key IN (?) ORDER BY FIELD(module_key, ?) DESC, id ASC',
+      [aliasList, canonicalKey]
+    );
+
+    const parseCfg = (raw) => {
+      if (!raw) return {};
+      try { return typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (_) { return {}; }
+    };
+
+    let mergedConfig = { ...(DEFAULT_MODULE_CONFIGS[canonicalKey] || {}) };
+    let isEnabled = false;
+    let title = getFriendlyModuleTitle(canonicalKey);
+
+    if (msRows && msRows.length > 0) {
+      // Apply alias rows first, then canonical row on top
+      for (const row of [...msRows].reverse()) {
+        mergedConfig = { ...mergedConfig, ...parseCfg(row.config) };
+      }
+      const primaryRow = msRows.find((r) => r.module_key === canonicalKey) || msRows[0];
+      isEnabled = Number(primaryRow.is_enabled) === 1;
+      title = getFriendlyModuleTitle(canonicalKey, primaryRow.title);
+    }
+
+    const [subRows] = await db.query(
+      'SELECT id, module_key, sub_module_key, label, description, is_enabled, sort_order FROM aura_sub_module_settings WHERE module_key IN (?) ORDER BY sort_order ASC, id ASC',
+      [aliasList]
+    );
+
+    const submodules = (subRows || []).map((s) => ({
+      id: s.id,
+      key: s.sub_module_key,
+      label: s.label || s.sub_module_key,
+      description: s.description || '',
+      enabled: Number(s.is_enabled) === 1
+    }));
+
+    return sendSuccess(res, {
+      module_key: canonicalKey,
+      title,
+      is_enabled: isEnabled,
+      config: mergedConfig,
+      submodules
+    });
+  } catch (err) {
+    return sendError(res, 'Failed to fetch module settings config', 500, err.message);
+  }
+};
+
+/**
+ * PUT /api/admin/modules/:moduleKey/config
+ * Update module configuration settings JSON (and optionally sub-module states)
+ */
+exports.updateModuleConfig = async (req, res) => {
+  try {
+    const canonicalKey = canonicalizeModuleKey(req.params.moduleKey);
+    if (!canonicalKey) {
+      return sendError(res, 'moduleKey is required', 400);
+    }
+
+    const incomingConfig = req.body?.config && typeof req.body.config === 'object'
+      ? req.body.config
+      : req.body;
+    const incomingSubmodules = req.body?.submodules && typeof req.body.submodules === 'object'
+      ? req.body.submodules
+      : null;
+
+    const [existingRows] = await db.query(
+      'SELECT id, title, is_enabled, sort_order, config FROM aura_module_settings WHERE module_key = ? LIMIT 1',
+      [canonicalKey]
+    );
+
+    let existingCfg = {};
+    if (existingRows?.[0]?.config) {
+      try {
+        existingCfg = typeof existingRows[0].config === 'string'
+          ? JSON.parse(existingRows[0].config)
+          : existingRows[0].config;
+      } catch (_) {}
+    }
+
+    // Sanitize incoming config (strip non-config wrapper fields)
+    const cleanPatch = { ...incomingConfig };
+    delete cleanPatch.submodules;
+    delete cleanPatch.config;
+
+    const mergedConfig = {
+      ...(DEFAULT_MODULE_CONFIGS[canonicalKey] || {}),
+      ...existingCfg,
+      ...cleanPatch
+    };
+
+    const title = getFriendlyModuleTitle(canonicalKey, existingRows?.[0]?.title);
+    const defaultEnabled = existingRows?.[0]?.is_enabled !== undefined ? Number(existingRows[0].is_enabled) : 1;
+    const sortOrder = existingRows?.[0]?.sort_order ?? (canonicalKey === 'leasing' ? 24 : canonicalKey === 'repairs' ? 27 : 0);
+
+    await db.query(`
+      INSERT INTO aura_module_settings (module_key, title, is_enabled, sort_order, config)
+      VALUES (?, ?, ?, ?, ?)
+      ON DUPLICATE KEY UPDATE
+        title = VALUES(title),
+        config = VALUES(config)
+    `, [canonicalKey, title, defaultEnabled, sortOrder, JSON.stringify(mergedConfig)]);
+
+    // Keep legacy alias row (rental / repair) config in sync if present
+    const aliasList = getAliasesForKey(canonicalKey).filter((a) => a !== canonicalKey);
+    if (aliasList.length > 0) {
+      await db.query(
+        'UPDATE aura_module_settings SET title = ?, config = ? WHERE module_key IN (?)',
+        [title, JSON.stringify(mergedConfig), aliasList]
+      ).catch(() => {});
+    }
+
+    if (incomingSubmodules) {
+      for (const [subKey, subVal] of Object.entries(incomingSubmodules)) {
+        const enabledInt = subVal === true || subVal === 1 || subVal === '1' ? 1 : 0;
+        await upsertAndSyncSubmodule(subKey, enabledInt);
+      }
+    }
+
+    await logActivity({
+      req,
+      action: 'update_module_config',
+      tableName: 'aura_module_settings',
+      recordId: canonicalKey,
+      newValues: { config: mergedConfig, submodules: incomingSubmodules || undefined }
+    });
+
+    return sendSuccess(res, {
+      module_key: canonicalKey,
+      title,
+      config: mergedConfig
+    }, `Module settings for '${title}' saved successfully`);
+  } catch (err) {
+    return sendError(res, 'Failed to update module settings config', 500, err.message);
   }
 };
 
@@ -792,13 +1619,9 @@ exports.toggleSubmodule = async (req, res) => {
       return sendError(res, 'sub_module_key is required', 400);
     }
 
-    const isEnabled = enabled === true || enabled === 1 ? 1 : 0;
+    const isEnabled = enabled === true || enabled === 1 || enabled === '1' ? 1 : 0;
 
-    await db.query(`
-      UPDATE aura_sub_module_settings
-      SET is_enabled = ?, updated_at = NOW()
-      WHERE sub_module_key = ?
-    `, [isEnabled, sub_module_key]);
+    await upsertAndSyncSubmodule(sub_module_key, isEnabled);
 
     return sendSuccess(res, { sub_module_key, is_enabled: isEnabled === 1 }, `Sub-module '${sub_module_key}' ${isEnabled ? 'enabled' : 'disabled'}`);
   } catch (err) {
@@ -994,8 +1817,34 @@ const MODULE_PERMISSION_MAPPING = {
   reports: ['reports', 'eports'],
   'front-end': ['web', 'ecommerce'],
   ecommerce: ['web', 'ecommerce'],
+  shop: ['web', 'ecommerce'],
+  emenu: ['emenu', 'pos', 'tables', 'web'],
+  e_menu: ['emenu', 'pos', 'tables', 'web'],
+  telegram: ['telegram', 'web', 'ecommerce'],
+  telegram_mini_app: ['telegram', 'web', 'ecommerce'],
   cms: ['web', 'cms'],
-  clinic: ['clinic', 'patients']
+  clinic: ['clinic', 'patients'],
+  rental: ['leasing', 'drivers', 'truckings'],
+  repair: ['repairs'],
+  hotel_apartment: ['room', 'rooms', 'property'],
+  loan: ['loans', 'loan'],
+  pawn: ['pawns'],
+  saving: ['savings'],
+  installment: ['installments'],
+  concrete: ['concretes'],
+  clearance: ['clearances'],
+  school: ['schools', 'class', 'levels'],
+  project: ['projects'],
+  manufaturing: ['workorder', 'repairs'],
+  manufacturing: ['workorder', 'repairs'],
+  exchange: ['money_change', 'currencies'],
+  expense: ['expenses'],
+  tickets: ['tickets', 'e_ticket'],
+  e_ticket: ['tickets', 'e_ticket'],
+  fuel: ['fuel', 'sales'],
+  reward_exchange: ['reward_exchange', 'products'],
+  express: ['express', 'deliveries'],
+  email_marketing: ['email_marketing', 'email_templates']
 };
 
 /**
@@ -1288,4 +2137,57 @@ exports.deleteModulePermission = async (req, res) => {
   } catch (err) {
     return sendError(res, 'Failed to delete module permission', 500, err.message);
   }
+};
+
+/**
+ * Shared helper to check whether the global Telegram Mini App module is currently active.
+ */
+exports.isTelegramModuleActive = async () => {
+  try {
+    let hasTelegramModRow = false;
+    let isTelegramActive = true;
+
+    const [modRows] = await db.query(
+      "SELECT active FROM aura_modules WHERE name IN ('telegram', 'telegram_mini_app') OR module = 'enable_telegram' LIMIT 1"
+    );
+    if (modRows && modRows.length > 0) {
+      hasTelegramModRow = true;
+      isTelegramActive = Number(modRows[0].active) === 1;
+    } else {
+      const [msRows] = await db.query(
+        "SELECT is_enabled FROM aura_module_settings WHERE module_key = 'telegram' LIMIT 1"
+      );
+      if (msRows && msRows.length > 0) {
+        hasTelegramModRow = true;
+        isTelegramActive = Number(msRows[0].is_enabled) === 1;
+      }
+    }
+
+    const [settingsRows] = await db.query('SELECT enable_telegram FROM aura_settings LIMIT 1');
+    if (settingsRows && settingsRows.length > 0 && settingsRows[0].enable_telegram !== undefined) {
+      const settingEnabled = Number(settingsRows[0].enable_telegram) === 1;
+      isTelegramActive = hasTelegramModRow ? (isTelegramActive && settingEnabled) : settingEnabled;
+    }
+
+    return isTelegramActive;
+  } catch (_) {
+    return true;
+  }
+};
+
+/**
+ * Shared helper to check whether the global eMenu module is currently active.
+ */
+exports.isEmenuModuleActive = async () => {
+  try {
+    const [settingsRows] = await db.query('SELECT module_emenu FROM aura_settings LIMIT 1');
+    if (settingsRows.length && settingsRows[0].module_emenu !== undefined && settingsRows[0].module_emenu !== null) {
+      return Number(settingsRows[0].module_emenu) === 1;
+    }
+    const [modRows] = await db.query("SELECT active FROM aura_modules WHERE LOWER(name) = 'emenu' LIMIT 1");
+    if (modRows.length) {
+      return Number(modRows[0].active) === 1;
+    }
+  } catch (_) {}
+  return false;
 };

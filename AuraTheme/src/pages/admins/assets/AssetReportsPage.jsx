@@ -25,6 +25,8 @@ import {
 } from '@ant-design/icons';
 import axios from 'axios';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 
@@ -33,6 +35,15 @@ const AssetReportsPage = () => {
   const [reportType, setReportType] = useState('by_category');
   const [loading, setLoading] = useState(false);
   const [reportData, setReportData] = useState([]);
+  const reportRowKey = (r, idx) =>
+    r.id ||
+    r.asset_id ||
+    r.category_id ||
+    (r.asset_code ? `code_${r.asset_code}` : null) ||
+    (r.location_name ? `loc_${r.location_name}` : null) ||
+    (r.category_name ? `cat_${r.category_name}` : null) ||
+    `report_row_${idx}`;
+  const assetReportSelection = useTableBulkSelection({ dataSource: reportData, rowKey: reportRowKey });
 
   const fetchReport = async (type = reportType) => {
     setLoading(true);
@@ -276,7 +287,7 @@ const AssetReportsPage = () => {
           title: t('method', 'Method'),
           dataIndex: 'disposal_method',
           key: 'disposal_method',
-          render: m => <Tag color="purple">{m?.toUpperCase()}</Tag>
+          render: m => <Tag color="purple">{String(m || '').toUpperCase()}</Tag>
         },
         {
           title: t('disposal_date', 'Date'),
@@ -374,10 +385,19 @@ const AssetReportsPage = () => {
         </Radio.Group>
       </div>
 
+      <ListBulkActionsBar
+        selectedCount={assetReportSelection.selectedCount}
+        totalCount={reportData.length}
+        itemLabel="report rows"
+        onExportSelected={() => assetReportSelection.exportSelected({ columns: getColumns(), fileName: `aura_asset_report_${reportType}` })}
+        onClear={assetReportSelection.clearSelection}
+      />
+
       <Table
         dataSource={reportData}
         columns={getColumns()}
-        rowKey={(r) => r.id || r.category_id || r.asset_id || `${r.category_name || 'asset'}_${r.total_count || 'row'}`}
+        rowKey={reportRowKey}
+        rowSelection={assetReportSelection.rowSelection}
         loading={loading}
         size="middle"
         pagination={false}

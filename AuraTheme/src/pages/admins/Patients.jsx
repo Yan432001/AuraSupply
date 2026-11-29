@@ -63,6 +63,8 @@ import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { useTranslation } from '../../contexts/LanguageContext';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
 import { fetchAdminCustomers } from '../../utils/apiconfig';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 import dayjs from 'dayjs';
 
 const { Text, Title } = Typography;
@@ -111,7 +113,6 @@ const Patients = () => {
   const [searchText, setSearchText] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterDepartment, setFilterDepartment] = useState('all');
-  const [selectedRowKeys, setSelectedRowKeys] = useState([]);
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [modalMode, setModalMode] = useState('view');
   const [selectedPatient, setSelectedPatient] = useState(null);
@@ -125,6 +126,7 @@ const Patients = () => {
       const rawList = res?.data || (Array.isArray(res) ? res : []);
       const mapped = rawList.map((c) => ({
         id: `#CUS-${c.id}`,
+        rawId: c.id,
         name: c.first_name ? `${c.first_name} ${c.last_name || ''}`.trim() : (c.name || c.username || c.company || `Customer #${c.id}`),
         gender: c.gender ? (c.gender.toLowerCase() === 'female' ? 'Female' : 'Male') : 'Unspecified',
         age: c.age || 30,
@@ -188,6 +190,28 @@ const Patients = () => {
 
     return filtered;
   }, [patients, searchText, filterStatus, filterDepartment]);
+
+  const patientSelection = useTableBulkSelection({
+    dataSource: filteredPatients,
+    rowKey: 'id',
+  });
+  const { selectedRowKeys, rowSelection } = patientSelection;
+
+  const deletePatientById = async (id, row) => {
+    const dbId = row?.rawId || String(id).replace(/^#CUS-/, '');
+    const authToken = localStorage.getItem('aura_web_token') || localStorage.getItem('aura_admin_token') || localStorage.getItem('token');
+    const res = await fetch(`/api/admin/customers/${dbId}`, {
+      method: 'DELETE',
+      headers: {
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      },
+    });
+    const json = await res.json();
+    if (!json?.status) {
+      throw new Error(json?.message || `Failed to delete record #${dbId}`);
+    }
+    return json;
+  };
 
   // Get unique departments for filter
   const departments = useMemo(() => {
@@ -422,7 +446,11 @@ const Patients = () => {
   };
 
   const handleExport = () => {
-    message.success(t('export_started', 'Export started. File will be ready shortly.'));
+    patientSelection.exportSelected({
+      columns,
+      fileName: 'clinic_patients',
+      fallbackRows: filteredPatients,
+    });
   };
 
   const handleRefresh = () => {
@@ -431,12 +459,6 @@ const Patients = () => {
 
   const handlePrint = () => {
     window.print();
-  };
-
-  // Row selection
-  const rowSelection = {
-    selectedRowKeys,
-    onChange: (selectedRowKeys) => setSelectedRowKeys(selectedRowKeys),
   };
 
   // Render patient detail modal content
@@ -973,11 +995,6 @@ const Patients = () => {
                 <Option key={dept} value={dept}>{dept}</Option>
               ))}
             </Select>
-            {selectedRowKeys.length > 0 && (
-              <Text style={{ color: adminTheme.subtext, fontSize: 13 }}>
-                {selectedRowKeys.length} {t('selected', 'selected')}
-              </Text>
-            )}
           </Flex>
           <Space>
             <Tooltip title={t('refresh', 'Refresh')}>
@@ -991,6 +1008,27 @@ const Patients = () => {
             </Tooltip>
           </Space>
         </Flex>
+
+        <ListBulkActionsBar
+          selectedCount={selectedRowKeys.length}
+          totalCount={filteredPatients.length}
+          itemLabel={t('patients', 'patients')}
+          onExportSelected={() =>
+            patientSelection.exportSelected({
+              columns,
+              fileName: 'clinic_patients',
+              fallbackRows: filteredPatients,
+            })
+          }
+          onBulkDelete={() =>
+            patientSelection.runBulkDelete(deletePatientById, {
+              onRefresh: loadCustomers,
+              entityLabel: 'patient',
+            })
+          }
+          bulkDeleting={patientSelection.bulkDeleting}
+          onClear={patientSelection.clearSelection}
+        />
 
         {/* Table */}
         {filteredPatients.length ? (

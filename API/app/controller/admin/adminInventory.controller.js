@@ -10,6 +10,11 @@ exports.listProducts = async (req, res) => {
     const {
       search,
       category_id,
+      brand_id,
+      brand,
+      biller_id,
+      shop_id,
+      store_id,
       warehouse_id,
       stock_status,
       status,
@@ -20,9 +25,13 @@ exports.listProducts = async (req, res) => {
       sort_order = 'DESC'
     } = req.query;
 
+    const scopedIds = req.storeScope?.effectiveBillerIds ?? null;
     const result = await InventoryModel.getProducts({
       search,
       category_id,
+      brand_id: brand_id || brand,
+      biller_id: scopedIds ? null : (biller_id || shop_id || store_id),
+      biller_ids: scopedIds,
       warehouse_id,
       stock_status,
       status,
@@ -41,12 +50,14 @@ exports.listProducts = async (req, res) => {
 };
 
 /**
- * GET /api/admin/inventory/products/:id
+ * GET /api/admin/inventory/products/:id & GET /api/admin/products/:id
  */
 exports.getProduct = async (req, res) => {
   try {
     const { id } = req.params;
-    const product = await InventoryModel.getProductById(id);
+    const isAdmin = Boolean(req.Owner || req.Admin || Number(req.user?.level) <= 2);
+    const allowedWarehouseIds = isAdmin ? null : (Array.isArray(req.warehouseIds) ? req.warehouseIds : []);
+    const product = await InventoryModel.getProductById(id, { isAdmin, allowedWarehouseIds });
     if (!product) return sendError(res, 'Product not found', 404);
     return sendSuccess(res, product, 'Product details fetched successfully');
   } catch (err) {
@@ -59,7 +70,11 @@ exports.getProduct = async (req, res) => {
  */
 exports.createProduct = async (req, res) => {
   try {
-    const product = await InventoryModel.createProduct(req.body);
+    const payload = { ...req.body };
+    if (!payload.biller_id && req.storeScope?.activeBillerId) {
+      payload.biller_id = req.storeScope.activeBillerId;
+    }
+    const product = await InventoryModel.createProduct(payload);
 
     await logActivity({
       req,

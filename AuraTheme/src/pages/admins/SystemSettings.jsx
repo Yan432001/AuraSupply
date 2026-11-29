@@ -43,7 +43,9 @@ import {
   BlockOutlined,
   TagsOutlined,
   DeploymentUnitOutlined,
-  AppstoreOutlined
+  AppstoreOutlined,
+  SendOutlined,
+  PhoneOutlined
 } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -52,6 +54,8 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useLanguage, useTranslation, SUPPORTED_LANGUAGES } from '../../contexts/LanguageContext';
 import ThemeSettings from '../../contexts/ThemeSettings';
 import { WALLPAPER_PRESETS } from '../../utils/uiTheme';
+import AuraAssetUploader from '../../components/common/AuraAssetUploader';
+import SessionManagementPanel from '../../components/common/SessionManagementPanel';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -107,9 +111,16 @@ export default function SystemSettings() {
   const fetchSettings = async () => {
     try {
       setLoading(true);
-      const res = await axios.get('/api/admin/system-settings');
-      if (res.data?.status && res.data.data) {
-        const { settings = {}, posSettings = {}, lookups: lks = {} } = res.data.data;
+      const [res, shopRes] = await Promise.allSettled([
+        axios.get('/api/admin/system-settings'),
+        axios.get('/api/shop-settings'),
+      ]);
+
+      const sysData = res.status === 'fulfilled' && res.value.data?.status ? res.value.data.data : null;
+      const shopData = shopRes.status === 'fulfilled' ? (shopRes.value.data?.data || shopRes.value.data?.settings || {}) : {};
+
+      if (sysData) {
+        const { settings = {}, posSettings = {}, lookups: lks = {} } = sysData;
         setSettingsData(settings);
         setPosSettingsData(posSettings);
         setLookups(lks);
@@ -128,6 +139,8 @@ export default function SystemSettings() {
           mmode: settings.mmode === 1,
           allow_reg: settings.allow_reg === 1,
           reg_ver: settings.reg_ver === 1,
+          owner_telegram_username: shopData.owner_telegram_username || '@AuraOwner',
+          owner_telegram_phone: shopData.owner_telegram_phone || '+855 12 345 678',
 
           // Products
           product_expiry: settings.product_expiry === 1,
@@ -271,6 +284,25 @@ export default function SystemSettings() {
         posSettings: sanitizedPos,
       });
 
+      // Synchronize Default Currency and rebase if changed
+      if (values.default_currency && values.default_currency !== settingsData?.default_currency) {
+        await axios.post('/api/admin/currencies/set-default', { code: values.default_currency }).catch(() => null);
+      }
+
+      // Synchronize Owner Telegram settings to shop-settings & local storage
+      if (values.owner_telegram_username !== undefined || values.owner_telegram_phone !== undefined) {
+        await axios.post('/api/shop-settings', {
+          owner_telegram_username: values.owner_telegram_username,
+          owner_telegram_phone: values.owner_telegram_phone,
+        }).catch(() => null);
+        try {
+          const local = JSON.parse(localStorage.getItem('aura_storefront_settings_v1') || '{}');
+          local.owner_telegram_username = values.owner_telegram_username;
+          local.owner_telegram_phone = values.owner_telegram_phone;
+          localStorage.setItem('aura_storefront_settings_v1', JSON.stringify(local));
+        } catch (_) {}
+      }
+
       if (res.data?.status) {
         message.success(t('settings_saved_success', 'System settings saved and applied successfully!'));
         fetchSettings();
@@ -278,6 +310,11 @@ export default function SystemSettings() {
         message.error(res.data?.message || t('error_saving_settings', 'Failed to save settings'));
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       console.error('Error saving settings:', err);
       message.error(t('verify_form_fields', 'Please verify required fields in the active tabs.'));
     } finally {
@@ -395,6 +432,16 @@ export default function SystemSettings() {
             style={{ borderRadius: 6, fontWeight: 600, borderColor: '#2563eb', color: '#2563eb' }}
           >
             {t('modules', 'Modules (Switchboard)')}
+          </Button>
+          <Button
+            size="small"
+            type="primary"
+            ghost
+            icon={<SettingOutlined />}
+            onClick={() => navigate('/admins/settings/media-assets')}
+            style={{ borderRadius: 6, fontWeight: 600 }}
+          >
+            {t('media_assets_folder', 'Assets Folder & Owner Crop')}
           </Button>
         </Space>
       </Card>
@@ -544,6 +591,57 @@ export default function SystemSettings() {
                               <Option value="2">DD/MM/YYYY (18/10/2026)</Option>
                               <Option value="3">MM/DD/YYYY (10/18/2026)</Option>
                             </Select>
+                          </Form.Item>
+                        </Col>
+                      </Row>
+
+                      <Divider orientation="left">{t('enterprise_logos', 'ឡូហ្គោប្រព័ន្ធ និងវិក្កយបត្រ (Enterprise Logos — assets/logos)')}</Divider>
+
+                      <Row gutter={[20, 16]}>
+                        <Col xs={24} md={12}>
+                          <Form.Item
+                            name="logo"
+                            label={<span style={{ fontWeight: 600 }}>{t('site_logo', 'System / Header Logo (assets/logos)')}</span>}
+                          >
+                            <AuraAssetUploader section="logo" folder="logos" previewHeight={110} />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} md={12}>
+                          <Form.Item
+                            name="logo2"
+                            label={<span style={{ fontWeight: 600 }}>{t('biller_receipt_logo', 'Biller / Login & Receipt Logo (assets/logos)')}</span>}
+                          >
+                            <AuraAssetUploader section="logo" folder="logos" previewHeight={110} />
+                          </Form.Item>
+                        </Col>
+                      </Row>
+
+                      <Divider orientation="left">
+                        <Space>
+                          <SendOutlined style={{ color: '#0284c7' }} />
+                          <span style={{ fontWeight: 700, color: '#0284c7' }}>
+                            {t('owner_telegram_settings_heading', 'Telegram & ទំនាក់ទំនងផ្ទាល់របស់ Owner (Owner Telegram & Direct Phone)')}
+                          </span>
+                        </Space>
+                      </Divider>
+
+                      <Row gutter={[20, 16]}>
+                        <Col xs={24} md={12}>
+                          <Form.Item
+                            name="owner_telegram_phone"
+                            label={<span style={{ fontWeight: 600 }}>{t('owner_telegram_phone', 'លេខទូរស័ព្ទ Telegram ផ្ទាល់របស់ Owner (Owner Telegram Phone)')}</span>}
+                            tooltip="លេខទូរស័ព្ទសម្រាប់ទទួលការស្នើសុំប្រឹក្សាសេវាកម្ម (Request Consultation) ពីអតិថិជនលើ Website Service Page"
+                          >
+                            <Input placeholder="+855 12 345 678" prefix={<PhoneOutlined style={{ color: '#0284c7' }} />} />
+                          </Form.Item>
+                        </Col>
+                        <Col xs={24} md={12}>
+                          <Form.Item
+                            name="owner_telegram_username"
+                            label={<span style={{ fontWeight: 600 }}>{t('owner_telegram_username', 'ឈ្មោះ Telegram Username របស់ Owner (Owner Telegram Handle)')}</span>}
+                            tooltip="Telegram Username របស់ Owner (ឧ. @AuraOwner) សម្រាប់បើក link https://t.me/<username> ពេលអតិថិជនស្នើសុំសេវាកម្ម"
+                          >
+                            <Input placeholder="@AuraOwner" prefix={<SendOutlined style={{ color: '#0284c7' }} />} />
                           </Form.Item>
                         </Col>
                       </Row>
@@ -1411,29 +1509,26 @@ export default function SystemSettings() {
 
                         <Col xs={24} lg={12}>
                           <Text strong style={{ display: 'block', fontSize: 14, color: adminTheme.text, marginBottom: 8 }}>
-                            {t('custom_wallpaper_url', 'Custom Wallpaper Background')}
+                            {t('custom_wallpaper_url', 'Custom Wallpaper Background (assets/banners)')}
                           </Text>
                           <Space direction="vertical" style={{ width: '100%' }}>
-                            <Space.Compact style={{ width: '100%' }}>
-                              <Input
-                                placeholder="Paste high-res image URL (e.g. Unsplash or corporate wallpaper)"
-                                value={customWallpaperInput}
-                                onChange={(e) => setCustomWallpaperInput(e.target.value)}
-                              />
-                              <Button
-                                type="primary"
-                                onClick={() => {
-                                  updateTransparentSystem({
-                                    enabled: true,
-                                    preset: 'custom',
-                                    customWallpaperUrl: customWallpaperInput,
-                                  });
-                                  message.success(t('wallpaper_applied', 'Wallpaper updated!'));
-                                }}
-                              >
-                                {t('apply', 'Apply')}
-                              </Button>
-                            </Space.Compact>
+                            <AuraAssetUploader
+                              section="wallpaper"
+                              folder="banners"
+                              previewHeight={110}
+                              value={customWallpaperInput}
+                              onChange={(uploadedUrl) => {
+                                setCustomWallpaperInput(uploadedUrl);
+                                updateTransparentSystem({
+                                  enabled: Boolean(uploadedUrl),
+                                  preset: uploadedUrl ? 'custom' : 'default',
+                                  customWallpaperUrl: uploadedUrl || '',
+                                });
+                                if (uploadedUrl) {
+                                  message.success(t('wallpaper_applied', 'Wallpaper updated from assets!'));
+                                }
+                              }}
+                            />
                             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                               {Object.entries(WALLPAPER_PRESETS).slice(0, 5).map(([k, p]) => (
                                 <Tag
@@ -1455,6 +1550,21 @@ export default function SystemSettings() {
                           </Space>
                         </Col>
                       </Row>
+                    </div>
+                  ),
+                },
+
+                // 12. SESSION & AUTO-LOGOUT SECURITY
+                {
+                  key: 'session_security',
+                  label: (
+                    <span>
+                      <LockOutlined /> {t('session_security', 'Session & Auto-Logout')}
+                    </span>
+                  ),
+                  children: (
+                    <div style={{ paddingTop: 10 }}>
+                      <SessionManagementPanel showPolicyEditor={true} />
                     </div>
                   ),
                 },

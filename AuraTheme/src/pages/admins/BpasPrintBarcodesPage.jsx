@@ -63,7 +63,15 @@ const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
 
 // Single SVG Barcode Renderer using JsBarcode
-const SvgBarcode = ({ value, format = 'CODE128', width = 1.3, height = 36, displayValue = true, fontSize = 10 }) => {
+const SvgBarcode = ({
+  value,
+  format = 'CODE128',
+  width = 1.3,
+  height = 36,
+  displayValue = true,
+  fontSize = 10,
+  lineColor = '#0f172a',
+}) => {
   const svgRef = useRef(null);
 
   useEffect(() => {
@@ -82,7 +90,8 @@ const SvgBarcode = ({ value, format = 'CODE128', width = 1.3, height = 36, displ
           fontSize,
           margin: 2,
           textMargin: 1,
-          background: 'transparent'
+          background: 'transparent',
+          lineColor,
         });
       } catch (err) {
         try {
@@ -94,14 +103,15 @@ const SvgBarcode = ({ value, format = 'CODE128', width = 1.3, height = 36, displ
             fontSize,
             margin: 2,
             textMargin: 1,
-            background: 'transparent'
+            background: 'transparent',
+            lineColor,
           });
         } catch (e) {
           console.warn('Barcode render fallback error:', e);
         }
       }
     }
-  }, [value, format, width, height, displayValue, fontSize]);
+  }, [value, format, width, height, displayValue, fontSize, lineColor]);
 
   return <svg ref={svgRef} className="bcimg" style={{ maxWidth: '100%', height: 'auto', display: 'block', margin: '0 auto' }} />;
 };
@@ -959,9 +969,14 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
 
   const styleConfig = getStyleConfig();
 
-  // Render Barcode Label Item (matches AURA_v1 layout & hierarchy)
+  // Render Standard Barcode Label Item (always crisp white sticker + black barcode ink for WYSIWYG print-out)
   const renderBarcodeLabel = (lbl, isSingleSample = false) => {
     const isRowLayout = isSingleSample || previewViewMode === 'rows';
+    const labelBg = '#ffffff';
+    const labelBorder = '1px solid #cbd5e1';
+    const labelPrimaryText = '#0f172a';
+    const labelSecondaryText = '#334155';
+    const labelMutedText = '#64748b';
 
     return (
       <div
@@ -973,10 +988,15 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
           minHeight: `${styleConfig.itemHeightPx || 120}px`,
           margin: '0 auto',
           padding: '6px 8px',
-          background: '#ffffff',
-          border: '1px solid #cbd5e1',
+          background: labelBg,
+          color: labelPrimaryText,
+          border: labelBorder,
           borderRadius: 4,
-          boxShadow: isRowLayout ? '0 1px 3px rgba(0,0,0,0.08)' : '0 1px 2px rgba(0,0,0,0.04)',
+          boxShadow: adminTheme.isDark
+            ? '0 2px 10px rgba(0, 0, 0, 0.45)'
+            : isRowLayout
+            ? '0 1px 3px rgba(0,0,0,0.08)'
+            : '0 1px 2px rgba(0,0,0,0.04)',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -992,7 +1012,7 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
             style={{
               fontSize: 10,
               fontWeight: 700,
-              color: '#334155',
+              color: labelSecondaryText,
               textTransform: 'uppercase',
               letterSpacing: 0.5,
               lineHeight: 1.1,
@@ -1010,7 +1030,7 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
             style={{
               fontSize: 12.5,
               fontWeight: 800,
-              color: '#0f172a',
+              color: labelPrimaryText,
               lineHeight: 1.1,
               marginBottom: 2
             }}
@@ -1026,7 +1046,7 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
             style={{
               fontSize: 9.5,
               fontWeight: 700,
-              color: '#0f172a',
+              color: labelPrimaryText,
               textTransform: 'uppercase',
               textAlign: 'center',
               lineHeight: 1.15,
@@ -1047,7 +1067,7 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
           <div
             style={{
               fontSize: 8,
-              color: '#64748b',
+              color: labelMutedText,
               display: 'flex',
               gap: 4,
               flexWrap: 'wrap',
@@ -1063,7 +1083,7 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
           </div>
         )}
 
-        {/* 5. Barcode SVG with Barcode value underneath (86337976 style) */}
+        {/* 5. Standard Black-on-White Barcode SVG with Barcode value underneath */}
         <div style={{ margin: '1px 0', width: '100%', display: 'flex', justifyContent: 'center' }}>
           <SvgBarcode
             value={lbl.barcode}
@@ -1072,26 +1092,27 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
             width={styleConfig.barcodeWidth || 1.1}
             fontSize={8.5}
             displayValue={true}
+            lineColor="#000000"
           />
         </div>
 
         {/* 6. Product Unit (if checked) */}
         {printUnit && (lbl.unit_name || lbl.unit) && (
-          <div style={{ fontSize: 8.5, color: '#475569', fontWeight: 600, marginTop: 1 }}>
+          <div style={{ fontSize: 8.5, color: labelSecondaryText, fontWeight: 600, marginTop: 1 }}>
             Unit: {lbl.unit_name || lbl.unit}
           </div>
         )}
 
         {/* 7. Category (if checked) */}
         {printCategory && (lbl.category_name || lbl.category) && (
-          <div style={{ fontSize: 8, color: '#64748b', marginTop: 1 }}>
+          <div style={{ fontSize: 8, color: labelMutedText, marginTop: 1 }}>
             Category: {lbl.category_name || lbl.category}
           </div>
         )}
 
         {/* 8. Weight (if checked) */}
         {printWeight && lbl.weight && (
-          <div style={{ fontSize: 8, color: '#475569', marginTop: 1 }}>
+          <div style={{ fontSize: 8, color: labelSecondaryText, marginTop: 1 }}>
             Weight: {lbl.weight}g
           </div>
         )}
@@ -1187,6 +1208,7 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
                 justify-content: center !important;
                 text-align: center !important;
                 background: #ffffff !important;
+                color: #0f172a !important;
                 border: 1px solid #cbd5e1 !important;
                 border-radius: 4px !important;
                 padding: 6px 8px !important;
@@ -1197,6 +1219,10 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
                 page-break-inside: avoid !important;
                 break-inside: avoid !important;
                 box-shadow: none !important;
+              }
+              .barcode-single-item div,
+              .barcode-single-item span {
+                color: #0f172a !important;
               }
               svg.bcimg {
                 max-width: 100% !important;
@@ -1797,9 +1823,9 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
                 </label>
                 <div
                   style={{
-                    background: '#f8fafc',
-                    border: '1px solid #cbd5e1',
-                    borderRadius: 6,
+                    background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.72)' : '#f8fafc',
+                    border: `1px solid ${adminTheme.border}`,
+                    borderRadius: 8,
                     padding: 12,
                     display: 'flex',
                     justifyContent: 'center',
@@ -1864,9 +1890,9 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
               justifyContent: 'center',
               gap: 12,
               padding: '24px 12px',
-              background: '#f8fafc',
+              background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.65)' : '#f8fafc',
               borderRadius: 8,
-              border: '1px dashed #cbd5e1'
+              border: `1px dashed ${adminTheme.border}`
             }}
           >
             {generatedLabels.map((lbl) => renderBarcodeLabel(lbl, false))}
@@ -1880,9 +1906,9 @@ export default function BpasPrintBarcodesPage({ onBack, preselectedItems = [] })
               gridTemplateColumns: styleConfig.gridCols || 'repeat(auto-fill, minmax(195px, 1fr))',
               gap: 10,
               padding: 12,
-              background: '#fff',
+              background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.65)' : '#ffffff',
               borderRadius: 8,
-              border: '1px dashed #cbd5e1'
+              border: `1px dashed ${adminTheme.border}`
             }}
           >
             {generatedLabels.map((lbl) => renderBarcodeLabel(lbl, false))}

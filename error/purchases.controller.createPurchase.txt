@@ -1,0 +1,8 @@
+[08/11/2026 13:45:30]Error: Column 'weight' cannot be null
+    at Object.createPurchase (C:\AuraSupply\API\app\models\admins\purchases.model.js:649:22)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async exports.createPurchase (C:\AuraSupply\API\app\controller\admin\purchases.controller.js:110:25)
+[08/11/2026 13:45:47]Error: Column 'weight' cannot be null
+    at Object.createPurchase (C:\AuraSupply\API\app\models\admins\purchases.model.js:649:22)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async exports.createPurchase (C:\AuraSupply\API\app\controller\admin\purchases.controller.js:110:25)

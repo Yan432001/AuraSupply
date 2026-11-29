@@ -43,9 +43,12 @@ export default function Login() {
   const [socialModalOpen, setSocialModalOpen] = useState(false);
   const [socialProvider, setSocialProvider] = useState('google');
 
-  // Detect auto-logout due to inactivity
+  // Detect auto-logout reason (inactivity / revoked / expired)
   const searchParams = new URLSearchParams(location.search);
-  const isInactiveLogout = searchParams.get('reason') === 'inactivity';
+  const logoutReason = searchParams.get('reason');
+  const isInactiveLogout = logoutReason === 'inactivity';
+  const isRevokedLogout = logoutReason === 'revoked';
+  const isExpiredLogout = logoutReason === 'expired';
 
   // Destination after login
   const from = location.state?.from?.pathname || '/profile';
@@ -95,6 +98,7 @@ export default function Login() {
           profile.role === 'owner' ||
           profile.role === 'admin' ||
           rawUser.toLowerCase() === 'admin' ||
+          rawUser.toLowerCase() === 'aurasupply' ||
           rawUser.toLowerCase() === 'sbcsolutions'
         );
 
@@ -111,9 +115,10 @@ export default function Login() {
           tier: isStaff ? 'System Administrator' : (profile.role === 'supplier' ? 'Verified Supplier' : 'Valued Customer')
         };
 
+        const latestPolicy = payload.sessionPolicy || res.sessionPolicy;
         if (isStaff) {
-          if (loginAdmin) loginAdmin({ token, user: userData });
-          if (loginWeb) loginWeb({ token, user: userData });
+          if (loginAdmin) loginAdmin({ token, user: userData, sessionPolicy: latestPolicy });
+          if (loginWeb) loginWeb({ token, user: userData, sessionPolicy: latestPolicy });
           localStorage.setItem('token', token);
           localStorage.setItem('user', JSON.stringify(userData));
           message.success(`${t('welcome_back', 'Welcome back')}, ${userData.name}!`);
@@ -123,7 +128,7 @@ export default function Login() {
         }
 
         if (loginWeb) {
-          loginWeb({ token, user: userData });
+          loginWeb({ token, user: userData, sessionPolicy: latestPolicy });
         } else {
           login(userData);
         }
@@ -238,15 +243,7 @@ export default function Login() {
             {t('or_sign_in_with_credentials', 'Or sign in with credentials')}
           </Divider>
 
-          {isInactiveLogout && (
-            <Alert
-              message={t('session_expired_title', 'Session Expired')}
-              description={t('session_expired_inactivity', 'Your session has expired due to inactivity. Please sign in again.')}
-              type="warning"
-              showIcon
-              style={{ marginBottom: 18, borderRadius: 10 }}
-            />
-          )}
+
 
           {errorMsg && (
             <Alert message={errorMsg} type="error" showIcon style={{ marginBottom: 18, borderRadius: 10 }} />
@@ -367,8 +364,8 @@ export default function Login() {
                 type="dashed"
                 size="small"
                 onClick={() => {
-                  form.setFieldsValue({ emailOrUsername: 'sbcsolutions', password: 'Sbc@12345' });
-                  onFinish({ emailOrUsername: 'sbcsolutions', password: 'Sbc@12345' });
+                  form.setFieldsValue({ emailOrUsername: 'aurasupply', password: 'Sbc@12345' });
+                  onFinish({ emailOrUsername: 'aurasupply', password: 'Sbc@12345' });
                 }}
                 style={{
                   borderRadius: 20,
@@ -378,7 +375,7 @@ export default function Login() {
                   background: '#f5f3ff'
                 }}
               >
-                ⚡ sbcsolutions / Sbc@12345
+                ⚡ aurasupply / Sbc@12345
               </Button>
             </div>
           </Form>

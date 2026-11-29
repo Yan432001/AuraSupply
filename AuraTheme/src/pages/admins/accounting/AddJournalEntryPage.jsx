@@ -30,11 +30,13 @@ import {
 import dayjs from 'dayjs';
 import axios from 'axios';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import { useAdminTheme } from '../../../hooks/useAdminTheme';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
 
 const AddJournalEntryPage = ({ onCancel, onSuccess }) => {
+  const adminTheme = useAdminTheme();
   const { t } = useTranslation();
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
@@ -341,7 +343,7 @@ const AddJournalEntryPage = ({ onCancel, onSuccess }) => {
           />
 
           {/* Totals Summary Footer */}
-          <div style={{ marginTop: 16, background: '#f8fafc', padding: '16px 20px', borderRadius: 8 }}>
+          <div style={{ marginTop: 16, background: adminTheme.cardMuted, border: `1px solid ${adminTheme.border}`, padding: '16px 20px', borderRadius: 8 }}>
             <Row justify="end" align="middle" gutter={24}>
               <Col>
                 <Text type="secondary">{t('total_debits', 'Total Debits')}:</Text>{' '}

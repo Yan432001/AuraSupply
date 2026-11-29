@@ -15,16 +15,20 @@ import BpasPurchaseOrdersWorkspace from './BpasPurchaseOrdersWorkspace';
 import BpasAddPurchaseOrderPage from './BpasAddPurchaseOrderPage';
 import AdminModulesManager from './AdminModulesManager';
 import AdminBranchesManager from './AdminBranchesManager';
+import AdminWarehousesManager from './AdminWarehousesManager';
 import AdminFrontEndManager from './AdminFrontEndManager';
 import { useAdminModules } from '../../hooks/useAdminModules';
 import { useTranslation } from '../../contexts/LanguageContext';
 import { Result, Button } from 'antd';
 import { LockOutlined, ControlOutlined } from '@ant-design/icons';
-import { getModuleByKey } from '../../data/erpModules';
+import { erpModules, getModuleByKey, getMenuByKey } from '../../data/erpModules';
+import AdminNotFoundPage from './AdminNotFoundPage';
 
 import OrdersManagement from './OrdersManagement';
 import SalesListPage from './sales/SalesListPage';
 import AddSalePage from './sales/AddSalePage';
+import QuotesListPage from './sales/QuotesListPage';
+import AddQuotePage from './sales/AddQuotePage';
 import SalesOrdersListPage from './sales/SalesOrdersListPage';
 import AddSaleOrderPage from './sales/AddSaleOrderPage';
 import CustomersManagement from './CustomersManagement';
@@ -41,6 +45,17 @@ import MoneyExchangeListPage from './money/MoneyExchangeListPage';
 import AddMoneyExchangePage from './money/AddMoneyExchangePage';
 import MoneyExchangeRatePage from './money/MoneyExchangeRatePage';
 import TransferCompaniesPage from './money/TransferCompaniesPage';
+import MediaAssetsManagerPage from './MediaAssetsManagerPage';
+import AdminCurrencyManager from './AdminCurrencyManager';
+import AdminTaxRatesManager from './settings/AdminTaxRatesManager';
+import AdminBrandsManager from './settings/AdminBrandsManager';
+import AdminVariantsManager from './settings/AdminVariantsManager';
+import AdminBackupsManager from './settings/AdminBackupsManager';
+import AdminApiKeysManager from './settings/AdminApiKeysManager';
+import AdminTelegramsManager from './settings/AdminTelegramsManager';
+import RepairWorkspace from './repairs/RepairWorkspace';
+import ConcretesWorkspace from './concretes/ConcretesWorkspace';
+import LeasingWorkspace from './leasing/LeasingWorkspace';
 import AdminErrorBoundary from '../../components/common/AdminErrorBoundary';
 
 const AdminDashboardRouter = () => {
@@ -59,16 +74,33 @@ const AdminDashboardRouter = () => {
       return <AdminModulesManager />;
     }
 
-  // If module is 'branches' or menu is 'branches' / 'billers', render AdminBranchesManager
+  // Unified Companies List (Company / Branch / Biller / Store)
   if (
+    moduleKey === 'companies' ||
     moduleKey === 'branches' ||
     moduleKey === 'billers' ||
+    menuKey === 'companies-list' ||
+    menuKey === 'branches-list' ||
     menuKey === 'branches' ||
     menuKey === 'billers' ||
     menuKey === 'shops' ||
-    (moduleKey === 'settings' && (menuKey === 'branches' || menuKey === 'billers'))
+    (moduleKey === 'settings' && (menuKey === 'companies' || menuKey === 'branches' || menuKey === 'billers'))
   ) {
+    if (menuKey === 'warehouses-list' || menuKey === 'warehouses') {
+      return <AdminWarehousesManager />;
+    }
     return <AdminBranchesManager />;
+  }
+
+  // Warehouse Groups, Sub-Warehouses, Per-Warehouse Stock & User Permissions
+  if (
+    moduleKey === 'warehouses' ||
+    menuKey === 'warehouses' ||
+    menuKey === 'warehouses-list' ||
+    menuKey === 'warehouses-manage' ||
+    (moduleKey === 'settings' && (menuKey === 'warehouses' || menuKey === 'warehouses-list'))
+  ) {
+    return <AdminWarehousesManager />;
   }
 
   // Access Control & Role Governance (aura_groups, aura_permission_keys, aura_user_billers, aura_user_permissions)
@@ -79,27 +111,41 @@ const AdminDashboardRouter = () => {
     moduleKey === 'permissions' ||
     menuKey === 'access-control' ||
     menuKey === 'permissions' ||
+    menuKey === 'user-permissions' ||
     menuKey === 'group-permissions' ||
     menuKey === 'user-groups' ||
     menuKey === 'roles' ||
     menuKey === 'supplier-approvals' ||
+    menuKey === 'audit-trail' ||
     menuKey === 'audit-trails' ||
-    (moduleKey === 'settings' && (menuKey === 'access-control' || menuKey === 'permissions' || menuKey === 'roles' || menuKey === 'user-groups'))
+    (moduleKey === 'settings' && (
+      menuKey === 'access-control' ||
+      menuKey === 'permissions' ||
+      menuKey === 'user-permissions' ||
+      menuKey === 'roles' ||
+      menuKey === 'user-groups' ||
+      menuKey === 'audit-trail' ||
+      menuKey === 'audit-trails'
+    ))
   ) {
     const tab = menuKey === 'supplier-approvals'
       ? 'pending-suppliers'
-      : (menuKey === 'permissions' || menuKey === 'group-permissions')
+      : (menuKey === 'permissions' || menuKey === 'user-permissions' || menuKey === 'group-permissions')
       ? 'matrix'
-      : menuKey === 'audit-trails'
+      : (menuKey === 'audit-trails' || menuKey === 'audit-trail')
       ? 'telemetry'
       : 'groups';
     return <AdminAccessControlManager initialTab={tab} />;
   }
 
-  // If module is 'front-end' or 'frontend' or any front-office menu, render AdminFrontEndManager
+  // Unified Website & Storefront Manager (Front-End, Storefront, E-commerce & Website, Website CMS/SME)
   if (
     moduleKey === 'front-end' ||
     moduleKey === 'frontend' ||
+    moduleKey === 'ecommerce' ||
+    moduleKey === 'cms' ||
+    moduleKey === 'storefront' ||
+    menuKey === 'website-overview' ||
     menuKey === 'shop-control' ||
     menuKey === 'store-products' ||
     menuKey === 'website-display' ||
@@ -107,8 +153,10 @@ const AdminDashboardRouter = () => {
     menuKey === 'list-pages' ||
     menuKey === 'shop-settings' ||
     menuKey === 'frontend-overview' ||
+    menuKey === 'storefront-controls' ||
     menuKey === 'telegram-groups' ||
-    menuKey === 'telegram'
+    menuKey === 'telegram' ||
+    (menuKey && menuKey.startsWith('cms'))
   ) {
     return <AdminFrontEndManager initialTab={menuKey} />;
   }
@@ -302,6 +350,14 @@ const AdminDashboardRouter = () => {
     return <UnitsManagement />;
   }
 
+  // Quotations (AURA_v1 quotes)
+  if (menuKey === 'add-quote' || menuKey === 'create-quote') {
+    return <AddQuotePage />;
+  }
+  if (menuKey === 'quotes' || menuKey === 'quotes-list' || menuKey === 'list-quotes' || menuKey === 'quotes-comparison') {
+    return <QuotesListPage />;
+  }
+
   // Add Sale Page
   if (menuKey === 'add-sale' || menuKey === 'create-sale') {
     return <AddSalePage />;
@@ -331,6 +387,84 @@ const AdminDashboardRouter = () => {
     return <SalesListPage />;
   }
 
+  // Loans & Microfinance Management System (amy_moto upgraded architecture)
+  if (
+    moduleKey === 'loans' ||
+    moduleKey === 'loan' ||
+    [
+      'loan-applications',
+      'loans-list',
+      'missed-repayments',
+      'loan-borrowers',
+      'loan-products',
+      'loan-admin-fees',
+      'loan-charges',
+      'loan-calculator',
+      'loan-settings',
+    ].includes(menuKey)
+  ) {
+    return <ModuleWorkspace />;
+  }
+
+  // Leasing & Vehicle Fleet Workspace (AURA_v1 Leasing Architecture)
+  if (
+    moduleKey === 'leasing' ||
+    moduleKey === 'rental' ||
+    menuKey === 'leasing-assets' ||
+    menuKey === 'leases-list' ||
+    menuKey === 'leasing-invoices' ||
+    menuKey === 'leasing-blacklists' ||
+    menuKey === 'leasing-end'
+  ) {
+    return <LeasingWorkspace />;
+  }
+
+  // Concretes & Command Fleet Workspace (AURA_v1 Concretes Architecture)
+  if (
+    moduleKey === 'concrete' ||
+    moduleKey === 'concretes' ||
+    moduleKey === 'truckings' ||
+    menuKey === 'concrete' ||
+    menuKey === 'concretes' ||
+    menuKey === 'concrete-deliveries' ||
+    menuKey === 'concrete-trucks' ||
+    menuKey === 'concrete-drivers' ||
+    menuKey === 'concrete-slumps'
+  ) {
+    return <ConcretesWorkspace />;
+  }
+
+  // Store Sales & Wholesale B2B Workspace
+  if (
+    moduleKey === 'store_sales' ||
+    moduleKey === 'store-sales' ||
+    menuKey === 'store-sales-list' ||
+    menuKey === 'store-deliveries' ||
+    menuKey === 'sales-declarations' ||
+    menuKey === 'wholesale-tiering'
+  ) {
+    return <ModuleWorkspace />;
+  }
+
+  // Repairs & Workshop Maintenance Workspace (AURA_v1 Repairs Architecture)
+  if (
+    moduleKey === 'repairs' ||
+    moduleKey === 'repair' ||
+    moduleKey === 'maintenance' ||
+    menuKey === 'repairs' ||
+    menuKey === 'repairs-list' ||
+    menuKey === 'add-repair' ||
+    menuKey === 'repair-items' ||
+    menuKey === 'repair-checks' ||
+    menuKey === 'maintenance-schedules' ||
+    menuKey === 'repair-diagnostics' ||
+    menuKey === 'machine-types' ||
+    menuKey === 'repair-technicians' ||
+    menuKey === 'repair-warranty'
+  ) {
+    return <RepairWorkspace />;
+  }
+
   // Legacy Orders Management Fallback
   if (menuKey === 'orders') {
     return <OrdersManagement />;
@@ -338,21 +472,36 @@ const AdminDashboardRouter = () => {
 
   // Customers & Clients
   if (
-    menuKey === 'customers' ||
     menuKey === 'report-customers' ||
-    (moduleKey === 'people' && menuKey === 'customers')
+    (moduleKey !== 'people' && menuKey === 'customers')
   ) {
     return <CustomersManagement />;
   }
 
-  // Users, Roles & Employees
+  // Unified People Directory & Users (aura_users: Staff, Employee, Officer, Borrower, Customer, Supplier, Student, Parent)
   if (
+    moduleKey === 'people' ||
+    menuKey === 'people' ||
     menuKey === 'users' ||
+    menuKey === 'users-list' ||
+    menuKey === 'staff-list' ||
     menuKey === 'user-groups' ||
     menuKey === 'employees' ||
+    menuKey === 'officers-list' ||
+    menuKey === 'borrowers-list' ||
+    menuKey === 'customers-list' ||
+    menuKey === 'suppliers-list' ||
+    menuKey === 'students-list' ||
+    menuKey === 'parents-list' ||
     (moduleKey === 'settings' && menuKey === 'users') ||
     (moduleKey === 'hr' && menuKey === 'employees')
   ) {
+    if (menuKey === 'billers-list') {
+      return <AdminBranchesManager />;
+    }
+    if (menuKey === 'customer-groups') {
+      return <AdminSimpleDataManager moduleKey="people" menuKey="customer-groups" />;
+    }
     return <UserManagement />;
   }
 
@@ -379,23 +528,97 @@ const AdminDashboardRouter = () => {
     return <AdminSimpleDataManager />;
   }
 
-  // If module is 'cms' or menu is cms-*, render the Website CMS Admin Panel
-  if (moduleKey === 'cms' || (menuKey && menuKey.startsWith('cms'))) {
-    return <AdminSimpleDataManager />;
-  }
-
   // If no module is specified, show the dashboard
   if (!hasModule) {
     return <AdminDashboard />;
   }
   
+  // Currencies & Exchange Rate Management (cdp standard architecture)
+  if (
+    menuKey === 'currencies' ||
+    menuKey === 'currency' ||
+    menuKey === 'currency-settings' ||
+    (moduleKey === 'settings' && menuKey === 'currencies')
+  ) {
+    return <AdminCurrencyManager />;
+  }
+
+  // Tax Rates Management
+  if (
+    menuKey === 'tax-rates' ||
+    menuKey === 'tax_rates' ||
+    menuKey === 'taxes' ||
+    (moduleKey === 'settings' && (menuKey === 'tax-rates' || menuKey === 'taxes'))
+  ) {
+    return <AdminTaxRatesManager />;
+  }
+
+  // Brand Master Data
+  if (
+    menuKey === 'brands' ||
+    menuKey === 'brand' ||
+    (moduleKey === 'settings' && (menuKey === 'brands' || menuKey === 'brand'))
+  ) {
+    return <AdminBrandsManager />;
+  }
+
+  // Variants & Attributes Matrix
+  if (
+    menuKey === 'variants' ||
+    menuKey === 'attributes' ||
+    (moduleKey === 'settings' && (menuKey === 'variants' || menuKey === 'attributes'))
+  ) {
+    return <AdminVariantsManager />;
+  }
+
+  // Database Backups & Data Archives
+  if (
+    menuKey === 'backups' ||
+    menuKey === 'backup' ||
+    (moduleKey === 'settings' && (menuKey === 'backups' || menuKey === 'backup'))
+  ) {
+    return <AdminBackupsManager />;
+  }
+
+  // API Keys & Webhooks
+  if (
+    menuKey === 'api-keys' ||
+    menuKey === 'api_keys' ||
+    (moduleKey === 'settings' && (menuKey === 'api-keys' || menuKey === 'api_keys'))
+  ) {
+    return <AdminApiKeysManager />;
+  }
+
+  // Telegram Bots & Controls
+  if (
+    menuKey === 'telegrams' ||
+    menuKey === 'telegram' ||
+    (moduleKey === 'settings' && (menuKey === 'telegrams' || menuKey === 'telegram'))
+  ) {
+    return <AdminTelegramsManager />;
+  }
+
   // If the menu is 'pos-settings', render dedicated PosSettingsPage matching AURA_v1
   if (menuKey === 'pos-settings') {
     return <PosSettingsPage />;
   }
 
-  // If the menu is 'system-settings' or 'settings', render SystemSettings
-  if (menuKey === 'system-settings' || menuKey === 'settings') {
+  // Media & Assets Folder Manager + Owner Image Crop Settings
+  if (
+    moduleKey === 'media-assets' ||
+    menuKey === 'media-assets' ||
+    menuKey === 'assets-folder' ||
+    menuKey === 'change-logo'
+  ) {
+    return <MediaAssetsManagerPage />;
+  }
+
+  // If the menu is 'system-settings' or 'settings', or module is settings, render SystemSettings
+  if (
+    menuKey === 'system-settings' ||
+    menuKey === 'settings' ||
+    (moduleKey === 'settings' && (!menuKey || menuKey === 'system-settings' || menuKey === 'general'))
+  ) {
     return <SystemSettings />;
   }
   
@@ -404,7 +627,29 @@ const AdminDashboardRouter = () => {
     return <Patients />;
   }
   
-  // Default: render ModuleWorkspace for other menus
+  // Verify if the requested module exists in ERP system modules
+  const isKnownModule = Boolean(
+    !hasModule ||
+    getModuleByKey(moduleKey) ||
+    erpModules.some(m => m.key === moduleKey)
+  );
+
+  const isKnownMenu = Boolean(
+    !menuKey ||
+    getMenuByKey(moduleKey, menuKey) ||
+    erpModules.some(m => (m.menus || []).some(item => item.key === menuKey || (item.children || []).some(c => c.key === menuKey)))
+  );
+
+  // If unknown module or unrecognized link requested in admin, display AdminNotFoundPage inside the system body
+  if (hasModule && !isKnownModule) {
+    return <AdminNotFoundPage requestedModule={moduleKey} requestedMenu={menuKey} />;
+  }
+
+  if (menuKey && !isKnownModule && !isKnownMenu) {
+    return <AdminNotFoundPage requestedModule={moduleKey} requestedMenu={menuKey} />;
+  }
+
+  // Default: render ModuleWorkspace for recognized ERP modules
   return <ModuleWorkspace />;
   };
 

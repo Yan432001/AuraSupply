@@ -99,9 +99,23 @@ const Shop = () => {
         // Products
         const rawProds = prodRes.status === 'fulfilled' ? (prodRes.value?.data || prodRes.value?.products || (Array.isArray(prodRes.value) ? prodRes.value : [])) : [];
         if (Array.isArray(rawProds) && rawProds.length > 0) {
-          setProductsList(rawProds.map(mapProduct).filter(Boolean));
+          const mapped = rawProds.map(mapProduct).filter(Boolean);
+          const seen = new Set();
+          const unique = mapped.filter(p => {
+            if (!p || !p.id || seen.has(p.id)) return false;
+            seen.add(p.id);
+            return true;
+          });
+          setProductsList(unique);
         } else if (prodRes.status === 'fulfilled' && prodRes.value?.data?.products && Array.isArray(prodRes.value.data.products)) {
-          setProductsList(prodRes.value.data.products.map(mapProduct).filter(Boolean));
+          const mapped = prodRes.value.data.products.map(mapProduct).filter(Boolean);
+          const seen = new Set();
+          const unique = mapped.filter(p => {
+            if (!p || !p.id || seen.has(p.id)) return false;
+            seen.add(p.id);
+            return true;
+          });
+          setProductsList(unique);
         } else {
           hasError = true;
           setFetchError(prodRes.value?.error || 'Failed to load products from database');
@@ -398,8 +412,8 @@ const Shop = () => {
           ) : filteredProducts.length > 0 ? (
             <SectionContainer title={`${t('catalog_products', 'Catalog Products')} (${filteredProducts.length})`} compact={screens.xs}>
               <Row gutter={gridGutter}>
-                {filteredProducts.map((product) => (
-                  <Col {...columnConfig} key={product.id}>
+                {filteredProducts.map((product, idx) => (
+                  <Col {...columnConfig} key={`${product.id}-${idx}`}>
                     <ProductCard
                       product={product}
                       isFavorite={favorites.has(product.id)}

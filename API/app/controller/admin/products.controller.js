@@ -14,6 +14,9 @@ exports.getProducts = async (req, res) => {
       category,
       brand_id,
       brand,
+      biller_id,
+      shop_id,
+      store_id,
       warehouse_id,
       stock,
       stock_status,
@@ -25,10 +28,14 @@ exports.getProducts = async (req, res) => {
       sort_order = 'DESC'
     } = req.query;
 
+    const isAdminReq = req.originalUrl && req.originalUrl.startsWith('/api/admin');
+    const scopedIds = isAdminReq ? (req.storeScope?.effectiveBillerIds ?? null) : null;
     const result = await InventoryModel.getProducts({
       search,
       category_id: category_id || category,
       brand_id: brand_id || brand,
+      biller_id: scopedIds ? null : (biller_id || shop_id || store_id),
+      biller_ids: scopedIds,
       warehouse_id,
       stock_status: stock_status || stock || 'all',
       status: status || 'all',
@@ -62,7 +69,10 @@ exports.getProducts = async (req, res) => {
 exports.getProductById = async (req, res) => {
   try {
     const id = req.params.id;
-    const product = await InventoryModel.getProductById(id);
+    const hasAuth = Boolean(req.user);
+    const isAdmin = !hasAuth || Boolean(req.Owner || req.Admin || Number(req.user?.level) <= 2);
+    const allowedWarehouseIds = isAdmin ? null : (Array.isArray(req.warehouseIds) ? req.warehouseIds : []);
+    const product = await InventoryModel.getProductById(id, { isAdmin, allowedWarehouseIds });
 
     if (!product) {
       return res.status(404).json({ status: false, message: 'Product not found' });
@@ -84,7 +94,11 @@ exports.getProductById = async (req, res) => {
  */
 exports.addProducts = async (req, res) => {
   try {
-    const product = await InventoryModel.createProduct(req.body);
+    const payload = { ...req.body };
+    if (!payload.biller_id && req.storeScope?.activeBillerId) {
+      payload.biller_id = req.storeScope.activeBillerId;
+    }
+    const product = await InventoryModel.createProduct(payload);
 
     res.status(201).json({
       status: true,

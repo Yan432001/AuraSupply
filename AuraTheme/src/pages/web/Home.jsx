@@ -16,6 +16,7 @@ import {
 } from 'antd';
 import {
   ArrowRightOutlined,
+  CoffeeOutlined,
   SendOutlined,
   ShopOutlined,
   SafetyCertificateOutlined,
@@ -85,7 +86,7 @@ export default function Home() {
   const countdown = useCountdown(18);
   const { addItem, addToCart } = useCart();
   const { wishlist, toggleWishlist } = useWishlist();
-  const { activeWebsiteTemplate } = useAdminModules();
+  const { activeWebsiteTemplate, canShowWebsiteEmenu, canShowWebsiteTelegram } = useAdminModules();
   const [activeCategory, setActiveCategory] = useState('all');
   const [activeRetailCategory, setActiveRetailCategory] = useState('all');
 
@@ -111,39 +112,47 @@ export default function Home() {
   const [storefrontSettings, setStorefrontSettings] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    let isMounted = true;
+  const loadHomeData = useCallback(() => {
     Promise.all([
       fetchShops(),
-      fetchProducts({ limit: 100 }),
+      fetchProducts({ limit: 200 }),
       fetchCategories(),
-      fetchShopSettings()
-    ]).then(([shopsRes, prodsRes, catsRes, settingsRes]) => {
-      if (!isMounted) return;
-      const rawShops = shopsRes?.data || shopsRes?.shops || shopsRes?.stores || (Array.isArray(shopsRes) ? shopsRes : []);
-      if (Array.isArray(rawShops)) {
-        setShops(rawShops.map(mapShop).filter(Boolean));
-      }
-      const rawProds = prodsRes?.data || prodsRes?.products || (Array.isArray(prodsRes) ? prodsRes : []);
-      if (Array.isArray(rawProds)) {
-        setRetailProducts(rawProds.map(mapProduct).filter(Boolean));
-      }
-      const rawCats = catsRes?.data || catsRes?.categories || (Array.isArray(catsRes) ? catsRes : []);
-      if (Array.isArray(rawCats)) {
-        setCategories(rawCats.map(mapCategory).filter(Boolean));
-      }
-      const rawSettings = settingsRes?.data || settingsRes;
-      if (rawSettings && typeof rawSettings === 'object') {
-        setStorefrontSettings(mapShopSettings(rawSettings));
-      }
-      setLoading(false);
-    }).catch((err) => {
-      console.warn('Home data load notice:', err);
-      if (isMounted) setLoading(false);
-    });
-
-    return () => { isMounted = false; };
+      fetchShopSettings(),
+    ])
+      .then(([shopsRes, prodsRes, catsRes, settingsRes]) => {
+        const rawShops = shopsRes?.data || shopsRes?.shops || shopsRes?.stores || (Array.isArray(shopsRes) ? shopsRes : []);
+        if (Array.isArray(rawShops)) {
+          setShops(rawShops.map(mapShop).filter(Boolean));
+        }
+        const rawProds = prodsRes?.data || prodsRes?.products || (Array.isArray(prodsRes) ? prodsRes : []);
+        if (Array.isArray(rawProds)) {
+          setRetailProducts(rawProds.map(mapProduct).filter(Boolean));
+        }
+        const rawCats = catsRes?.data || catsRes?.categories || (Array.isArray(catsRes) ? catsRes : []);
+        if (Array.isArray(rawCats)) {
+          setCategories(rawCats.map(mapCategory).filter(Boolean));
+        }
+        const rawSettings = settingsRes?.data || settingsRes;
+        if (rawSettings && typeof rawSettings === 'object') {
+          setStorefrontSettings(mapShopSettings(rawSettings));
+        }
+        setLoading(false);
+      })
+      .catch((err) => {
+        console.warn('Home data load notice:', err);
+        setLoading(false);
+      });
   }, []);
+
+  useEffect(() => {
+    loadHomeData();
+    window.addEventListener('aura_live_products_updated', loadHomeData);
+    window.addEventListener('aura_storefront_updated', loadHomeData);
+    return () => {
+      window.removeEventListener('aura_live_products_updated', loadHomeData);
+      window.removeEventListener('aura_storefront_updated', loadHomeData);
+    };
+  }, [loadHomeData]);
 
   // Shop favorites & wishlist
   const [wishlistedShopIds, setWishlistedShopIds] = useState(() => {
@@ -397,24 +406,50 @@ export default function Home() {
               >
                 {t('browse_wholesale_catalog', 'Browse Wholesale Catalog')}
               </Button>
-              <Button
-                size="large"
-                icon={<SendOutlined />}
-                onClick={() => handleOpenTelegramModal(stores[0] || shops[0])}
-                style={{
-                  height: 48,
-                  width: screens.xs ? '100%' : 'auto',
-                  borderRadius: 14,
-                  background: '#ffffff',
-                  borderColor: publicTheme.border,
-                  color: '#0f172a',
-                  fontWeight: 700,
-                  fontSize: 14,
-                  paddingInline: 22,
-                }}
-              >
-                {t('launch_telegram_emenu', 'Launch Telegram E-Menu')}
-              </Button>
+              {canShowWebsiteEmenu && (shops || []).some((s) => Boolean(s?.emenu_enabled)) && (
+                <Button
+                  size="large"
+                  icon={<CoffeeOutlined />}
+                  onClick={() => navigate('/menu')}
+                  style={{
+                    height: 48,
+                    width: screens.xs ? '100%' : 'auto',
+                    borderRadius: 14,
+                    background: '#A31D1D',
+                    borderColor: '#A31D1D',
+                    color: '#ffffff',
+                    fontWeight: 700,
+                    fontSize: 14,
+                    paddingInline: 22,
+                  }}
+                >
+                  {t('digital_emenu', 'Digital E-Menu')}
+                </Button>
+              )}
+              {canShowWebsiteTelegram && (shops || []).some((s) => s?.telegram_enabled !== false) && (
+                <Button
+                  size="large"
+                  icon={<SendOutlined />}
+                  onClick={() =>
+                    handleOpenTelegramModal(
+                      (shops || []).find((s) => s?.telegram_enabled !== false) || shops[0]
+                    )
+                  }
+                  style={{
+                    height: 48,
+                    width: screens.xs ? '100%' : 'auto',
+                    borderRadius: 14,
+                    background: '#ffffff',
+                    borderColor: publicTheme.border,
+                    color: '#0f172a',
+                    fontWeight: 700,
+                    fontSize: 14,
+                    paddingInline: 22,
+                  }}
+                >
+                  {t('launch_telegram_mini_app', 'Launch Telegram Mini App')}
+                </Button>
+              )}
             </Space>
 
             {/* Quick Metrics */}
@@ -477,13 +512,26 @@ export default function Home() {
               title: t('express_logistics', 'Express Cross-Border Logistics'),
               desc: t('express_logistics_desc', 'Direct overland and air freight routing between Phnom Penh, Bangkok, and Rayong.'),
             },
-            {
-              icon: <SendOutlined style={{ fontSize: 24, color: '#38bdf8' }} />,
-              title: t('turnkey_telegram_emenu', 'Turnkey Telegram E-Menu'),
-              desc: t('turnkey_telegram_emenu_desc', 'Instant QR code digital table ordering with sub-second kitchen ticket delivery.'),
-            },
+            ...(canShowWebsiteEmenu
+              ? [
+                  {
+                    icon: <CoffeeOutlined style={{ fontSize: 24, color: '#A31D1D' }} />,
+                    title: t('contactless_digital_emenu', 'Digital Web E-Menu (/menu)'),
+                    desc: t('contactless_digital_emenu_desc', 'Contactless restaurant & cafe menu links per enabled store with table ordering.'),
+                  },
+                ]
+              : []),
+            ...(canShowWebsiteTelegram
+              ? [
+                  {
+                    icon: <SendOutlined style={{ fontSize: 24, color: '#38bdf8' }} />,
+                    title: t('turnkey_telegram_mini_app', 'Turnkey Telegram Mini App'),
+                    desc: t('turnkey_telegram_mini_app_desc', 'Instant Telegram WebApp storefront & bot QR ordering routed directly to kitchen groups.'),
+                  },
+                ]
+              : []),
           ].map((pillar, index) => (
-            <Col xs={24} sm={12} lg={6} key={index}>
+            <Col xs={24} sm={12} lg={(canShowWebsiteEmenu && canShowWebsiteTelegram) ? 6 : (canShowWebsiteEmenu || canShowWebsiteTelegram ? 6 : 8)} key={index}>
               <div
                 className="b2b-card"
                 style={{
@@ -567,7 +615,7 @@ export default function Home() {
                   onLike={(s) => message.success(`You liked ${s.name}!`)}
                   onShare={handleShareShop}
                   onOpenTelegram={(s) => handleOpenTelegramModal(s)}
-                  onOpenEMenu={(s) => navigate(`/shop/menu/${s.slug || s.id}`)}
+                  onOpenEMenu={(s) => navigate(`/menu/${s.slug || s.id}`)}
                 />
               </Col>
             );
@@ -601,8 +649,8 @@ export default function Home() {
 
         {/* Discount Products Grid */}
         <Row gutter={screens.xs ? [12, 12] : [18, 18]} style={{ width: '100%' }}>
-          {discountedProducts.slice(0, screens.xs ? 4 : 6).map((product) => (
-            <Col xs={24} sm={12} md={8} lg={4} key={product.id}>
+          {discountedProducts.slice(0, screens.xs ? 4 : 6).map((product, idx) => (
+            <Col xs={24} sm={12} md={8} lg={4} key={`${product.id}-${idx}`}>
               <RetailProductCard
                 product={product}
                 onPreview={setPreviewProduct}

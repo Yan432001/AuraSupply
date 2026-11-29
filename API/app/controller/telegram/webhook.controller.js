@@ -131,7 +131,7 @@ exports.handleStoreWebhook = async (req, res) => {
         'http://localhost:3000'
       ).replace(/\/$/, '');
       const webAppUrl = `${baseUrl}/shop/${storeSlug}`;
-      const digitalMenuUrl = `${baseUrl}/shop/menu/${storeSlug}`;
+      const digitalMenuUrl = `${baseUrl}/menu/${storeSlug}`;
 
       const actionButton = { text: `🛍️ Browse ${storeName} TMA`, url: webAppUrl };
       const menuButton = { text: `📖 Digital Menu`, url: digitalMenuUrl };

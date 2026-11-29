@@ -29,6 +29,8 @@ import {
 import dayjs from 'dayjs';
 import axios from 'axios';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -37,6 +39,7 @@ const CashBankPage = () => {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [cashAccounts, setCashAccounts] = useState([]);
+  const cashSelection = useTableBulkSelection({ dataSource: cashAccounts, rowKey: 'id' });
   const [transferModalVisible, setTransferModalVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm();
@@ -172,10 +175,18 @@ const CashBankPage = () => {
 
       {/* Cash Accounts Table */}
       <Card bordered={false} style={{ borderRadius: 10 }}>
+        <ListBulkActionsBar
+          selectedCount={cashSelection.selectedCount}
+          totalCount={cashAccounts.length}
+          itemLabel="cash & bank accounts"
+          onExportSelected={() => cashSelection.exportSelected({ columns, fileName: 'aura_cash_bank_accounts' })}
+          onClear={cashSelection.clearSelection}
+        />
         <Table
           dataSource={cashAccounts}
           columns={columns}
           rowKey="id"
+          rowSelection={cashSelection.rowSelection}
           loading={loading}
           pagination={false}
           size="middle"

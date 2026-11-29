@@ -38,6 +38,9 @@ import TableActionDropdown from '../../components/common/TableActionDropdown';
 import { useNotification } from './NotificationContext';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { useTranslation } from '../../contexts/LanguageContext';
+import AuraAssetUploader from '../../components/common/AuraAssetUploader';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { useBreakpoint } = Grid;
@@ -59,6 +62,7 @@ const CategoriesPage = () => {
   
   const [categories, setCategories] = useState([]);
   const [filteredCategories, setFilteredCategories] = useState([]);
+  const categorySelection = useTableBulkSelection({ dataSource: filteredCategories, rowKey: 'id' });
   const [modalVisible, setModalVisible] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form] = Form.useForm();
@@ -161,6 +165,11 @@ const CategoriesPage = () => {
       fetchCategories();
       
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        notify("warning", "សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)", missing.join(', '));
+        return;
+      }
       console.log("Save category error:", err);
       const action = editingId ? "Update" : "Add";
       notify("error", `${action} Failed`, err.message || "Please check your input and try again.");
@@ -577,8 +586,25 @@ const CategoriesPage = () => {
             }
           }}
         >
+          <div style={{ padding: categorySelection.selectedCount > 0 || filteredCategories.length > 0 ? '12px 16px 0' : 0 }}>
+            <ListBulkActionsBar
+              selectedCount={categorySelection.selectedCount}
+              totalCount={filteredCategories.length}
+              itemLabel="categories"
+              onExportSelected={() => categorySelection.exportSelected({ columns, fileName: 'aura_categories' })}
+              onBulkDelete={() =>
+                categorySelection.runBulkDelete(
+                  (id) => request('categories', 'DELETE', { id }),
+                  { onRefresh: fetchCategories, entityLabel: 'category' }
+                )
+              }
+              bulkDeleting={categorySelection.bulkDeleting}
+              onClear={categorySelection.clearSelection}
+            />
+          </div>
           <Table
             rowKey="id"
+            rowSelection={categorySelection.rowSelection}
             dataSource={filteredCategories}
             columns={columns}
             loading={loading}
@@ -815,6 +841,12 @@ const CategoriesPage = () => {
                     ))
                   }
                 </Select>
+              </Form.Item>
+            </Col>
+
+            <Col span={24}>
+              <Form.Item label={t('category_image', 'Category Image (assets/categories)')} name="image">
+                <AuraAssetUploader section="category" folder="categories" previewHeight={105} />
               </Form.Item>
             </Col>
 

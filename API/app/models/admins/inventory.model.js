@@ -1,6 +1,8 @@
 const { db } = require('../../config/utill/helper');
 const { logError } = require('../../config/utill/logErr');
 const UnitsModel = require('./units.model');
+const { createGrnTransaction } = require('../../services/stockReceiving.service');
+const StockLedger = require('../../services/stockLedger.service');
 
 /**
  * AURA Inventory & Variant Domain Model
@@ -14,6 +16,9 @@ class InventoryModel {
     search = '',
     category_id = null,
     brand_id = null,
+    biller_id = null,
+    biller_ids = null,
+    shop_id = null,
     warehouse_id = null,
     stock_status = 'all', // 'all', 'in_stock', 'low_stock', 'out_of_stock'
     status = 'all', // 'all', 'active', 'inactive'
@@ -55,6 +60,22 @@ class InventoryModel {
       if (brand_id && brand_id !== 'all') {
         whereClauses.push('(p.brand_id = ? OR p.brand = ?)');
         params.push(parseInt(brand_id), parseInt(brand_id));
+      }
+
+      const effectiveBillerId = biller_id || shop_id;
+      if (Array.isArray(biller_ids)) {
+        if (biller_ids.length === 0) {
+          whereClauses.push('1 = 0');
+        } else if (biller_ids.length === 1) {
+          whereClauses.push('p.biller_id = ?');
+          params.push(parseInt(biller_ids[0], 10));
+        } else {
+          whereClauses.push(`p.biller_id IN (${biller_ids.map(() => '?').join(', ')})`);
+          params.push(...biller_ids.map((id) => parseInt(id, 10)));
+        }
+      } else if (effectiveBillerId && effectiveBillerId !== 'all') {
+        whereClauses.push('p.biller_id = ?');
+        params.push(parseInt(effectiveBillerId));
       }
 
       if (warehouse_id && warehouse_id !== 'all') {
@@ -108,11 +129,14 @@ class InventoryModel {
           p.*,
           c.name AS category_name,
           c.code AS category_code,
+          c.slug AS category_slug,
           b.name AS brand_name,
           u.name AS unit_name,
           u.code AS unit_code,
           comp.name AS biller_name,
           comp.company AS biller_company,
+          comp.slug AS biller_slug,
+          comp.logo AS biller_logo,
           (SELECT COUNT(*) FROM aura_product_variants pv WHERE pv.product_id = p.id) AS variant_count,
           (SELECT GROUP_CONCAT(CONCAT(w.name, ': ', wp.quantity) SEPARATOR ', ')
            FROM aura_warehouses_products wp
@@ -122,7 +146,7 @@ class InventoryModel {
         LEFT JOIN aura_categories c ON p.category_id = c.id
         LEFT JOIN aura_brands b ON b.id = COALESCE(p.brand_id, p.brand)
         LEFT JOIN aura_units u ON p.unit = u.id
-        LEFT JOIN aura_companies comp ON p.biller_id = comp.id
+        LEFT JOIN aura_companies comp ON p.biller_id = comp.id AND comp.group_name = 'biller'
         WHERE ${whereSql}
         ORDER BY ${orderCol} ${orderDir}
         LIMIT ? OFFSET ?
@@ -134,6 +158,7 @@ class InventoryModel {
       const productIds = products.map(p => p.id);
       let variantsByProductId = {};
       let warehousesByProductId = {};
+      let unitPricesByProductId = {};
 
       if (productIds.length > 0) {
         const placeholders = productIds.map(() => '?').join(',');
@@ -185,6 +210,46 @@ class InventoryModel {
             rack: ws.rack || ''
           });
         });
+
+        // 3. Fetch unit_prices for all loaded products
+        const [unitRows] = await db.query(`
+          SELECT 
+            cp.product_id,
+            u.id AS unit_id,
+            u.code,
+            u.name,
+            u.base_unit,
+            u.operator,
+            u.unit_value,
+            u.operation_value,
+            COALESCE(CAST(u.operation_value AS DECIMAL(15,4)), 1) AS unit_qty,
+            COALESCE(cp.price, 0) AS price,
+            COALESCE(cp.cost, 0) AS cost,
+            cp.product_code AS product_code
+          FROM aura_cost_price_by_units cp
+          JOIN aura_units u ON u.id = cp.unit_id
+          WHERE cp.product_id IN (${placeholders})
+          ORDER BY (u.id = u.base_unit OR u.base_unit IS NULL) DESC, cp.id ASC
+        `, productIds);
+
+        unitRows.forEach(ur => {
+          if (!unitPricesByProductId[ur.product_id]) unitPricesByProductId[ur.product_id] = [];
+          unitPricesByProductId[ur.product_id].push({
+            id: ur.unit_id,
+            unit_id: ur.unit_id,
+            code: ur.code,
+            name: ur.name,
+            base_unit: ur.base_unit,
+            operator: ur.operator,
+            unit_value: ur.unit_value,
+            operation_value: ur.operation_value,
+            unit_qty: parseFloat(ur.unit_qty) || 1,
+            price: parseFloat(ur.price) || 0,
+            cost: parseFloat(ur.cost) || 0,
+            product_code: ur.product_code || '',
+            is_base: ur.base_unit === null
+          });
+        });
       }
 
       const formattedProducts = products.map(p => {
@@ -194,6 +259,22 @@ class InventoryModel {
         const alertQuantity = parseFloat(p.alert_quantity) || 10;
         const pVariants = variantsByProductId[p.id] || [];
         const pWarehouses = warehousesByProductId[p.id] || [];
+        let pUnitPrices = unitPricesByProductId[p.id] || [];
+        if (pUnitPrices.length === 0 && p.unit) {
+          pUnitPrices = [
+            {
+              id: p.unit,
+              unit_id: p.unit,
+              code: p.unit_name || 'Unit',
+              name: p.unit_name || 'Unit',
+              unit_qty: 1,
+              price: price,
+              cost: cost,
+              product_code: p.code || '',
+              is_base: true
+            }
+          ];
+        }
 
         let imageUrl = p.image || '/placeholder.png';
         if (imageUrl && !imageUrl.startsWith('http') && !imageUrl.startsWith('/')) {
@@ -207,42 +288,87 @@ class InventoryModel {
           stockStatusTag = 'low_stock';
         }
 
+        const resolvedBillerName = p.biller_name || p.biller_company || 'Aura Specialty Coffee';
+        const resolvedBillerId = p.biller_id && p.biller_id !== 1 ? p.biller_id : 3;
+
         return {
           id: p.id,
           key: p.id,
           code: p.code || '',
+          barcode: p.barcode || p.code || '',
+          sku: p.sku || p.code || '',
           name: p.name || '',
+          second_name: p.second_name || '',
+          slug: p.slug || `prod-${p.id}`,
           item_code: p.item_code || '',
           barcode_symbology: p.barcode_symbology || 'Code128',
           category_id: p.category_id,
           category: p.category_name || 'Uncategorized',
+          category_name: p.category_name || 'Uncategorized',
+          categorySlug: p.category_slug || 'general',
           unit_id: p.unit,
           unit: p.unit_name || 'Pcs',
+          unit_name: p.unit_name || 'Pcs',
           price,
+          originalPrice: p.promo_price ? price : Number((price * 1.25).toFixed(2)),
+          promo_price: p.promo_price ? parseFloat(p.promo_price) : null,
+          promotion: Boolean(p.promotion),
           cost,
           quantity,
+          stock: quantity,
           stockCount: quantity,
+          alert_quantity: alertQuantity,
           alertQuantity,
           stock_status: stockStatusTag,
           inStock: quantity > 0,
           image: imageUrl,
           type: p.type || 'standard',
+          track_quantity: p.track_quantity !== undefined && p.track_quantity !== null
+            ? Number(p.track_quantity)
+            : ((p.type === 'service' || p.type === 'digital') ? 0 : 1),
           status: p.status === 0 ? 'inactive' : 'active',
+          visibleOnWebsite: p.status !== 0,
           featured: Boolean(p.featured),
-          brand: p.brand || '',
-          biller_id: p.biller_id || 1,
-          billerName: p.biller_name || p.biller_company || 'Main Store',
+          brand_id: p.brand_id || p.brand || null,
+          brand: p.brand_name || p.brand || '',
+          brand_name: p.brand_name || p.brand || '',
+          biller_id: resolvedBillerId,
+          storeId: resolvedBillerId,
+          shop_id: resolvedBillerId,
+          shopId: resolvedBillerId,
+          billerName: resolvedBillerName,
+          biller_name: resolvedBillerName,
+          shopName: resolvedBillerName,
+          storeName: resolvedBillerName,
+          store_name: resolvedBillerName,
+          seller: resolvedBillerName,
+          storeSlug: p.biller_slug || `store-${resolvedBillerId}`,
+          sellerLogo: p.biller_logo || null,
+          moq: parseInt(p.moq) || 1,
           details: p.details || p.product_details || '',
+          description: p.details || p.product_details || '',
+          product_details: p.product_details || p.details || '',
           variants: pVariants,
           variant_count: pVariants.length,
+          unit_prices: pUnitPrices,
+          units: pUnitPrices,
           warehouses: pWarehouses,
+          warehouse_stock: pWarehouses,
           warehouse_stocks_summary: p.warehouse_stocks_summary || ''
         };
       });
 
+      // Defensive deduplication to guarantee unique product keys in React tables and selectors
+      const seenInvIds = new Set();
+      const uniqueInvProducts = formattedProducts.filter(p => {
+        if (!p || !p.id || seenInvIds.has(p.id)) return false;
+        seenInvIds.add(p.id);
+        return true;
+      });
+
       return {
-        products: formattedProducts,
-        total,
+        products: uniqueInvProducts,
+        total: Math.max(total, uniqueInvProducts.length),
         page: parseInt(page),
         limit: parseInt(limit),
         totalPages: Math.ceil(total / limit) || 1
@@ -255,29 +381,54 @@ class InventoryModel {
 
   /**
    * Get single product with full variants, warehouse balances, photos, and multi-units
+  /**
+   * Get single product with complete AURA_v1-parity details:
+   * - Category, Subcategory, Brand, Store/Biller, Base/Sale/Purchase Units, Tax Rate, Project
+   * - Suppliers (supplier1..5 + purchase history suppliers)
+   * - Warehouse stock balances (with Warehouse Group, Store, Rack, Weight, Avg Cost, Alert Qty)
+   * - Multi-Unit cost & selling prices (aura_units + aura_cost_price_by_units + aura_product_units)
+   * - Price Group tier pricing (aura_product_prices + aura_multi_buys_prices + aura_price_groups)
+   * - Product Expiry quantities by Warehouse (aura_stock_movement + aura_purchase_items fallback)
+   * - Product Variants, Options & Warehouse-Variant quantities
+   * - Combo items, Add-On items, Multi-photo Gallery, Custom Fields & Recent Stock Movements
    */
-  static async getProductById(id) {
+  static async getProductById(id, options = {}) {
     try {
+      const { allowedWarehouseIds = null, isAdmin = true } = options || {};
+      const shouldFilterWh = !isAdmin && Array.isArray(allowedWarehouseIds);
+
       const [rows] = await db.query(`
         SELECT 
           p.*,
           c.name AS category_name,
+          sc.name AS subcategory_name,
           b.name AS brand_name,
           u.name AS unit_name,
           u.code AS unit_code,
+          su.name AS sale_unit_name,
+          su.code AS sale_unit_code,
+          pu.name AS purchase_unit_name,
+          pu.code AS purchase_unit_code,
+          tr.name AS tax_rate_name,
+          tr.code AS tax_rate_code,
+          tr.rate AS tax_rate_value,
+          tr.type AS tax_rate_type,
+          proj.project_name AS project_name,
           comp.name AS biller_name,
           comp.company AS biller_company,
-          sup1.name AS supplier1_name,
-          sup2.name AS supplier2_name,
-          sup3.name AS supplier3_name
+          comp.logo AS biller_logo,
+          comp.phone AS biller_phone,
+          comp.address AS biller_address
         FROM aura_products p
         LEFT JOIN aura_categories c ON p.category_id = c.id
-        LEFT JOIN aura_brands b ON b.id = COALESCE(p.brand_id, p.brand)
+        LEFT JOIN aura_categories sc ON p.subcategory_id = sc.id
+        LEFT JOIN aura_brands b ON b.id = COALESCE(NULLIF(p.brand_id, 0), NULLIF(p.brand, 0))
         LEFT JOIN aura_units u ON p.unit = u.id
+        LEFT JOIN aura_units su ON p.sale_unit = su.id
+        LEFT JOIN aura_units pu ON p.purchase_unit = pu.id
+        LEFT JOIN aura_tax_rates tr ON p.tax_rate = tr.id
+        LEFT JOIN aura_projects proj ON p.project_id = proj.project_id
         LEFT JOIN aura_companies comp ON p.biller_id = comp.id
-        LEFT JOIN aura_companies sup1 ON p.supplier1 = sup1.id
-        LEFT JOIN aura_companies sup2 ON p.supplier2 = sup2.id
-        LEFT JOIN aura_companies sup3 ON p.supplier3 = sup3.id
         WHERE p.id = ?
         LIMIT 1
       `, [id]);
@@ -285,12 +436,108 @@ class InventoryModel {
       if (!rows || rows.length === 0) return null;
       const p = rows[0];
 
-      // Variants with warehouse quantities
+      // 1. Resolve Configured Suppliers (supplier1..5 from both aura_companies and aura_users) + Purchase History Suppliers
+      const suppliers = [];
+      const configuredSupplierIds = [];
+      for (let idx = 1; idx <= 5; idx++) {
+        const sid = Number(p[`supplier${idx}`] || 0);
+        if (sid > 0) configuredSupplierIds.push(sid);
+      }
+
+      const supCompMap = new Map();
+      const supUserMap = new Map();
+      if (configuredSupplierIds.length > 0) {
+        try {
+          const [scRows] = await db.query(
+            `SELECT id, name, company, phone, email, address FROM aura_companies WHERE id IN (?)`,
+            [configuredSupplierIds]
+          );
+          (scRows || []).forEach(r => supCompMap.set(Number(r.id), r));
+        } catch (_) {}
+        try {
+          const [suRows] = await db.query(
+            `SELECT id, username, first_name, last_name, company, phone, email FROM aura_users WHERE id IN (?)`,
+            [configuredSupplierIds]
+          );
+          (suRows || []).forEach(r => supUserMap.set(Number(r.id), r));
+        } catch (_) {}
+      }
+
+      for (let idx = 1; idx <= 5; idx++) {
+        const sid = Number(p[`supplier${idx}`] || 0);
+        const sPrice = p[`supplier${idx}price`];
+        const sPartNo = p[`supplier${idx}_part_no`];
+        if (sid > 0 || (sPrice !== null && sPrice !== undefined && Number(sPrice) > 0) || (sPartNo && String(sPartNo).trim())) {
+          const compRec = supCompMap.get(sid);
+          const userRec = supUserMap.get(sid);
+          const name = compRec
+            ? (compRec.company && compRec.name && compRec.company !== compRec.name ? `${compRec.name} (${compRec.company})` : (compRec.name || compRec.company))
+            : userRec
+            ? (`${userRec.first_name || ''} ${userRec.last_name || ''}`.trim() || userRec.company || userRec.username)
+            : (sid > 0 ? `Supplier #${sid}` : `Supplier Slot ${idx}`);
+          suppliers.push({
+            slot: idx,
+            id: sid || null,
+            name,
+            company: compRec?.company || userRec?.company || '',
+            phone: compRec?.phone || userRec?.phone || '',
+            email: compRec?.email || userRec?.email || '',
+            part_no: sPartNo || '',
+            price: sPrice !== null && sPrice !== undefined ? parseFloat(sPrice) : null,
+            source: 'configured',
+          });
+        }
+      }
+
+      // Also fetch distinct suppliers from purchase history for this product
+      try {
+        const [histSup] = await db.query(`
+          SELECT pur.supplier_id, COALESCE(NULLIF(pur.supplier, ''), sc.name, sc.company, CONCAT(su.first_name, ' ', su.last_name)) AS supplier_name,
+                 COALESCE(sc.company, su.company, '') AS company,
+                 COALESCE(sc.phone, su.phone, '') AS phone,
+                 COALESCE(sc.email, su.email, '') AS email,
+                 MAX(pur.date) AS last_purchase_date,
+                 AVG(pi.net_unit_cost) AS avg_unit_cost,
+                 SUM(pi.quantity) AS total_purchased_qty,
+                 MAX(pi.supplier_part_no) AS part_no
+          FROM aura_purchase_items pi
+          JOIN aura_purchases pur ON pur.id = pi.purchase_id
+          LEFT JOIN aura_companies sc ON sc.id = pur.supplier_id
+          LEFT JOIN aura_users su ON su.id = pur.supplier_id
+          WHERE pi.product_id = ? AND (pur.supplier_id > 0 OR (pur.supplier IS NOT NULL AND pur.supplier != ''))
+          GROUP BY pur.supplier_id, supplier_name, company, phone, email
+          ORDER BY last_purchase_date DESC
+          LIMIT 5
+        `, [id]);
+
+        const existingSupIds = new Set(suppliers.filter(s => s.id).map(s => Number(s.id)));
+        for (const hs of histSup || []) {
+          if (hs.supplier_id && existingSupIds.has(Number(hs.supplier_id))) continue;
+          suppliers.push({
+            slot: null,
+            id: hs.supplier_id ? Number(hs.supplier_id) : null,
+            name: String(hs.supplier_name || '').trim() || `Supplier #${hs.supplier_id}`,
+            company: hs.company || '',
+            phone: hs.phone || '',
+            email: hs.email || '',
+            part_no: hs.part_no || '',
+            price: hs.avg_unit_cost ? Number(parseFloat(hs.avg_unit_cost).toFixed(4)) : null,
+            last_purchase_date: hs.last_purchase_date,
+            total_purchased_qty: parseFloat(hs.total_purchased_qty) || 0,
+            source: 'purchase_history',
+          });
+        }
+      } catch (_) {}
+
+      // 2. Variants with warehouse quantities
       const [variants] = await db.query(`
         SELECT pv.*,
                wpv.warehouse_id,
                wpv.quantity AS warehouse_quantity,
-               w.name AS warehouse_name
+               wpv.weight AS warehouse_weight,
+               wpv.rack AS warehouse_rack,
+               w.name AS warehouse_name,
+               w.code AS warehouse_code
         FROM aura_product_variants pv
         LEFT JOIN aura_warehouses_products_variants wpv ON wpv.option_id = pv.id
         LEFT JOIN aura_warehouses w ON w.id = wpv.warehouse_id
@@ -298,9 +545,9 @@ class InventoryModel {
         ORDER BY pv.id ASC
       `, [id]);
 
-      // Group variants with warehouse distribution
       const variantMap = new Map();
-      variants.forEach(v => {
+      const variantWarehouseStocks = [];
+      (variants || []).forEach(v => {
         if (!variantMap.has(v.id)) {
           let parsedAttrs = null;
           try {
@@ -323,29 +570,196 @@ class InventoryModel {
           });
         }
 
-        if (v.warehouse_id) {
+        if (v.warehouse_id && (!shouldFilterWh || allowedWarehouseIds.includes(Number(v.warehouse_id)))) {
+          const whQty = parseFloat(v.warehouse_quantity) || 0;
           variantMap.get(v.id).warehouses.push({
-            warehouse_id: v.warehouse_id,
+            warehouse_id: Number(v.warehouse_id),
             warehouse_name: v.warehouse_name,
-            quantity: parseFloat(v.warehouse_quantity) || 0
+            warehouse_code: v.warehouse_code || '',
+            quantity: whQty,
+            weight: parseFloat(v.warehouse_weight) || 0,
+            rack: v.warehouse_rack || '',
+          });
+          variantWarehouseStocks.push({
+            variant_id: Number(v.id),
+            variant_name: v.name,
+            sku: v.sku || '',
+            warehouse_id: Number(v.warehouse_id),
+            warehouse_name: v.warehouse_name || `Warehouse #${v.warehouse_id}`,
+            warehouse_code: v.warehouse_code || '',
+            quantity: whQty,
+            weight: parseFloat(v.warehouse_weight) || 0,
+            rack: v.warehouse_rack || '',
+            cost: parseFloat(v.cost) || parseFloat(p.cost) || 0,
+            price: parseFloat(v.price) || parseFloat(p.price) || 0,
           });
         }
       });
 
-      // Warehouse stock balances for the parent product
-      const [whStocks] = await db.query(`
-        SELECT wp.warehouse_id, wp.quantity, wp.rack, wp.avg_cost, w.name AS warehouse_name, w.code AS warehouse_code
-        FROM aura_warehouses_products wp
-        JOIN aura_warehouses w ON w.id = wp.warehouse_id
-        WHERE wp.product_id = ?
-      `, [id]);
+      // Product Options (legacy BPAS product_options)
+      let productOptions = [];
+      try {
+        const [optRows] = await db.query(
+          'SELECT id, option_id, name, start_no, last_no FROM aura_product_options WHERE product_id = ? ORDER BY id ASC',
+          [id]
+        );
+        productOptions = optRows || [];
+      } catch (_) {}
 
-      // Gallery photos
-      const [photos] = await db.query('SELECT photo FROM aura_product_photos WHERE product_id = ?', [id]);
+      // 3. Warehouse Stock Balances (with Warehouse Group, Store/Biller, Rack, Weight, Avg Cost, Alert Qty)
+      let whStocks = [];
+      try {
+        const [rawWhStocks] = await db.query(`
+          SELECT wp.warehouse_id, wp.quantity, wp.weight, wp.rack, wp.rack_id, wp.avg_cost, wp.qty_alert,
+                 w.name AS warehouse_name, w.code AS warehouse_code,
+                 w.parent_id, pw.name AS parent_warehouse_name, pw.code AS parent_warehouse_code,
+                 w.biller_id AS warehouse_biller_id,
+                 COALESCE(wb.company, wb.name) AS warehouse_store_name,
+                 COALESCE(NULLIF(wp.rack, ''), pr.name) AS rack_name
+          FROM aura_warehouses_products wp
+          JOIN aura_warehouses w ON w.id = wp.warehouse_id
+          LEFT JOIN aura_warehouses pw ON pw.id = w.parent_id
+          LEFT JOIN aura_companies wb ON wb.id = w.biller_id
+          LEFT JOIN aura_product_rack pr ON pr.id = wp.rack_id
+          WHERE wp.product_id = ?
+          ORDER BY COALESCE(w.parent_id, w.id) ASC, w.id ASC
+        `, [id]);
 
-      // Multi-unit configuration (aura_cost_price_by_units & aura_product_units)
+        whStocks = (rawWhStocks || [])
+          .filter(r => !shouldFilterWh || allowedWarehouseIds.includes(Number(r.warehouse_id)))
+          .map(r => {
+            const qty = parseFloat(r.quantity) || 0;
+            const alertQ = r.qty_alert !== null && r.qty_alert !== undefined ? parseFloat(r.qty_alert) : (p.alert_quantity ? parseFloat(p.alert_quantity) : null);
+            const avgCost = parseFloat(r.avg_cost) || parseFloat(p.cost) || 0;
+            return {
+              warehouse_id: Number(r.warehouse_id),
+              warehouse_name: r.warehouse_name,
+              warehouse_code: r.warehouse_code || '',
+              parent_id: r.parent_id ? Number(r.parent_id) : null,
+              parent_warehouse_name: r.parent_warehouse_name || null,
+              parent_warehouse_code: r.parent_warehouse_code || null,
+              store_name: r.warehouse_store_name || null,
+              quantity: qty,
+              weight: parseFloat(r.weight) || 0,
+              rack: r.rack_name || r.rack || '',
+              avg_cost: avgCost,
+              qty_alert: alertQ,
+              stock_value: Number((qty * avgCost).toFixed(2)),
+              is_low_stock: alertQ !== null && alertQ > 0 && qty <= alertQ,
+            };
+          });
+      } catch (_) {}
+
+      // 4. Product Expiry Quantities by Warehouse (mirrors AURA_v1 getStockMovement_ExpiryQuantityByProduct + purchase_items fallback)
+      let productExpiry = [];
+      try {
+        const [smExpiry] = await db.query(`
+          SELECT sm.warehouse_id, w.name AS warehouse_name, w.code AS warehouse_code,
+                 DATE_FORMAT(sm.expiry, '%Y-%m-%d') AS expiry_date,
+                 SUM(COALESCE(sm.quantity, 0)) AS quantity
+          FROM aura_stock_movement sm
+          JOIN aura_warehouses w ON w.id = sm.warehouse_id
+          WHERE sm.product_id = ? AND sm.expiry IS NOT NULL
+          GROUP BY sm.warehouse_id, w.name, w.code, expiry_date
+          HAVING ABS(SUM(COALESCE(sm.quantity, 0))) > 0.0001
+          ORDER BY expiry_date ASC, sm.warehouse_id ASC
+        `, [id]);
+
+        let rawExpiry = smExpiry || [];
+        if (rawExpiry.length === 0) {
+          const [piExpiry] = await db.query(`
+            SELECT pi.warehouse_id, w.name AS warehouse_name, w.code AS warehouse_code,
+                   DATE_FORMAT(pi.expiry, '%Y-%m-%d') AS expiry_date,
+                   SUM(COALESCE(pi.quantity_balance, pi.quantity, 0)) AS quantity
+            FROM aura_purchase_items pi
+            JOIN aura_warehouses w ON w.id = pi.warehouse_id
+            WHERE pi.product_id = ? AND pi.expiry IS NOT NULL
+            GROUP BY pi.warehouse_id, w.name, w.code, expiry_date
+            HAVING SUM(COALESCE(pi.quantity_balance, pi.quantity, 0)) > 0
+            ORDER BY expiry_date ASC, pi.warehouse_id ASC
+          `, [id]);
+          rawExpiry = piExpiry || [];
+        }
+
+        const nowMs = Date.now();
+        const alertDays = Number(p.expiry_alert_days) || 30;
+        productExpiry = rawExpiry
+          .filter(r => r.expiry_date && r.expiry_date !== '0000-00-00')
+          .filter(r => !shouldFilterWh || allowedWarehouseIds.includes(Number(r.warehouse_id)))
+          .map(r => {
+            const expMs = new Date(`${r.expiry_date}T00:00:00`).getTime();
+            const daysLeft = Number.isFinite(expMs) ? Math.ceil((expMs - nowMs) / (1000 * 60 * 60 * 24)) : null;
+            let status = 'valid';
+            if (daysLeft !== null && daysLeft < 0) status = 'expired';
+            else if (daysLeft !== null && daysLeft <= alertDays) status = 'expiring_soon';
+            return {
+              warehouse_id: Number(r.warehouse_id),
+              warehouse_name: r.warehouse_name,
+              warehouse_code: r.warehouse_code || '',
+              expiry: r.expiry_date,
+              quantity: parseFloat(r.quantity) || 0,
+              days_until_expiry: daysLeft,
+              status,
+            };
+          });
+      } catch (_) {}
+
+      // 5. Price Group Prices (Wholesale / Retail / VIP / Tiered pricing by Unit from aura_product_prices & aura_multi_buys_prices)
+      let priceGroupPrices = [];
+      try {
+        const [ppRows] = await db.query(`
+          SELECT pp.id, pp.price_group_id, pg.name AS price_group_name, pg.type AS price_group_type,
+                 pp.unit_id, u.name AS unit_name, u.code AS unit_code,
+                 pp.price, pp.qty_from, pp.qty_to
+          FROM aura_product_prices pp
+          LEFT JOIN aura_price_groups pg ON pg.id = pp.price_group_id
+          LEFT JOIN aura_units u ON u.id = pp.unit_id
+          WHERE pp.product_id = ?
+          ORDER BY pp.unit_id ASC, pp.price_group_id ASC, pp.qty_from ASC
+        `, [id]);
+        priceGroupPrices = (ppRows || []).map(r => ({
+          id: Number(r.id),
+          price_group_id: Number(r.price_group_id),
+          price_group_name: r.price_group_name || `Price Group #${r.price_group_id}`,
+          unit_id: r.unit_id ? Number(r.unit_id) : (p.unit ? Number(p.unit) : null),
+          unit_name: r.unit_name || p.unit_name || 'Unit',
+          unit_code: r.unit_code || p.unit_code || '',
+          price: parseFloat(r.price) || 0,
+          qty_from: r.qty_from !== null && r.qty_from !== undefined ? parseFloat(r.qty_from) : null,
+          qty_to: r.qty_to !== null && r.qty_to !== undefined ? parseFloat(r.qty_to) : null,
+          source: 'price_group',
+        }));
+      } catch (_) {}
+
+      try {
+        const [mbRows] = await db.query(`
+          SELECT mb.id, mb.price_group_id, pg.name AS price_group_name,
+                 mb.qty_from, mb.qty_to, mb.price
+          FROM aura_multi_buys_prices mb
+          LEFT JOIN aura_price_groups pg ON pg.id = mb.price_group_id
+          WHERE mb.product_id = ?
+          ORDER BY mb.qty_from ASC
+        `, [id]);
+        for (const r of mbRows || []) {
+          priceGroupPrices.push({
+            id: `mb-${r.id}`,
+            price_group_id: r.price_group_id ? Number(r.price_group_id) : null,
+            price_group_name: r.price_group_name || 'Bulk / Wholesale Tier',
+            unit_id: p.unit ? Number(p.unit) : null,
+            unit_name: p.unit_name || 'Unit',
+            unit_code: p.unit_code || '',
+            price: parseFloat(r.price) || 0,
+            qty_from: r.qty_from !== null && r.qty_from !== undefined ? parseFloat(r.qty_from) : null,
+            qty_to: r.qty_to !== null && r.qty_to !== undefined ? parseFloat(r.qty_to) : null,
+            source: 'multi_buy',
+          });
+        }
+      } catch (_) {}
+
+      // 6. Multi-Unit Configuration (aura_units + aura_cost_price_by_units + aura_product_units + nested price_groups)
       let unitPrices = [];
-      if (p.unit) {
+      try {
+        const baseUnitId = p.unit ? Number(p.unit) : null;
         const [uRows] = await db.query(`
           SELECT 
             u.id,
@@ -356,46 +770,217 @@ class InventoryModel {
             u.operator,
             u.unit_value,
             u.operation_value,
-            CASE WHEN u.id = ? THEN 1 ELSE COALESCE(CAST(u.operation_value AS DECIMAL(15,4)), 1) END AS unit_qty,
-            COALESCE(cp.price, CASE WHEN u.id = ? THEN ? ELSE 0 END) AS price,
-            COALESCE(cp.cost, CASE WHEN u.id = ? THEN ? ELSE 0 END) AS cost,
-            cp.product_code AS product_code
+            cp.cost AS cp_cost,
+            cp.price AS cp_price,
+            cp.product_code AS product_code,
+            pu.unit_qty AS pu_unit_qty,
+            pu.unit_price AS pu_unit_price
           FROM aura_units u
           LEFT JOIN aura_cost_price_by_units cp ON cp.unit_id = u.id AND cp.product_id = ?
-          WHERE u.id = ? OR u.base_unit = ?
-          GROUP BY u.id
-          ORDER BY (u.id = ?) DESC, u.id ASC
-        `, [
-          p.unit,
-          p.unit, parseFloat(p.price) || 0,
-          p.unit, parseFloat(p.cost) || 0,
-          id,
-          p.unit, p.unit,
-          p.unit
-        ]);
-        unitPrices = uRows || [];
+          LEFT JOIN aura_product_units pu ON pu.unit_id = u.id AND pu.product_id = ?
+          WHERE (? IS NOT NULL AND (u.id = ? OR u.base_unit = ?))
+             OR cp.id IS NOT NULL
+             OR pu.id IS NOT NULL
+             OR u.id IN (SELECT DISTINCT unit_id FROM aura_product_prices WHERE product_id = ? AND unit_id IS NOT NULL)
+          GROUP BY u.id, u.code, u.name, u.base_unit, u.operator, u.unit_value, u.operation_value,
+                   cp.cost, cp.price, cp.product_code, pu.unit_qty, pu.unit_price
+          ORDER BY (u.id = COALESCE(?, 0)) DESC, COALESCE(CAST(u.operation_value AS DECIMAL(15,4)), 1) ASC, u.id ASC
+        `, [id, id, baseUnitId, baseUnitId, baseUnitId, id, baseUnitId]);
+
+        const basePrice = parseFloat(p.price) || 0;
+        const baseCost = parseFloat(p.cost) || 0;
+        const totalQty = parseFloat(p.quantity) || 0;
+        const baseUnitName = p.unit_name || p.unit_code || 'Unit';
+
+        unitPrices = (uRows || []).map(u => {
+          const uid = Number(u.id);
+          const isBase = baseUnitId !== null && uid === baseUnitId;
+          const op = u.operator || '*';
+          const opVal = parseFloat(u.operation_value || u.unit_value || u.pu_unit_qty || 1) || 1;
+          const factor = isBase ? 1 : (op === '/' ? (1 / opVal) : opVal);
+
+          // Resolve cost & price priority: aura_cost_price_by_units -> aura_product_units -> calculated from base unit
+          let unitCost = u.cp_cost !== null && u.cp_cost !== undefined && parseFloat(u.cp_cost) > 0
+            ? parseFloat(u.cp_cost)
+            : (isBase ? baseCost : Number((baseCost * factor).toFixed(4)));
+          let unitPrice = u.cp_price !== null && u.cp_price !== undefined && parseFloat(u.cp_price) > 0
+            ? parseFloat(u.cp_price)
+            : (u.pu_unit_price !== null && u.pu_unit_price !== undefined && parseFloat(u.pu_unit_price) > 0
+              ? parseFloat(u.pu_unit_price)
+              : (isBase ? basePrice : Number((basePrice * factor).toFixed(4))));
+
+          const isCalculatedPrice = !(
+            (u.cp_price !== null && u.cp_price !== undefined && parseFloat(u.cp_price) > 0) ||
+            (u.pu_unit_price !== null && u.pu_unit_price !== undefined && parseFloat(u.pu_unit_price) > 0) ||
+            isBase
+          );
+
+          const groupTiers = priceGroupPrices.filter(pg => Number(pg.unit_id) === uid);
+          const equivalentQty = factor > 0 ? Number((totalQty / factor).toFixed(2)) : totalQty;
+
+          return {
+            id: uid,
+            unit_id: uid,
+            code: u.code,
+            name: u.name,
+            base_unit: u.base_unit ? Number(u.base_unit) : null,
+            operator: isBase ? '=' : op,
+            operation_value: isBase ? 1 : opVal,
+            operation_math: isBase ? `Base (1 ${u.name})` : `${op} ${opVal} ${baseUnitName}`,
+            unit_qty: factor,
+            cost: unitCost,
+            price: unitPrice,
+            is_calculated_price: isCalculatedPrice,
+            product_code: u.product_code || (isBase ? p.code : ''),
+            is_base_unit: isBase,
+            is_default_sale_unit: p.sale_unit ? Number(p.sale_unit) === uid : isBase,
+            is_default_purchase_unit: p.purchase_unit ? Number(p.purchase_unit) === uid : isBase,
+            equivalent_stock: equivalentQty,
+            price_groups: groupTiers,
+          };
+        });
+      } catch (_) {}
+
+      // 7. Combo Items & Add-On Items
+      let comboItems = [];
+      if (String(p.type || '').toLowerCase() === 'combo') {
+        try {
+          const [cRows] = await db.query(`
+            SELECT ci.id, ci.item_code, ci.quantity, ci.unit_price,
+                   pr.id AS item_product_id, pr.name AS item_name, pr.image AS item_image, pr.quantity AS item_stock
+            FROM aura_combo_items ci
+            LEFT JOIN aura_products pr ON pr.code = ci.item_code
+            WHERE ci.product_id = ?
+            ORDER BY ci.id ASC
+          `, [id]);
+          comboItems = (cRows || []).map(r => ({
+            id: Number(r.id),
+            product_id: r.item_product_id ? Number(r.item_product_id) : null,
+            code: r.item_code,
+            name: r.item_name || r.item_code,
+            quantity: parseFloat(r.quantity) || 0,
+            unit_price: parseFloat(r.unit_price) || 0,
+            item_stock: parseFloat(r.item_stock) || 0,
+          }));
+        } catch (_) {}
       }
 
-      let imageUrl = p.image || '/placeholder.png';
-      if (imageUrl && !imageUrl.startsWith('http') && !imageUrl.startsWith('/')) {
-        imageUrl = `/assets/uploads/${imageUrl}`;
+      let addonItems = [];
+      try {
+        const [aRows] = await db.query(`
+          SELECT ai.id, ai.item_code, ai.price, ai.description,
+                 pr.id AS item_product_id, pr.name AS item_name
+          FROM aura_addon_items ai
+          LEFT JOIN aura_products pr ON pr.code = ai.item_code
+          WHERE ai.product_id = ?
+          ORDER BY ai.id ASC
+        `, [id]);
+        addonItems = (aRows || []).map(r => ({
+          id: Number(r.id),
+          product_id: r.item_product_id ? Number(r.item_product_id) : null,
+          code: r.item_code,
+          name: r.item_name || r.item_code,
+          price: parseFloat(r.price) || 0,
+          description: r.description || '',
+        }));
+      } catch (_) {}
+
+      // 8. Gallery Photos
+      const [photos] = await db.query('SELECT id, photo FROM aura_product_photos WHERE product_id = ?', [id]).catch(() => [[]]);
+      const normalizeImg = (val) => {
+        if (!val) return '/assets/uploads/no_image.png';
+        if (val.startsWith('http') || val.startsWith('/')) return val;
+        return `/assets/uploads/${val}`;
+      };
+      const imageUrl = normalizeImg(p.image);
+      const gallery = (photos || [])
+        .map(ph => normalizeImg(ph.photo))
+        .filter(Boolean);
+
+      // 9. Custom Fields (cf1..cf6)
+      const customFields = [];
+      for (let i = 1; i <= 6; i++) {
+        const val = p[`cf${i}`];
+        if (val !== null && val !== undefined && String(val).trim() !== '') {
+          customFields.push({ key: `cf${i}`, label: `Custom Field ${i}`, value: String(val).trim() });
+        }
       }
+
+      // 4b. Multi-Dimensional Stock Balances (Warehouse + Variant + Rack + Batch + Expiry + Serial)
+      let stockBalances = [];
+      try {
+        const rawBalances = await StockLedger.getDimensionalBalances({
+          productId: id,
+          includeZero: false,
+        });
+        stockBalances = (rawBalances || [])
+          .filter(r => !shouldFilterWh || allowedWarehouseIds.includes(Number(r.warehouse_id)));
+      } catch (_) {}
+
+      // 10. Recent Stock Movements (last 10 for quick audit inside detail modal)
+      let recentMovements = [];
+      try {
+        const [mvRows] = await db.query(`
+          SELECT sm.id, sm.date, sm.reference_no, sm.transaction, sm.warehouse_id,
+                 w.name AS warehouse_name, sm.quantity, sm.unit_quantity, sm.unit_factor,
+                 sm.unit_code, sm.real_unit_cost, sm.balance_after,
+                 sm.rack_id, COALESCE(NULLIF(sm.rack_code, ''), pr.code) AS rack_code, pr.name AS rack_name,
+                 sm.batch_no, sm.serial_no,
+                 DATE_FORMAT(sm.expiry, '%Y-%m-%d') AS expiry
+          FROM aura_stock_movement sm
+          LEFT JOIN aura_warehouses w ON w.id = sm.warehouse_id
+          LEFT JOIN aura_product_rack pr ON pr.id = sm.rack_id
+          WHERE sm.product_id = ?
+          ORDER BY sm.date DESC, sm.id DESC
+          LIMIT 10
+        `, [id]);
+        recentMovements = (mvRows || [])
+          .filter(r => !shouldFilterWh || !r.warehouse_id || allowedWarehouseIds.includes(Number(r.warehouse_id)))
+          .map(r => ({
+            ...r,
+            quantity: parseFloat(r.quantity) || 0,
+            unit_quantity: parseFloat(r.unit_quantity) || 0,
+            unit_factor: parseFloat(r.unit_factor) || 1,
+            real_unit_cost: parseFloat(r.real_unit_cost) || 0,
+            balance_after: r.balance_after !== null && r.balance_after !== undefined ? parseFloat(r.balance_after) : null,
+            expiry: r.expiry && r.expiry !== '0000-00-00' ? r.expiry : null,
+          }));
+      } catch (_) {}
+
+      const storeName = p.biller_company || p.biller_name || '';
 
       return {
         ...p,
         unit_id: p.unit,
         price: parseFloat(p.price) || 0,
         cost: parseFloat(p.cost) || 0,
+        other_cost: parseFloat(p.other_cost) || 0,
+        other_price: parseFloat(p.other_price) || 0,
+        promo_price: p.promo_price !== null && p.promo_price !== undefined ? parseFloat(p.promo_price) : null,
+        sale_price: p.sale_price !== null && p.sale_price !== undefined ? parseFloat(p.sale_price) : null,
         quantity: parseFloat(p.quantity) || 0,
-        alertQuantity: parseFloat(p.alert_quantity) || 10,
+        alertQuantity: p.alert_quantity !== null && p.alert_quantity !== undefined ? parseFloat(p.alert_quantity) : 0,
+        weight: parseFloat(p.weight) || 0,
         category: p.category_name || 'Uncategorized',
+        subcategory: p.subcategory_name || null,
+        store_name: storeName,
         unit: p.unit,
         unit_label: p.unit_name || 'Pcs',
         image: imageUrl,
+        gallery,
+        suppliers,
         variants: Array.from(variantMap.values()),
-        warehouse_stocks: whStocks || [],
+        variant_warehouse_stocks: variantWarehouseStocks,
+        product_options: productOptions,
+        warehouse_stocks: whStocks,
+        stock_balances: stockBalances,
+        product_expiry: productExpiry,
         unit_prices: unitPrices,
-        gallery: (photos || []).map(ph => ph.photo)
+        price_group_prices: priceGroupPrices,
+        combo_items: comboItems,
+        addon_items: addonItems,
+        custom_fields: customFields,
+        recent_movements: recentMovements,
       };
     } catch (err) {
       logError('InventoryModel.getProductById', err, null);
@@ -427,7 +1012,9 @@ class InventoryModel {
         price = 0,
         sale_price = null,
         cost = 0,
-        biller_id = 1,
+        biller_id = 3,
+        shop_id = null,
+        store_id = null,
         project_id = null,
         image = '',
         gallery = [],
@@ -463,6 +1050,8 @@ class InventoryModel {
         end_date = null,
         details = '',
         product_details = '',
+        featured = 0,
+        status = 1,
         variants = [],
         warehouse_id = 1,
         initial_quantity = 0,
@@ -514,10 +1103,25 @@ class InventoryModel {
         }
       }
 
-      // Calculate total initial stock: if variants exist, sum variants; else use initial_quantity
+      // Calculate total initial stock: if variants exist, sum variants; else sum warehouse_allocations or use initial_quantity
       let totalStock = parseFloat(initial_quantity) || 0;
       if (Array.isArray(variants) && variants.length > 0) {
         totalStock = variants.reduce((acc, v) => acc + (parseFloat(v.quantity) || 0), 0);
+      } else if (totalStock <= 0 && Array.isArray(warehouse_allocations) && warehouse_allocations.length > 0) {
+        totalStock = warehouse_allocations.reduce((acc, w) => acc + (parseFloat(w.quantity) || 0), 0);
+      }
+
+      // Resolve valid store (biller_id) in aura_companies where group_name = 'biller'
+      let resolvedBillerId = parseInt(biller_id || shop_id || store_id) || 3;
+      const [billerRows] = await conn.query(
+        "SELECT id FROM aura_companies WHERE id = ? AND group_name = 'biller' LIMIT 1",
+        [resolvedBillerId]
+      );
+      if (!billerRows || billerRows.length === 0) {
+        const [firstBiller] = await conn.query(
+          "SELECT id FROM aura_companies WHERE group_name = 'biller' AND (group_id IS NULL OR group_id = 0) ORDER BY id ASC LIMIT 1"
+        );
+        resolvedBillerId = firstBiller && firstBiller[0] ? firstBiller[0].id : 3;
       }
 
       const safePrice = Math.max(0, parseFloat(price) || 0);
@@ -527,11 +1131,16 @@ class InventoryModel {
       const safeBarcode = (barcode || safeCode).trim();
       const safeSku = (sku || safeCode).trim();
       const safeBrand = brand_id || brand || null;
+      const safeStatus = (status === 0 || status === '0' || status === 'inactive' || status === false) ? 0 : 1;
+      const safeFeatured = (featured === 1 || featured === '1' || featured === true) ? 1 : 0;
+      const safeTrackQuantity = productData.track_quantity !== undefined && productData.track_quantity !== null
+        ? (productData.track_quantity === 1 || productData.track_quantity === '1' || productData.track_quantity === true ? 1 : 0)
+        : ((type === 'service' || type === 'digital') ? 0 : 1);
 
       // 1. Insert parent product
       const [result] = await conn.query(`
         INSERT INTO aura_products (
-          code, barcode, sku, name, second_name, type, category_id, subcategory_id,
+          code, barcode, sku, name, second_name, type, track_quantity, category_id, subcategory_id,
           unit, purchase_unit, sale_unit, currency, price, sale_price, cost,
           biller_id, project_id, image, slug, barcode_symbology, barcode_type,
           brand, brand_id, tax_rate, tax_method, alert_quantity, details, product_details,
@@ -540,9 +1149,9 @@ class InventoryModel {
           supplier2, supplier2price, supplier2_part_no,
           supplier3, supplier3price, supplier3_part_no,
           promotion, promo_price, start_date, end_date,
-          quantity, status
+          quantity, featured, status
         ) VALUES (
-          ?, ?, ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?, ?,
@@ -551,7 +1160,7 @@ class InventoryModel {
           ?, ?, ?,
           ?, ?, ?,
           ?, ?, ?, ?,
-          ?, 1
+          ?, ?, ?
         )
       `, [
         safeCode,
@@ -560,6 +1169,7 @@ class InventoryModel {
         name.trim(),
         second_name ? second_name.trim() : null,
         type,
+        safeTrackQuantity,
         parseInt(category_id) || 1,
         subcategory_id ? parseInt(subcategory_id) : null,
         unit,
@@ -569,7 +1179,7 @@ class InventoryModel {
         safePrice,
         sale_price ? parseFloat(sale_price) : (promo_price ? parseFloat(promo_price) : null),
         safeCost,
-        parseInt(biller_id) || 1,
+        resolvedBillerId,
         project_id ? parseInt(project_id) : null,
         image || '',
         safeSlug,
@@ -605,30 +1215,32 @@ class InventoryModel {
         promo_price ? parseFloat(promo_price) : null,
         start_date || null,
         end_date || null,
-        totalStock
+        0, // Initial quantity starts at 0; StockLedger opening movements + triggers set exact balance
+        safeFeatured,
+        safeStatus
       ]);
 
       const newProductId = result.insertId;
 
-      // 2. Insert warehouse stock balance
+      // 2. Seed warehouse metadata rows with quantity = 0 (StockLedger opening movements below populate quantities cleanly!)
       if (Array.isArray(warehouse_allocations) && warehouse_allocations.length > 0) {
         for (const alloc of warehouse_allocations) {
           const wId = alloc.warehouse_id || alloc.id;
-          const wQty = parseFloat(alloc.quantity) || 0;
           if (wId) {
             await conn.query(`
-              INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost, qty_alert)
-              VALUES (?, ?, ?, ?, ?)
-              ON DUPLICATE KEY UPDATE quantity = VALUES(quantity), avg_cost = VALUES(avg_cost)
-            `, [newProductId, wId, wQty, safeCost, alert_quantity]);
+              INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost, qty_alert, rack, rack_id)
+              VALUES (?, ?, 0, ?, ?, ?, ?)
+              ON DUPLICATE KEY UPDATE avg_cost = VALUES(avg_cost), qty_alert = VALUES(qty_alert),
+                rack = COALESCE(NULLIF(VALUES(rack), ''), rack), rack_id = COALESCE(VALUES(rack_id), rack_id)
+            `, [newProductId, wId, safeCost, alert_quantity, alloc.rack || alloc.rack_code || '', alloc.rack_id || null]);
           }
         }
       } else {
         await conn.query(`
           INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost, qty_alert)
-          VALUES (?, ?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE quantity = VALUES(quantity), avg_cost = VALUES(avg_cost)
-        `, [newProductId, warehouse_id || 1, totalStock, safeCost, alert_quantity]);
+          VALUES (?, ?, 0, ?, ?)
+          ON DUPLICATE KEY UPDATE avg_cost = VALUES(avg_cost), qty_alert = VALUES(qty_alert)
+        `, [newProductId, warehouse_id || 1, safeCost, alert_quantity]);
       }
 
       // 3. Process variants if provided
@@ -647,7 +1259,7 @@ class InventoryModel {
           const [varResult] = await conn.query(`
             INSERT INTO aura_product_variants (
               product_id, name, sku, barcode, image, attributes, cost, price, quantity, status
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
           `, [
             newProductId,
             vName,
@@ -657,19 +1269,18 @@ class InventoryModel {
             vAttrs,
             vCost,
             vPrice,
-            vQty,
             vStatus
           ]);
 
           const variantId = varResult.insertId;
 
-          // Insert into aura_warehouses_products_variants
+          // Seed variant warehouse row with quantity = 0 (ledger trigger updates it)
           await conn.query(`
             INSERT INTO aura_warehouses_products_variants (
               option_id, product_id, warehouse_id, quantity
-            ) VALUES (?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)
-          `, [variantId, newProductId, vWarehouseId, vQty]);
+            ) VALUES (?, ?, ?, 0)
+            ON DUPLICATE KEY UPDATE option_id = option_id
+          `, [variantId, newProductId, vWarehouseId]);
 
           // Link normalized attributes in aura_product_variant_values if attributes object is provided
           if (v.attributes && typeof v.attributes === 'object') {
@@ -705,49 +1316,81 @@ class InventoryModel {
             }
           }
 
-          // Record initial stock movement for variant
+          // Post initial opening stock strictly via StockLedgerService (triggers sync all summary tables!)
           if (vQty > 0) {
-            await conn.query(`
-              INSERT INTO aura_stock_movement (
-                date, reference_no, transaction, transaction_id, warehouse_id, product_id,
-                product_type, product_code, product_name, real_unit_cost, quantity, unit_quantity, option_id, actual_date
-              ) VALUES (
-                NOW(), ?, 'initial_stock', ?, ?, ?,
-                'standard', ?, ?, ?, ?, 1, ?, NOW()
-              )
-            `, [
-              `INIT-${newProductId}-${variantId}`,
-              newProductId,
-              vWarehouseId,
-              newProductId,
-              vSku,
-              `${name} (${vName})`,
-              vCost,
-              vQty,
-              variantId
-            ]);
+            await StockLedger.postStockIn(conn, {
+              reference_no: `INIT-${newProductId}-${variantId}`,
+              transaction: StockLedger.TX.OPENING,
+              transaction_id: newProductId,
+              warehouse_id: vWarehouseId,
+              biller_id: resolvedBillerId,
+              product_id: newProductId,
+              product_type: type || 'standard',
+              product_code: vSku,
+              product_name: `${name} (${vName})`,
+              option_id: variantId,
+              rack_id: v.rack_id || null,
+              rack_code: v.rack_code || v.rack || null,
+              batch_no: v.batch_no || null,
+              expiry: v.expiry || null,
+              unit_id: unit || null,
+              quantity: vQty,
+              base_quantity: vQty,
+              unit_cost: vCost,
+              user_id: productData.user_id || 1,
+            });
+          }
+        }
+      } else if (Array.isArray(warehouse_allocations) && warehouse_allocations.length > 0) {
+        // Post per-warehouse opening balances via StockLedgerService
+        for (const alloc of warehouse_allocations) {
+          const wId = alloc.warehouse_id || alloc.id;
+          const wQty = parseFloat(alloc.quantity) || 0;
+          if (wId && wQty > 0) {
+            await StockLedger.postStockIn(conn, {
+              reference_no: `INIT-${newProductId}-W${wId}`,
+              transaction: StockLedger.TX.OPENING,
+              transaction_id: newProductId,
+              warehouse_id: wId,
+              biller_id: resolvedBillerId,
+              product_id: newProductId,
+              product_type: type || 'standard',
+              product_code: safeCode,
+              product_name: name,
+              rack_id: alloc.rack_id || null,
+              rack_code: alloc.rack_code || alloc.rack || null,
+              batch_no: alloc.batch_no || null,
+              expiry: alloc.expiry || null,
+              unit_id: unit || null,
+              quantity: wQty,
+              base_quantity: wQty,
+              unit_cost: safeCost,
+              user_id: productData.user_id || 1,
+            });
           }
         }
       } else if (totalStock > 0) {
-        // Record initial stock movement for non-variant parent product
-        await conn.query(`
-          INSERT INTO aura_stock_movement (
-            date, reference_no, transaction, transaction_id, warehouse_id, product_id,
-            product_type, product_code, product_name, real_unit_cost, quantity, unit_quantity, actual_date
-          ) VALUES (
-            NOW(), ?, 'initial_stock', ?, ?, ?,
-            'standard', ?, ?, ?, ?, 1, NOW()
-          )
-        `, [
-          `INIT-${newProductId}`,
-          newProductId,
-          warehouse_id || 1,
-          newProductId,
-          safeCode,
-          name,
-          safeCost,
-          totalStock
-        ]);
+        // Post single-warehouse opening balance via StockLedgerService
+        await StockLedger.postStockIn(conn, {
+          reference_no: `INIT-${newProductId}`,
+          transaction: StockLedger.TX.OPENING,
+          transaction_id: newProductId,
+          warehouse_id: warehouse_id || 1,
+          biller_id: resolvedBillerId,
+          product_id: newProductId,
+          product_type: type || 'standard',
+          product_code: safeCode,
+          product_name: name,
+          rack_id: productData.rack_id || null,
+          rack_code: productData.rack_code || productData.rack || null,
+          batch_no: productData.batch_no || null,
+          expiry: productData.expiry || null,
+          unit_id: unit || null,
+          quantity: totalStock,
+          base_quantity: totalStock,
+          unit_cost: safeCost,
+          user_id: productData.user_id || 1,
+        });
       }
 
       // 4. Save Gallery photos
@@ -908,6 +1551,12 @@ class InventoryModel {
         fields.push('second_name = ?');
         values.push(productData.second_name || null);
       }
+      if (productData.track_quantity !== undefined && productData.track_quantity !== null) {
+        fields.push('track_quantity = ?');
+        values.push(
+          productData.track_quantity === 1 || productData.track_quantity === '1' || productData.track_quantity === true ? 1 : 0
+        );
+      }
       if (productData.barcode !== undefined) {
         fields.push('barcode = ?');
         values.push(productData.barcode || null);
@@ -1013,45 +1662,58 @@ class InventoryModel {
 
           const vPrice = v.price !== undefined ? Math.max(0, parseFloat(v.price)) : parseFloat(price) || existing[0].price;
           const vCost = v.cost !== undefined ? Math.max(0, parseFloat(v.cost)) : parseFloat(cost) || existing[0].cost;
-          const vQty = Math.max(0, parseFloat(v.quantity) || 0);
+          const hasVQty = v.quantity !== undefined && v.quantity !== '' && v.quantity !== null;
+          const vQty = hasVQty ? (parseFloat(v.quantity) || 0) : null;
           const vSku = (v.sku || `${existing[0].code}-${vName.replace(/[^a-zA-Z0-9]+/g, '-').toUpperCase()}`).trim();
           const vBarcode = (v.barcode || vSku).trim();
           const vAttrs = v.attributes ? (typeof v.attributes === 'object' ? JSON.stringify(v.attributes) : v.attributes) : null;
           const vStatus = v.status === 0 || v.status === 'inactive' ? 0 : 1;
           const vWhId = v.warehouse_id || warehouse_id || 1;
+          let targetVarId = v.id;
 
           if (v.id) {
-            // Update existing variant
+            // Update existing variant metadata only (quantity is strictly managed by StockLedger triggers!)
             incomingVariantIds.push(v.id);
             await conn.query(`
               UPDATE aura_product_variants
               SET name = ?, sku = ?, barcode = ?, image = COALESCE(?, image),
-                  attributes = COALESCE(?, attributes), cost = ?, price = ?, quantity = ?, status = ?
+                  attributes = COALESCE(?, attributes), cost = ?, price = ?, status = ?
               WHERE id = ? AND product_id = ?
-            `, [vName, vSku, vBarcode, v.image || null, vAttrs, vCost, vPrice, vQty, vStatus, v.id, id]);
-
-            // Update warehouse stock for variant
-            await conn.query(`
-              INSERT INTO aura_warehouses_products_variants (option_id, product_id, warehouse_id, quantity)
-              VALUES (?, ?, ?, ?)
-              ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)
-            `, [v.id, id, vWhId, vQty]);
+            `, [vName, vSku, vBarcode, v.image || null, vAttrs, vCost, vPrice, vStatus, v.id, id]);
           } else {
-            // Insert new variant
+            // Insert new variant with quantity = 0 (StockLedger below posts opening/sync movement)
             const [newV] = await conn.query(`
               INSERT INTO aura_product_variants (
                 product_id, name, sku, barcode, image, attributes, cost, price, quantity, status
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `, [id, vName, vSku, vBarcode, v.image || null, vAttrs, vCost, vPrice, vQty, vStatus]);
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+            `, [id, vName, vSku, vBarcode, v.image || null, vAttrs, vCost, vPrice, vStatus]);
 
-            const newVarId = newV.insertId;
-            incomingVariantIds.push(newVarId);
+            targetVarId = newV.insertId;
+            incomingVariantIds.push(targetVarId);
 
             await conn.query(`
               INSERT INTO aura_warehouses_products_variants (option_id, product_id, warehouse_id, quantity)
-              VALUES (?, ?, ?, ?)
-              ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)
-            `, [newVarId, id, vWhId, vQty]);
+              VALUES (?, ?, ?, 0)
+              ON DUPLICATE KEY UPDATE option_id = option_id
+            `, [targetVarId, id, vWhId]);
+          }
+
+          if (hasVQty && Number.isFinite(vQty)) {
+            await StockLedger.setTargetStockViaLedger(conn, {
+              productId: id,
+              warehouseId: vWhId,
+              optionId: targetVarId,
+              rackId: v.rack_id || null,
+              rackCode: v.rack_code || v.rack || null,
+              batchNo: v.batch_no || null,
+              expiry: v.expiry || null,
+              targetQuantity: vQty,
+              unitCost: vCost,
+              referenceNo: `VAR-SYNC-${id}-${targetVarId}`,
+              transaction: StockLedger.TX.ADJUSTMENT,
+              transactionId: id,
+              userId: productData.user_id || 1,
+            });
           }
         }
 
@@ -1078,30 +1740,21 @@ class InventoryModel {
             }
           }
         }
-
-        // Recalculate parent stock from variant sum
-        const [sumRow] = await conn.query(`
-          SELECT COALESCE(SUM(quantity), 0) AS total_var_stock
-          FROM aura_product_variants
-          WHERE product_id = ? AND (status = 1 OR status IS NULL)
-        `, [id]);
-
-        const newTotalStock = parseFloat(sumRow[0]?.total_var_stock) || 0;
-        await conn.query('UPDATE aura_products SET quantity = ? WHERE id = ?', [newTotalStock, id]);
-        await conn.query(`
-          INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost)
-          VALUES (?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)
-        `, [id, warehouse_id || 1, newTotalStock, parseFloat(cost) || existing[0].cost]);
-      } else if (quantity !== undefined) {
-        // Direct quantity update for non-variant product
-        const qVal = Math.max(0, parseFloat(quantity) || 0);
-        await conn.query('UPDATE aura_products SET quantity = ? WHERE id = ?', [qVal, id]);
-        await conn.query(`
-          INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost)
-          VALUES (?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)
-        `, [id, warehouse_id || 1, qVal, parseFloat(cost) || existing[0].cost]);
+      } else if (quantity !== undefined && quantity !== '' && quantity !== null) {
+        // Route non-variant stock edits through StockLedgerService (supports negative target & zero drift!)
+        const qVal = parseFloat(quantity);
+        if (Number.isFinite(qVal)) {
+          await StockLedger.setTargetStockViaLedger(conn, {
+            productId: id,
+            warehouseId: warehouse_id || 1,
+            targetQuantity: qVal,
+            unitCost: parseFloat(cost) || parseFloat(existing[0].cost) || 0,
+            referenceNo: `PROD-SYNC-${id}`,
+            transaction: StockLedger.TX.ADJUSTMENT,
+            transactionId: id,
+            userId: productData.user_id || 1,
+          });
+        }
       }
 
       // Save Multi-Unit Cost/Price/Barcode records if supplied
@@ -1186,7 +1839,7 @@ class InventoryModel {
   }
 
   /**
-   * Receive stock into a warehouse (Product or specific Variant)
+   * Receive stock into a warehouse (creates a linked Stock Received GRN voucher + Stock Movement entry)
    */
   static async receiveStock({
     product_id,
@@ -1194,9 +1847,19 @@ class InventoryModel {
     warehouse_id = 1,
     quantity,
     unit_cost = 0,
+    unit_id = null,
+    unit_code = null,
+    rack_id = null,
+    rack_code = null,
+    batch_no = null,
+    mfg_date = null,
+    expiry = null,
+    serial_no = null,
     reference_no = null,
     note = '',
-    user_id = null
+    user_id = null,
+    supplier_id = null,
+    purchase_id = null,
   }) {
     const conn = await db.getConnection();
     try {
@@ -1205,67 +1868,71 @@ class InventoryModel {
       const qty = parseFloat(quantity);
       if (!qty || qty <= 0) throw new Error('Quantity must be greater than 0.');
 
-      const [pRows] = await conn.query('SELECT id, name, code, cost FROM aura_products WHERE id = ? LIMIT 1', [product_id]);
+      const [pRows] = await conn.query(
+        `SELECT p.id, p.name, p.code, p.cost, p.type, p.unit, u.code AS unit_code
+         FROM aura_products p
+         LEFT JOIN aura_units u ON u.id = p.unit
+         WHERE p.id = ? LIMIT 1`,
+        [product_id]
+      );
       if (!pRows.length) throw new Error('Product not found.');
       const prod = pRows[0];
       const cost = parseFloat(unit_cost) || parseFloat(prod.cost) || 0;
-      const refNo = reference_no || `REC-${Date.now().toString().slice(-6)}`;
+      const refNo = reference_no || `RCV-${Date.now().toString().slice(-6)}`;
 
       let variantName = '';
       let variantSku = prod.code;
 
       if (option_id) {
-        const [vRows] = await conn.query('SELECT id, name, sku FROM aura_product_variants WHERE id = ? AND product_id = ? LIMIT 1', [option_id, product_id]);
+        const [vRows] = await conn.query(
+          'SELECT id, name, sku FROM aura_product_variants WHERE id = ? AND product_id = ? LIMIT 1',
+          [option_id, product_id]
+        );
         if (!vRows.length) throw new Error('Variant not found.');
         variantName = vRows[0].name;
         variantSku = vRows[0].sku || `${prod.code}-${variantName}`;
-
-        // Increment variant warehouse stock
-        await conn.query(`
-          INSERT INTO aura_warehouses_products_variants (option_id, product_id, warehouse_id, quantity)
-          VALUES (?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)
-        `, [option_id, product_id, warehouse_id, qty]);
-
-        // Increment variant overall quantity
-        await conn.query('UPDATE aura_product_variants SET quantity = quantity + ? WHERE id = ?', [qty, option_id]);
       }
 
-      // Increment parent warehouse stock
-      await conn.query(`
-        INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost)
-        VALUES (?, ?, ?, ?)
-        ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity), avg_cost = VALUES(avg_cost)
-      `, [product_id, warehouse_id, qty, cost]);
-
-      // Increment parent total product stock
-      await conn.query('UPDATE aura_products SET quantity = quantity + ? WHERE id = ?', [qty, product_id]);
-
-      // Record stock movement
-      await conn.query(`
-        INSERT INTO aura_stock_movement (
-          date, reference_no, transaction, transaction_id, warehouse_id, product_id,
-          product_type, product_code, product_name, real_unit_cost, quantity, unit_quantity,
-          option_id, user_id, actual_date
-        ) VALUES (
-          NOW(), ?, 'stock_received', 0, ?, ?,
-          'standard', ?, ?, ?, ?, 1,
-          ?, ?, NOW()
-        )
-      `, [
-        refNo,
-        warehouse_id,
-        product_id,
-        variantSku,
-        variantName ? `${prod.name} (${variantName})` : prod.name,
-        cost,
-        qty,
-        option_id || null,
-        user_id || null
-      ]);
+      const grn = await createGrnTransaction(
+        conn,
+        {
+          date: new Date().toISOString().slice(0, 19).replace('T', ' '),
+          warehouse_id,
+          supplier_id,
+          purchase_id,
+          re_reference_no: refNo,
+          note: note || 'Direct warehouse stock receipt',
+          status: 'completed',
+          items: [
+            {
+              product_id,
+              product_code: variantSku,
+              product_name: variantName ? `${prod.name} (${variantName})` : prod.name,
+              product_type: prod.type || 'standard',
+              product_unit_id: unit_id || prod.unit || null,
+              product_unit_code: unit_code || prod.unit_code || 'Unit',
+              option_id: option_id || null,
+              rack_id: rack_id || null,
+              rack_code: rack_code || null,
+              batch_no: batch_no || null,
+              mfg_date: mfg_date || null,
+              expiry: expiry || null,
+              serial_no: serial_no || null,
+              unit_cost: cost,
+              quantity: qty,
+            },
+          ],
+        },
+        { id: user_id || 1 }
+      );
 
       await conn.commit();
-      return { success: true, reference_no: refNo, received_quantity: qty };
+      return {
+        success: true,
+        stock_received_id: grn.stockReceivedId,
+        reference_no: grn.referenceNo,
+        received_quantity: qty,
+      };
     } catch (err) {
       await conn.rollback();
       logError('InventoryModel.receiveStock', err, null);
@@ -1276,13 +1943,20 @@ class InventoryModel {
   }
 
   /**
-   * Issue / use stock out of warehouse (Prevents negative stock)
+   * Issue / use stock out of warehouse (via StockLedgerService; respects overselling config & dimensional allocation)
    */
   static async issueStock({
     product_id,
     option_id = null,
     warehouse_id = 1,
     quantity,
+    unit_id = null,
+    unit_code = null,
+    rack_id = null,
+    rack_code = null,
+    batch_no = null,
+    expiry = null,
+    serial_no = null,
     reason = 'store_consumption',
     reference_no = null,
     user_id = null
@@ -1294,7 +1968,7 @@ class InventoryModel {
       const qty = parseFloat(quantity);
       if (!qty || qty <= 0) throw new Error('Quantity must be greater than 0.');
 
-      const [pRows] = await conn.query('SELECT id, name, code, cost, quantity FROM aura_products WHERE id = ? LIMIT 1', [product_id]);
+      const [pRows] = await conn.query('SELECT id, name, code, type, cost FROM aura_products WHERE id = ? LIMIT 1', [product_id]);
       if (!pRows.length) throw new Error('Product not found.');
       const prod = pRows[0];
       const refNo = reference_no || `ISS-${Date.now().toString().slice(-6)}`;
@@ -1303,59 +1977,41 @@ class InventoryModel {
       let variantSku = prod.code;
 
       if (option_id) {
-        const [vRows] = await conn.query('SELECT id, name, sku, quantity FROM aura_product_variants WHERE id = ? AND product_id = ? LIMIT 1', [option_id, product_id]);
+        const [vRows] = await conn.query('SELECT id, name, sku FROM aura_product_variants WHERE id = ? AND product_id = ? LIMIT 1', [option_id, product_id]);
         if (!vRows.length) throw new Error('Variant not found.');
         variantName = vRows[0].name;
         variantSku = vRows[0].sku || `${prod.code}-${variantName}`;
-
-        // Check variant warehouse stock
-        const [whv] = await conn.query('SELECT quantity FROM aura_warehouses_products_variants WHERE option_id = ? AND warehouse_id = ? LIMIT 1', [option_id, warehouse_id]);
-        const availableWhv = parseFloat(whv[0]?.quantity) || 0;
-        if (availableWhv < qty) {
-          throw new Error(`Insufficient variant stock in warehouse (${availableWhv} available, ${qty} requested). Negative stock prevented.`);
-        }
-
-        // Decrement variant stock
-        await conn.query('UPDATE aura_warehouses_products_variants SET quantity = quantity - ? WHERE option_id = ? AND warehouse_id = ?', [qty, option_id, warehouse_id]);
-        await conn.query('UPDATE aura_product_variants SET quantity = quantity - ? WHERE id = ?', [qty, option_id]);
-      } else {
-        // Check parent warehouse stock
-        const [whp] = await conn.query('SELECT quantity FROM aura_warehouses_products WHERE product_id = ? AND warehouse_id = ? LIMIT 1', [product_id, warehouse_id]);
-        const availableWhp = parseFloat(whp[0]?.quantity) || 0;
-        if (availableWhp < qty) {
-          throw new Error(`Insufficient product stock in warehouse (${availableWhp} available, ${qty} requested). Negative stock prevented.`);
-        }
       }
 
-      // Decrement parent warehouse stock and total stock
-      await conn.query('UPDATE aura_warehouses_products SET quantity = GREATEST(0, quantity - ?) WHERE product_id = ? AND warehouse_id = ?', [qty, product_id, warehouse_id]);
-      await conn.query('UPDATE aura_products SET quantity = GREATEST(0, quantity - ?) WHERE id = ?', [qty, product_id]);
-
-      // Record movement
-      await conn.query(`
-        INSERT INTO aura_stock_movement (
-          date, reference_no, transaction, transaction_id, warehouse_id, product_id,
-          product_type, product_code, product_name, real_unit_cost, quantity, unit_quantity,
-          option_id, user_id, actual_date
-        ) VALUES (
-          NOW(), ?, 'stock_issued', 0, ?, ?,
-          'standard', ?, ?, ?, ?, 1,
-          ?, ?, NOW()
-        )
-      `, [
-        refNo,
+      const ledgerRes = await StockLedger.postStockOut(conn, {
+        reference_no: refNo,
+        transaction: StockLedger.TX.USING_STOCK,
+        transaction_id: 0,
         warehouse_id,
         product_id,
-        variantSku,
-        variantName ? `${prod.name} (${variantName})` : prod.name,
-        parseFloat(prod.cost) || 0,
-        -qty,
-        option_id || null,
-        user_id || null
-      ]);
+        product_type: prod.type || 'standard',
+        product_code: variantSku,
+        product_name: variantName ? `${prod.name} (${variantName})` : prod.name,
+        option_id: option_id || null,
+        rack_id: rack_id || null,
+        rack_code: rack_code || null,
+        batch_no: batch_no || null,
+        expiry: expiry || null,
+        serial_no: serial_no || null,
+        unit_id: unit_id || null,
+        unit_code: unit_code || null,
+        quantity: qty,
+        unit_cost: parseFloat(prod.cost) || 0,
+        user_id: user_id || 1,
+      });
 
       await conn.commit();
-      return { success: true, reference_no: refNo, issued_quantity: qty };
+      return {
+        success: true,
+        reference_no: refNo,
+        issued_quantity: ledgerRes.baseQuantity || qty,
+        balance_after: ledgerRes.balanceAfter,
+      };
     } catch (err) {
       await conn.rollback();
       logError('InventoryModel.issueStock', err, null);
@@ -1366,7 +2022,7 @@ class InventoryModel {
   }
 
   /**
-   * Adjust inventory with audit history and reason
+   * Adjust inventory with audit history and reason (strictly via StockLedgerService; supports negative stock & batch/rack/expiry)
    */
   static async adjustStock({
     product_id,
@@ -1374,6 +2030,13 @@ class InventoryModel {
     warehouse_id = 1,
     type = 'addition', // 'addition' | 'subtraction'
     quantity,
+    unit_id = null,
+    unit_code = null,
+    rack_id = null,
+    rack_code = null,
+    batch_no = null,
+    expiry = null,
+    serial_no = null,
     reason = 'Inventory audit count',
     reference_no = null,
     user_id = null
@@ -1389,7 +2052,7 @@ class InventoryModel {
       const delta = isSub ? -qty : qty;
       const refNo = reference_no || `ADJ-${Date.now().toString().slice(-6)}`;
 
-      const [pRows] = await conn.query('SELECT id, name, code, cost, quantity FROM aura_products WHERE id = ? LIMIT 1', [product_id]);
+      const [pRows] = await conn.query('SELECT id, name, code, type, cost FROM aura_products WHERE id = ? LIMIT 1', [product_id]);
       if (!pRows.length) throw new Error('Product not found.');
       const prod = pRows[0];
 
@@ -1397,45 +2060,13 @@ class InventoryModel {
       let variantSku = prod.code;
 
       if (option_id) {
-        const [vRows] = await conn.query('SELECT id, name, sku, quantity FROM aura_product_variants WHERE id = ? AND product_id = ? LIMIT 1', [option_id, product_id]);
+        const [vRows] = await conn.query('SELECT id, name, sku FROM aura_product_variants WHERE id = ? AND product_id = ? LIMIT 1', [option_id, product_id]);
         if (!vRows.length) throw new Error('Variant not found.');
         variantName = vRows[0].name;
         variantSku = vRows[0].sku || `${prod.code}-${variantName}`;
-
-        if (isSub) {
-          const [whv] = await conn.query('SELECT quantity FROM aura_warehouses_products_variants WHERE option_id = ? AND warehouse_id = ? LIMIT 1', [option_id, warehouse_id]);
-          const currentVarQty = parseFloat(whv[0]?.quantity) || 0;
-          if (currentVarQty < qty) {
-            throw new Error(`Cannot subtract ${qty}. Only ${currentVarQty} units available in this warehouse.`);
-          }
-        }
-
-        // Update variant warehouse stock
-        await conn.query(`
-          INSERT INTO aura_warehouses_products_variants (option_id, product_id, warehouse_id, quantity)
-          VALUES (?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE quantity = GREATEST(0, quantity + VALUES(quantity))
-        `, [option_id, product_id, warehouse_id, delta]);
-
-        await conn.query('UPDATE aura_product_variants SET quantity = GREATEST(0, quantity + ?) WHERE id = ?', [delta, option_id]);
-      } else if (isSub) {
-        const [whp] = await conn.query('SELECT quantity FROM aura_warehouses_products WHERE product_id = ? AND warehouse_id = ? LIMIT 1', [product_id, warehouse_id]);
-        const currentProdQty = parseFloat(whp[0]?.quantity) || 0;
-        if (currentProdQty < qty) {
-          throw new Error(`Cannot subtract ${qty}. Only ${currentProdQty} units available in this warehouse.`);
-        }
       }
 
-      // Update parent warehouse stock and total stock
-      await conn.query(`
-        INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost)
-        VALUES (?, ?, ?, ?)
-        ON DUPLICATE KEY UPDATE quantity = GREATEST(0, quantity + VALUES(quantity))
-      `, [product_id, warehouse_id, delta, parseFloat(prod.cost) || 0]);
-
-      await conn.query('UPDATE aura_products SET quantity = GREATEST(0, quantity + ?) WHERE id = ?', [delta, product_id]);
-
-      // Insert adjustment record
+      // Insert adjustment header & item
       const [adjRes] = await conn.query(`
         INSERT INTO aura_adjustments (date, reference_no, warehouse_id, note, created_by)
         VALUES (NOW(), ?, ?, ?, ?)
@@ -1443,37 +2074,54 @@ class InventoryModel {
       const adjustmentId = adjRes.insertId;
 
       await conn.query(`
-        INSERT INTO aura_adjustment_items (adjustment_id, product_id, option_id, quantity, warehouse_id, type)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `, [adjustmentId, product_id, option_id || 0, qty, warehouse_id, type]);
-
-      // Record stock movement
-      await conn.query(`
-        INSERT INTO aura_stock_movement (
-          date, reference_no, transaction, transaction_id, warehouse_id, product_id,
-          product_type, product_code, product_name, real_unit_cost, quantity, unit_quantity,
-          option_id, user_id, actual_date
-        ) VALUES (
-          NOW(), ?, ?, ?, ?, ?,
-          'standard', ?, ?, ?, ?, 1,
-          ?, ?, NOW()
-        )
+        INSERT INTO aura_adjustment_items (
+          adjustment_id, product_id, option_id, quantity, warehouse_id, type,
+          batch_no, rack_id, expiry, serial_no
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
-        refNo,
-        isSub ? 'adjustment_sub' : 'adjustment_add',
         adjustmentId,
-        warehouse_id,
         product_id,
-        variantSku,
-        variantName ? `${prod.name} (${variantName})` : prod.name,
-        parseFloat(prod.cost) || 0,
-        delta,
-        option_id || null,
-        user_id || null
+        option_id || 0,
+        qty,
+        warehouse_id,
+        type,
+        batch_no || null,
+        rack_id || null,
+        expiry || null,
+        serial_no || null,
       ]);
 
+      // Record stock movement strictly via StockLedgerService (triggers sync all 6 summary tables!)
+      const ledgerRes = await StockLedger.postStockDelta(conn, {
+        reference_no: refNo,
+        transaction: StockLedger.TX.ADJUSTMENT,
+        transaction_id: adjustmentId,
+        warehouse_id,
+        product_id,
+        product_type: prod.type || 'standard',
+        product_code: variantSku,
+        product_name: variantName ? `${prod.name} (${variantName})` : prod.name,
+        option_id: option_id || null,
+        rack_id: rack_id || null,
+        rack_code: rack_code || null,
+        batch_no: batch_no || null,
+        expiry: expiry || null,
+        serial_no: serial_no || null,
+        unit_id: unit_id || null,
+        unit_code: unit_code || null,
+        signed_quantity: delta,
+        unit_cost: parseFloat(prod.cost) || 0,
+        user_id: user_id || 1,
+      });
+
       await conn.commit();
-      return { success: true, reference_no: refNo, adjustment_id: adjustmentId, delta };
+      return {
+        success: true,
+        reference_no: refNo,
+        adjustment_id: adjustmentId,
+        delta,
+        balance_after: ledgerRes.balanceAfter,
+      };
     } catch (err) {
       await conn.rollback();
       logError('InventoryModel.adjustStock', err, null);
@@ -1484,12 +2132,12 @@ class InventoryModel {
   }
 
   /**
-   * Transfer stock between warehouses (with negative stock prevention and dual audit moves)
+   * Transfer stock between warehouses (strictly via StockLedgerService dual movements)
    */
   static async transferStock({
     from_warehouse_id,
     to_warehouse_id,
-    items = [], // [{ product_id, option_id, quantity }]
+    items = [], // [{ product_id, option_id, quantity, batch_no, rack_id, to_rack_id, expiry, serial_no }]
     note = '',
     user_id = null
   }) {
@@ -1538,7 +2186,7 @@ class InventoryModel {
         const qty = parseFloat(item.quantity);
         if (!qty || qty <= 0) continue;
 
-        const [pRows] = await conn.query('SELECT id, name, code, cost FROM aura_products WHERE id = ? LIMIT 1', [pId]);
+        const [pRows] = await conn.query('SELECT id, name, code, type, cost FROM aura_products WHERE id = ? LIMIT 1', [pId]);
         if (!pRows.length) throw new Error(`Product #${pId} not found.`);
         const prod = pRows[0];
 
@@ -1550,103 +2198,70 @@ class InventoryModel {
           if (!vRows.length) throw new Error(`Variant #${oId} not found.`);
           variantName = vRows[0].name;
           variantSku = vRows[0].sku || `${prod.code}-${variantName}`;
-
-          // Check source warehouse variant stock
-          const [whv] = await conn.query('SELECT quantity FROM aura_warehouses_products_variants WHERE option_id = ? AND warehouse_id = ? LIMIT 1', [oId, from_warehouse_id]);
-          const availWhv = parseFloat(whv[0]?.quantity) || 0;
-          if (availWhv < qty) {
-            throw new Error(`Insufficient variant stock in ${fromWh[0].name} (${availWhv} available, ${qty} requested). Negative stock prevented.`);
-          }
-
-          // Decrement from source
-          await conn.query('UPDATE aura_warehouses_products_variants SET quantity = quantity - ? WHERE option_id = ? AND warehouse_id = ?', [qty, oId, from_warehouse_id]);
-          // Increment in destination
-          await conn.query(`
-            INSERT INTO aura_warehouses_products_variants (option_id, product_id, warehouse_id, quantity)
-            VALUES (?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)
-          `, [oId, pId, to_warehouse_id, qty]);
-        } else {
-          // Check source warehouse parent stock
-          const [whp] = await conn.query('SELECT quantity FROM aura_warehouses_products WHERE product_id = ? AND warehouse_id = ? LIMIT 1', [pId, from_warehouse_id]);
-          const availWhp = parseFloat(whp[0]?.quantity) || 0;
-          if (availWhp < qty) {
-            throw new Error(`Insufficient stock for '${prod.name}' in ${fromWh[0].name} (${availWhp} available, ${qty} requested). Negative stock prevented.`);
-          }
         }
 
-        // Decrement source warehouse parent stock
-        await conn.query('UPDATE aura_warehouses_products SET quantity = quantity - ? WHERE product_id = ? AND warehouse_id = ?', [qty, pId, from_warehouse_id]);
-
-        // Increment destination warehouse parent stock
-        await conn.query(`
-          INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost)
-          VALUES (?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)
-        `, [pId, to_warehouse_id, qty, parseFloat(prod.cost) || 0]);
-
-        // Insert transfer item
+        // Insert transfer item with dimensional fields
         await conn.query(`
           INSERT INTO aura_transfer_items (
-            transfer_id, product_id, product_code, product_name, option_id, quantity, unit_cost, date
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
+            transfer_id, product_id, product_code, product_name, option_id,
+            batch_no, rack_id, to_rack_id, expiry, quantity, unit_cost, date
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
         `, [
           transferId,
           pId,
           variantSku,
           variantName ? `${prod.name} (${variantName})` : prod.name,
           oId || 0,
+          item.batch_no || null,
+          item.rack_id || null,
+          item.to_rack_id || null,
+          item.expiry || null,
           qty,
           parseFloat(prod.cost) || 0
         ]);
 
-        // Record dual movement: transfer_out from source
-        await conn.query(`
-          INSERT INTO aura_stock_movement (
-            date, reference_no, transaction, transaction_id, warehouse_id, product_id,
-            product_type, product_code, product_name, real_unit_cost, quantity, unit_quantity,
-            option_id, user_id, actual_date
-          ) VALUES (
-            NOW(), ?, 'transfer_out', ?, ?, ?,
-            'standard', ?, ?, ?, ?, 1,
-            ?, ?, NOW()
-          )
-        `, [
-          transferNo,
-          transferId,
-          from_warehouse_id,
-          pId,
-          variantSku,
-          variantName ? `${prod.name} (${variantName})` : prod.name,
-          parseFloat(prod.cost) || 0,
-          -qty,
-          oId || null,
-          user_id || null
-        ]);
+        // Dual ledger movements (triggers update source, destination, balances, variants & product totals atomically!)
+        await StockLedger.postStockOut(conn, {
+          reference_no: transferNo,
+          transaction: StockLedger.TX.TRANSFER_OUT,
+          transaction_id: transferId,
+          warehouse_id: from_warehouse_id,
+          product_id: pId,
+          product_type: prod.type || 'standard',
+          product_code: variantSku,
+          product_name: variantName ? `${prod.name} (${variantName})` : prod.name,
+          option_id: oId,
+          rack_id: item.rack_id || null,
+          rack_code: item.rack_code || null,
+          batch_no: item.batch_no || null,
+          expiry: item.expiry || null,
+          serial_no: item.serial_no || null,
+          unit_id: item.unit_id || null,
+          quantity: qty,
+          unit_cost: parseFloat(prod.cost) || 0,
+          user_id: user_id || 1,
+        });
 
-        // Record dual movement: transfer_in to destination
-        await conn.query(`
-          INSERT INTO aura_stock_movement (
-            date, reference_no, transaction, transaction_id, warehouse_id, product_id,
-            product_type, product_code, product_name, real_unit_cost, quantity, unit_quantity,
-            option_id, user_id, actual_date
-          ) VALUES (
-            NOW(), ?, 'transfer_in', ?, ?, ?,
-            'standard', ?, ?, ?, ?, 1,
-            ?, ?, NOW()
-          )
-        `, [
-          transferNo,
-          transferId,
-          to_warehouse_id,
-          pId,
-          variantSku,
-          variantName ? `${prod.name} (${variantName})` : prod.name,
-          parseFloat(prod.cost) || 0,
-          qty,
-          oId || null,
-          user_id || null
-        ]);
+        await StockLedger.postStockIn(conn, {
+          reference_no: transferNo,
+          transaction: StockLedger.TX.TRANSFER_IN,
+          transaction_id: transferId,
+          warehouse_id: to_warehouse_id,
+          product_id: pId,
+          product_type: prod.type || 'standard',
+          product_code: variantSku,
+          product_name: variantName ? `${prod.name} (${variantName})` : prod.name,
+          option_id: oId,
+          rack_id: item.to_rack_id || null,
+          rack_code: item.to_rack_code || null,
+          batch_no: item.batch_no || null,
+          expiry: item.expiry || null,
+          serial_no: item.serial_no || null,
+          unit_id: item.unit_id || null,
+          quantity: qty,
+          unit_cost: parseFloat(prod.cost) || 0,
+          user_id: user_id || 1,
+        });
       }
 
       await conn.commit();
@@ -1709,56 +2324,141 @@ class InventoryModel {
   }
 
   /**
-   * Get Stock Movements Audit Trail
+   * Get Stock Movements Audit Trail (with Warehouse, Variant, Rack, Batch, Expiry, Serial, Balance After)
    */
   static async getStockMovements({
     product_id = null,
     warehouse_id = null,
     transaction = null,
+    batch_no = null,
+    rack_id = null,
+    serial_no = null,
+    expiry_status = null, // 'expired' | 'expiring_soon' | 'has_expiry'
+    search = '',
+    start_date = null,
+    end_date = null,
     page = 1,
     limit = 50
   } = {}) {
     try {
-      const offset = (Math.max(1, parseInt(page)) - 1) * Math.max(1, parseInt(limit));
+      const offset = (Math.max(1, parseInt(page, 10)) - 1) * Math.max(1, parseInt(limit, 10));
       const params = [];
       const whereClauses = ['1=1'];
 
       if (product_id) {
         whereClauses.push('sm.product_id = ?');
-        params.push(parseInt(product_id));
+        params.push(parseInt(product_id, 10));
       }
       if (warehouse_id && warehouse_id !== 'all') {
         whereClauses.push('sm.warehouse_id = ?');
-        params.push(parseInt(warehouse_id));
+        params.push(parseInt(warehouse_id, 10));
       }
       if (transaction && transaction !== 'all') {
         whereClauses.push('sm.transaction = ?');
         params.push(transaction);
       }
+      if (batch_no && String(batch_no).trim() !== '') {
+        whereClauses.push('sm.batch_no LIKE ?');
+        params.push(`%${String(batch_no).trim()}%`);
+      }
+      if (rack_id && rack_id !== 'all') {
+        whereClauses.push('sm.rack_id = ?');
+        params.push(parseInt(rack_id, 10));
+      }
+      if (serial_no && String(serial_no).trim() !== '') {
+        whereClauses.push('sm.serial_no LIKE ?');
+        params.push(`%${String(serial_no).trim()}%`);
+      }
+      if (expiry_status === 'expired') {
+        whereClauses.push('sm.expiry IS NOT NULL AND sm.expiry < CURDATE()');
+      } else if (expiry_status === 'expiring_soon') {
+        whereClauses.push('sm.expiry IS NOT NULL AND sm.expiry >= CURDATE() AND sm.expiry <= DATE_ADD(CURDATE(), INTERVAL 30 DAY)');
+      } else if (expiry_status === 'has_expiry') {
+        whereClauses.push('sm.expiry IS NOT NULL');
+      }
+      if (search && String(search).trim() !== '') {
+        const term = `%${String(search).trim()}%`;
+        whereClauses.push('(sm.reference_no LIKE ? OR sm.product_name LIKE ? OR sm.product_code LIKE ? OR sm.transaction LIKE ? OR sm.batch_no LIKE ? OR sm.rack_code LIKE ? OR sm.serial_no LIKE ? OR sr.pu_reference_no LIKE ?)');
+        params.push(term, term, term, term, term, term, term, term);
+      }
+      if (start_date) {
+        whereClauses.push('DATE(sm.date) >= ?');
+        params.push(start_date);
+      }
+      if (end_date) {
+        whereClauses.push('DATE(sm.date) <= ?');
+        params.push(end_date);
+      }
 
       const whereSql = whereClauses.join(' AND ');
 
-      const [countRows] = await db.query(`SELECT COUNT(*) AS total FROM aura_stock_movement sm WHERE ${whereSql}`, params);
+      const [countRows] = await db.query(
+        `SELECT COUNT(*) AS total
+         FROM aura_stock_movement sm
+         LEFT JOIN aura_stock_received sr
+           ON sr.id = sm.transaction_id AND sm.transaction IN ('Receives', 'stock_received')
+         WHERE ${whereSql}`,
+        params
+      );
       const total = countRows[0]?.total || 0;
 
       const [rows] = await db.query(`
         SELECT sm.*,
+               sm.date AS created_at,
+               sm.transaction AS type,
+               sm.real_unit_cost AS unit_cost,
+               pv.name AS variant_name,
                w.name AS warehouse_name,
                w.code AS warehouse_code,
-               u.username AS created_by_username
+               COALESCE(NULLIF(sm.rack_code, ''), pr.code) AS rack_code,
+               pr.name AS rack_name,
+               DATE_FORMAT(sm.expiry, '%Y-%m-%d') AS expiry_formatted,
+               DATE_FORMAT(sm.mfg_date, '%Y-%m-%d') AS mfg_date_formatted,
+               u.username AS created_by_username,
+               sr.id AS stock_received_id,
+               sr.purchase_id AS stock_received_purchase_id,
+               sr.pu_reference_no AS pu_reference_no,
+               sr.supplier AS supplier_name,
+               p.reference_no AS direct_purchase_ref
         FROM aura_stock_movement sm
         LEFT JOIN aura_warehouses w ON w.id = sm.warehouse_id
+        LEFT JOIN aura_product_variants pv ON pv.id = sm.option_id AND sm.option_id > 0
+        LEFT JOIN aura_product_rack pr ON pr.id = sm.rack_id
         LEFT JOIN aura_users u ON u.id = sm.user_id
+        LEFT JOIN aura_stock_received sr
+          ON sr.id = sm.transaction_id AND sm.transaction IN ('Receives', 'stock_received')
+        LEFT JOIN aura_purchases p
+          ON p.id = COALESCE(sr.purchase_id, CASE WHEN sm.transaction IN ('Purchases', 'Purchase Reversal') THEN sm.transaction_id ELSE NULL END)
         WHERE ${whereSql}
         ORDER BY sm.id DESC
         LIMIT ? OFFSET ?
-      `, [...params, parseInt(limit), parseInt(offset)]);
+      `, [...params, parseInt(limit, 10), parseInt(offset, 10)]);
+
+      const enriched = rows.map(r => ({
+        ...r,
+        created_at: r.date || r.actual_date,
+        type: r.transaction,
+        unit_cost: parseFloat(r.real_unit_cost || 0),
+        quantity: parseFloat(r.quantity || 0),
+        unit_quantity: parseFloat(r.unit_quantity || 0),
+        unit_factor: parseFloat(r.unit_factor || 1),
+        balance_after: r.balance_after !== null && r.balance_after !== undefined ? parseFloat(r.balance_after) : null,
+        rack_id: r.rack_id ? Number(r.rack_id) : null,
+        rack_code: r.rack_code || null,
+        rack_name: r.rack_name || null,
+        batch_no: r.batch_no || null,
+        serial_no: r.serial_no || null,
+        expiry: r.expiry_formatted && r.expiry_formatted !== '0000-00-00' ? r.expiry_formatted : null,
+        mfg_date: r.mfg_date_formatted && r.mfg_date_formatted !== '0000-00-00' ? r.mfg_date_formatted : null,
+        purchase_id: r.stock_received_purchase_id || (['Purchases', 'Purchase Reversal'].includes(r.transaction) ? r.transaction_id : null),
+        purchase_reference_no: r.pu_reference_no || r.direct_purchase_ref || null,
+      }));
 
       return {
-        movements: rows,
+        movements: enriched,
         total,
-        page: parseInt(page),
-        limit: parseInt(limit)
+        page: parseInt(page, 10),
+        limit: parseInt(limit, 10)
       };
     } catch (err) {
       logError('InventoryModel.getStockMovements', err, null);
@@ -1775,6 +2475,7 @@ class InventoryModel {
       const [brands] = await db.query('SELECT id, name, code FROM aura_brands ORDER BY name ASC');
       const [warehouses] = await db.query('SELECT id, code, name, address FROM aura_warehouses ORDER BY name ASC');
       const [suppliers] = await db.query("SELECT id, name, company, email, phone FROM aura_companies WHERE group_name = 'supplier' ORDER BY name ASC");
+      const [billers] = await db.query("SELECT id, name, company, code, slug, store_slug, logo, banner, email, phone, address, city FROM aura_companies WHERE group_name = 'biller' AND (group_id IS NULL OR group_id = 0) ORDER BY id ASC");
       const [taxRates] = await db.query('SELECT id, name, rate, type FROM aura_tax_rates ORDER BY id ASC');
       
       let attributes = [];
@@ -1807,6 +2508,8 @@ class InventoryModel {
         brands: brands || [],
         warehouses: warehouses || [],
         suppliers: suppliers || [],
+        billers: billers || [],
+        stores: billers || [],
         tax_rates: taxRates || [],
         attributes,
         accounts,

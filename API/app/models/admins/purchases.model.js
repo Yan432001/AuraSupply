@@ -1,11 +1,43 @@
 const db = require('../../config/utill/connection');
 const { unitToBaseQty, convertToBasePrice } = require('../../utils/unitConverter');
+const StockLedger = require('../../services/stockLedger.service');
+const {
+  revertStockMovementsForReceipt,
+  syncVariantTotalQuantity,
+  recomputePurchaseReceiptProgress,
+  createGrnTransaction,
+} = require('../../services/stockReceiving.service');
 
 /**
  * Purchases Model for Aura ERP
  * Aligned with AURA_v1 Purchases_model.php and database schemas
  */
 const PurchasesModel = {
+  /**
+   * Read live Procurement sub-module flags from aura_settings (AURA_v1 parity)
+   * - stockReceivedEnabled = true  -> GRN mode (Purchase creates pending/ordered; stock added via Stock Received)
+   * - stockReceivedEnabled = false -> Direct mode (Setting Purchase status = 'received' adds stock immediately)
+   */
+  async getProcurementModuleFlags(connOrDb = db) {
+    try {
+      const [rows] = await connOrDb.query(
+        'SELECT purchase_request, purchase_order, stock_received FROM aura_settings LIMIT 1'
+      );
+      if (rows && rows[0]) {
+        return {
+          purchaseRequestEnabled: Number(rows[0].purchase_request) === 1,
+          purchaseOrderEnabled: Number(rows[0].purchase_order) === 1,
+          stockReceivedEnabled: Number(rows[0].stock_received) === 1,
+        };
+      }
+    } catch (_) {}
+    return {
+      purchaseRequestEnabled: true,
+      purchaseOrderEnabled: true,
+      stockReceivedEnabled: true,
+    };
+  },
+
   /**
    * Generate next purchase reference number (e.g. PO-202610-0001)
    */
@@ -41,6 +73,8 @@ const PurchasesModel = {
     status = 'all',
     payment_status = 'all',
     supplier_id = null,
+    biller_id = null,
+    biller_ids = null,
     warehouse_id = null,
     start_date = null,
     end_date = null,
@@ -75,6 +109,21 @@ const PurchasesModel = {
     if (supplier_id && supplier_id !== 'all') {
       whereConditions.push('p.supplier_id = ?');
       params.push(parseInt(supplier_id, 10));
+    }
+
+    if (Array.isArray(biller_ids)) {
+      if (biller_ids.length === 0) {
+        whereConditions.push('1 = 0');
+      } else if (biller_ids.length === 1) {
+        whereConditions.push('p.biller_id = ?');
+        params.push(parseInt(biller_ids[0], 10));
+      } else {
+        whereConditions.push(`p.biller_id IN (${biller_ids.map(() => '?').join(', ')})`);
+        params.push(...biller_ids.map((id) => parseInt(id, 10)));
+      }
+    } else if (biller_id && biller_id !== 'all') {
+      whereConditions.push('p.biller_id = ?');
+      params.push(parseInt(biller_id, 10));
     }
 
     if (warehouse_id && warehouse_id !== 'all') {
@@ -123,7 +172,8 @@ const PurchasesModel = {
         w.code AS warehouse_code,
         (SELECT COUNT(*) FROM aura_purchase_items pi WHERE pi.purchase_id = p.id) AS items_count,
         (SELECT COALESCE(SUM(pi.quantity), 0) FROM aura_purchase_items pi WHERE pi.purchase_id = p.id) AS total_quantity,
-        (SELECT COALESCE(SUM(pi.quantity_received), 0) FROM aura_purchase_items pi WHERE pi.purchase_id = p.id) AS total_received_quantity
+        (SELECT COALESCE(SUM(pi.quantity_received), 0) FROM aura_purchase_items pi WHERE pi.purchase_id = p.id) AS total_received_quantity,
+        (SELECT COUNT(*) FROM aura_stock_received sr WHERE sr.purchase_id = p.id AND COALESCE(sr.status, '') != 'cancelled') AS stock_received_count
       FROM aura_purchases p
       LEFT JOIN aura_companies c ON p.supplier_id = c.id
       LEFT JOIN aura_warehouses w ON p.warehouse_id = w.id
@@ -201,6 +251,9 @@ const PurchasesModel = {
           itemsCount: parseInt(p.items_count, 10) || 0,
           totalQuantity: parseFloat(p.total_quantity || 0),
           totalReceivedQuantity: parseFloat(p.total_received_quantity || 0),
+          totalRemainingQuantity: Math.max(0, (parseFloat(p.total_quantity || 0) - parseFloat(p.total_received_quantity || 0))),
+          stockReceivedCount: parseInt(p.stock_received_count, 10) || 0,
+          purchaseOrderId: p.purchase_order_id || null,
           note: p.note || ''
         };
       }),
@@ -304,28 +357,54 @@ const PurchasesModel = {
       [purchaseId]
     );
 
-    // Fetch goods receipt stock movements
+    // Fetch linked Stock Received (GRN) vouchers
+    const [stockReceipts] = await db.query(
+      `
+      SELECT sr.id, sr.date, sr.re_reference_no, sr.pu_reference_no, sr.si_reference_no,
+             sr.dn_reference, sr.truck, sr.status, sr.received_by, sr.note,
+             sr.total_qty, sr.total_amount, sr.warehouse_id,
+             w.name AS warehouse_name, w.code AS warehouse_code
+      FROM aura_stock_received sr
+      LEFT JOIN aura_warehouses w ON sr.warehouse_id = w.id
+      WHERE sr.purchase_id = ?
+      ORDER BY sr.id DESC
+      `,
+      [purchaseId]
+    );
+
+    // Fetch goods receipt stock movements (both direct 'Purchases' and linked GRN 'Receives'/'stock_received')
     const [movements] = await db.query(
       `
       SELECT 
-        id,
-        date,
-        reference_no,
-        product_id,
-        product_code,
-        product_name,
-        option_id,
-        quantity,
-        unit_quantity,
-        unit_code,
-        warehouse_id,
-        real_unit_cost,
-        user_id
-      FROM aura_stock_movement
-      WHERE transaction_id = ? AND transaction = 'Purchases'
-      ORDER BY id ASC
+        sm.id,
+        sm.date,
+        sm.reference_no,
+        sm.transaction,
+        sm.transaction_id,
+        sm.product_id,
+        sm.product_code,
+        sm.product_name,
+        sm.option_id,
+        pv.name AS variant_name,
+        sm.quantity,
+        sm.unit_quantity,
+        sm.unit_code,
+        sm.warehouse_id,
+        w.name AS warehouse_name,
+        sm.real_unit_cost,
+        sm.user_id,
+        sr.id AS stock_received_id,
+        sr.re_reference_no AS grn_reference_no
+      FROM aura_stock_movement sm
+      LEFT JOIN aura_warehouses w ON sm.warehouse_id = w.id
+      LEFT JOIN aura_product_variants pv ON pv.id = sm.option_id AND sm.option_id > 0
+      LEFT JOIN aura_stock_received sr
+        ON sr.id = sm.transaction_id AND sm.transaction IN ('Receives', 'stock_received')
+      WHERE (sm.transaction IN ('Purchases', 'Purchase Reversal') AND sm.transaction_id = ?)
+         OR (sm.transaction IN ('Receives', 'stock_received') AND sr.purchase_id = ?)
+      ORDER BY sm.id DESC
       `,
-      [purchaseId]
+      [purchaseId, purchaseId]
     );
 
     const grandTotal = parseFloat(p.grand_total || 0);
@@ -374,7 +453,10 @@ const PurchasesModel = {
       items: items.map(it => {
         const qty = parseFloat(it.quantity || 0);
         const qtyRcvd = parseFloat(it.quantity_received || 0);
-        const qtyBal = it.quantity_balance !== null ? parseFloat(it.quantity_balance) : Math.max(0, qty - qtyRcvd);
+        const rawBal = it.quantity_balance !== null ? parseFloat(it.quantity_balance) : null;
+        const qtyBal = (qtyRcvd < qty && (rawBal === null || (rawBal === 0 && qtyRcvd === 0)))
+          ? Math.max(0, qty - qtyRcvd)
+          : (rawBal !== null ? rawBal : Math.max(0, qty - qtyRcvd));
 
         return {
           id: it.id,
@@ -415,18 +497,40 @@ const PurchasesModel = {
         note: pay.note || '',
         createdBy: pay.created_by
       })),
+      stockReceipts: stockReceipts.map(sr => ({
+        id: sr.id,
+        date: sr.date,
+        referenceNo: sr.re_reference_no,
+        puReferenceNo: sr.pu_reference_no,
+        siReferenceNo: sr.si_reference_no || '',
+        dnReference: sr.dn_reference || '',
+        truck: sr.truck || '',
+        status: sr.status || 'completed',
+        receivedBy: sr.received_by || '',
+        note: sr.note || '',
+        totalQty: parseFloat(sr.total_qty || 0),
+        totalAmount: parseFloat(sr.total_amount || 0),
+        warehouseId: sr.warehouse_id,
+        warehouseName: sr.warehouse_name || ''
+      })),
       stockMovements: movements.map(sm => ({
         id: sm.id,
         date: sm.date,
         referenceNo: sm.reference_no,
+        transaction: sm.transaction,
+        transactionId: sm.transaction_id,
+        stockReceivedId: sm.stock_received_id || null,
+        grnReferenceNo: sm.grn_reference_no || null,
         productId: sm.product_id,
         productCode: sm.product_code,
         productName: sm.product_name,
         optionId: sm.option_id,
+        variantName: sm.variant_name || null,
         quantity: parseFloat(sm.quantity || 0),
         unitQuantity: parseFloat(sm.unit_quantity || 0),
         unitCode: sm.unit_code,
         warehouseId: sm.warehouse_id,
+        warehouseName: sm.warehouse_name || '',
         realUnitCost: parseFloat(sm.real_unit_cost || 0)
       }))
     };
@@ -465,7 +569,14 @@ const PurchasesModel = {
       const billerId = parseInt(purchaseData.biller_id, 10) || 1;
       const purchaseDate = purchaseData.date || new Date().toISOString().slice(0, 19).replace('T', ' ');
       const dueDate = purchaseData.due_date || null;
-      const initialStatus = purchaseData.status || 'received'; // 'draft', 'pending', 'ordered', 'received'
+      const { stockReceivedEnabled } = await PurchasesModel.getProcurementModuleFlags(conn);
+      // AURA_v1 Concept:
+      // - When Stock Received (GRN) sub-module is ON: new Purchase starts as pending/ordered/draft; stock enters via Stock Received voucher.
+      // - When Stock Received (GRN) sub-module is OFF: new Purchase can be set directly to 'received' to post stock immediately!
+      const requestedStatus = purchaseData.status || (stockReceivedEnabled ? 'pending' : 'received');
+      const initialStatus = stockReceivedEnabled && requestedStatus === 'received'
+        ? 'pending'
+        : requestedStatus;
       const note = purchaseData.note || '';
 
       const orderDiscount = parseFloat(purchaseData.order_discount || 0);
@@ -543,7 +654,10 @@ const PurchasesModel = {
           itemDiscount: itemDisc,
           itemTax: itemTax,
           subtotal: lineTotal,
-          expiry: item.expiry || null,
+          batchNo: StockLedger.normalizeStr(item.batch_no, 100),
+          rackId: StockLedger.normalizePositiveInt(item.rack_id),
+          serialNo: StockLedger.normalizeStr(item.serial_no, 100),
+          expiry: StockLedger.normalizeDateOnly(item.expiry),
           status: initialStatus
         });
       }
@@ -566,15 +680,16 @@ const PurchasesModel = {
         `
         INSERT INTO aura_purchases 
         (
-          reference_no, order_ref, request_ref, date, due_date,
+          purchase_order_id, reference_no, order_ref, request_ref, date, due_date,
           supplier_id, supplier, biller_id, warehouse_id, note,
           total, product_discount, order_discount, total_discount,
           product_tax, order_tax, total_tax, shipping,
           grand_total, paid, status, payment_status, created_by
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         [
+          purchaseData.purchase_order_id ? parseInt(purchaseData.purchase_order_id, 10) : null,
           refNo,
           purchaseData.order_ref || '',
           purchaseData.request_ref || '',
@@ -605,7 +720,7 @@ const PurchasesModel = {
 
       // Insert Purchase Items
       for (const it of processedItems) {
-        await conn.query(
+        const [piRes] = await conn.query(
           `
           INSERT INTO aura_purchase_items
           (
@@ -613,9 +728,9 @@ const PurchasesModel = {
             product_unit_id, product_unit_code, warehouse_id, option_id,
             quantity, unit_quantity, quantity_received, quantity_balance,
             unit_cost, real_unit_cost, net_unit_cost, base_unit_cost,
-            item_discount, item_tax, subtotal, status, expiry, date
+            item_discount, item_tax, subtotal, status, expiry, batch_no, rack_id, serial_no, date
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `,
           [
             purchaseId,
@@ -640,43 +755,54 @@ const PurchasesModel = {
             it.subtotal,
             it.status,
             it.expiry,
+            it.batchNo,
+            it.rackId,
+            it.serialNo,
             purchaseDate
           ]
         );
 
-        // If status is 'received', insert stock movement (DB trigger updates warehouses_products & variants)
+        // If status is 'received', post Stock IN via unified StockLedgerService (trigger syncs all 6 tables!)
         if (initialStatus === 'received' && it.productId > 0) {
-          await conn.query(
-            `
-            INSERT INTO aura_stock_movement
-            (
-              date, reference_no, transaction, transaction_id,
-              warehouse_id, product_id, product_type, product_code, product_name,
-              real_unit_cost, quantity, unit_quantity, unit_code, unit_id,
-              option_id, expiry, user_id
-            )
-            VALUES (?, ?, 'Purchases', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `,
-            [
-              purchaseDate,
-              refNo,
-              purchaseId,
-              it.warehouseId,
-              it.productId,
-              it.productType,
-              it.productCode,
-              it.productName,
-              it.baseUnitCost,
-              it.quantity,
-              it.unitQuantity,
-              it.unitCode,
-              it.unitId,
-              it.optionId,
-              it.expiry,
-              user.id || 1
-            ]
-          );
+          await StockLedger.postStockIn(conn, {
+            date: purchaseDate,
+            reference_no: refNo,
+            transaction: StockLedger.TX.PURCHASE,
+            transaction_id: purchaseId,
+            transaction_item_id: piRes.insertId,
+            warehouse_id: it.warehouseId,
+            biller_id: billerId,
+            product_id: it.productId,
+            product_type: it.productType,
+            product_code: it.productCode,
+            product_name: it.productName,
+            base_unit_cost: it.baseUnitCost,
+            base_quantity: it.unitQuantity,
+            unit_quantity: it.quantity,
+            weight: it.weight || 0,
+            unit_code: it.unitCode,
+            unit_id: it.unitId,
+            option_id: it.optionId,
+            rack_id: it.rackId,
+            batch_no: it.batchNo,
+            serial_no: it.serialNo,
+            expiry: it.expiry,
+            user_id: user.id || 1,
+          });
         }
+      }
+
+      if (purchaseData.purchase_order_id) {
+        await conn.query(
+          `UPDATE aura_purchases_order SET order_status = 'completed' WHERE id = ?`,
+          [parseInt(purchaseData.purchase_order_id, 10)]
+        );
+      }
+      if (purchaseData.purchase_request_id) {
+        await conn.query(
+          `UPDATE aura_purchases_request SET order_status = 'completed' WHERE id = ?`,
+          [parseInt(purchaseData.purchase_request_id, 10)]
+        ).catch(() => {});
       }
 
       // If initial payment is provided, record it in aura_payments
@@ -761,6 +887,14 @@ const PurchasesModel = {
       const status = purchaseData.status || existing.status;
       const note = purchaseData.note !== undefined ? purchaseData.note : existing.note;
 
+      const { stockReceivedEnabled } = await PurchasesModel.getProcurementModuleFlags(conn);
+      if (status === 'received' && stockReceivedEnabled) {
+        const err = new Error('Stock Received (GRN) module is enabled. Please use Add Stock Received to receive items into inventory.');
+        err.statusCode = 400;
+        throw err;
+      }
+      const isDirectReceiveOnSave = status === 'received' && !stockReceivedEnabled;
+
       const orderDiscount = parseFloat(purchaseData.order_discount !== undefined ? purchaseData.order_discount : existing.orderDiscount);
       const orderTax = parseFloat(purchaseData.order_tax !== undefined ? purchaseData.order_tax : existing.orderTax);
       const shipping = parseFloat(purchaseData.shipping !== undefined ? purchaseData.shipping : existing.shipping);
@@ -768,7 +902,7 @@ const PurchasesModel = {
       // Delete existing unreceived items
       await conn.query('DELETE FROM aura_purchase_items WHERE purchase_id = ?', [purchaseId]);
 
-      // Re-insert items
+      // Re-insert items (and directly post stock if transitioning to 'received' in Direct Mode)
       let productSubtotal = 0;
       let productDiscountTotal = 0;
       let productTaxTotal = 0;
@@ -789,6 +923,16 @@ const PurchasesModel = {
             unitObj = uRows[0];
             unitCode = unitObj.code;
           }
+        } else if (prodId) {
+          const [pRows] = await conn.query(
+            'SELECT p.purchase_unit, p.unit, u.code, u.operator, u.operation_value FROM aura_products p LEFT JOIN aura_units u ON u.id = COALESCE(p.purchase_unit, p.unit) WHERE p.id = ?',
+            [prodId]
+          );
+          if (pRows.length && pRows[0].code) {
+            unitId = pRows[0].purchase_unit || pRows[0].unit;
+            unitCode = pRows[0].code;
+            unitObj = pRows[0];
+          }
         }
 
         const baseUnitQty = unitToBaseQty(itemQty, unitObj);
@@ -802,7 +946,10 @@ const PurchasesModel = {
         productDiscountTotal += itemDisc;
         productTaxTotal += itemTax;
 
-        await conn.query(
+        const qtyReceived = isDirectReceiveOnSave ? itemQty : 0;
+        const qtyBalance = isDirectReceiveOnSave ? 0 : itemQty;
+
+        const [piRes] = await conn.query(
           `
           INSERT INTO aura_purchase_items
           (
@@ -826,8 +973,8 @@ const PurchasesModel = {
             optId,
             itemQty,
             baseUnitQty,
-            0,
-            itemQty,
+            qtyReceived,
+            qtyBalance,
             unitCost,
             unitCost,
             unitCost,
@@ -840,6 +987,34 @@ const PurchasesModel = {
             purchaseDate
           ]
         );
+
+        if (isDirectReceiveOnSave && prodId > 0) {
+          await StockLedger.postStockIn(conn, {
+            date: purchaseDate,
+            reference_no: existing.referenceNo,
+            transaction: StockLedger.TX.PURCHASE,
+            transaction_id: purchaseId,
+            transaction_item_id: piRes.insertId,
+            warehouse_id: warehouseId,
+            biller_id: billerId,
+            product_id: prodId,
+            product_type: item.product_type || 'standard',
+            product_code: item.product_code || '',
+            product_name: item.product_name || 'Product',
+            base_unit_cost: baseUnitCost,
+            base_quantity: baseUnitQty,
+            unit_quantity: itemQty,
+            weight: item.weight || 0,
+            unit_code: unitCode,
+            unit_id: unitId,
+            option_id: optId,
+            rack_id: StockLedger.normalizePositiveInt(item.rack_id),
+            batch_no: StockLedger.normalizeStr(item.batch_no, 100),
+            serial_no: StockLedger.normalizeStr(item.serial_no, 100),
+            expiry: StockLedger.normalizeDateOnly(item.expiry),
+            user_id: user.id || 1,
+          });
+        }
       }
 
       const total = productSubtotal;
@@ -915,53 +1090,87 @@ const PurchasesModel = {
     try {
       await conn.beginTransaction();
 
-      // If cancelling a purchase that had received goods, reverse the stock movements
+      // If cancelling a purchase that had received goods, reverse both GRN stock receipts and direct 'Purchases' movements
       if (newStatus === 'cancelled' && (purchase.status === 'received' || purchase.status === 'partial')) {
-        for (const it of purchase.items) {
-          if (it.quantityReceived > 0) {
-            let rcvdBaseQty = it.quantityReceived;
-            if (it.unitId) {
-              const [uRows] = await conn.query('SELECT * FROM aura_units WHERE id = ?', [it.unitId]);
-              if (uRows.length) {
-                rcvdBaseQty = unitToBaseQty(it.quantityReceived, uRows[0]);
-              }
-            }
-
-            // Log reversal in stock movement (DB trigger automatically recalculates stock)
-            await conn.query(
-              `
-              INSERT INTO aura_stock_movement
-              (
-                date, reference_no, transaction, transaction_id, warehouse_id, product_id,
-                product_type, product_code, product_name, real_unit_cost, quantity,
-                unit_quantity, unit_code, unit_id, option_id, user_id
-              )
-              VALUES (NOW(), ?, 'Purchase Reversal', ?, ?, ?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              `,
-              [
-                purchase.referenceNo,
-                purchaseId,
-                it.warehouseId,
-                it.productId,
-                it.productCode,
-                it.productName,
-                it.baseUnitCost,
-                -it.quantityReceived,
-                -rcvdBaseQty,
-                it.unitCode,
-                it.unitId,
-                it.optionId,
-                user.id || 1
-              ]
-            );
-
-            // Reset quantity_received on item
-            await conn.query(
-              `UPDATE aura_purchase_items SET quantity_received = 0, quantity_balance = quantity, status = 'cancelled' WHERE id = ?`,
-              [it.id]
-            );
-          }
+        // 1. Revert any active Stock Received (GRN) vouchers linked to this purchase
+        const [linkedGrns] = await conn.query(
+          `SELECT id FROM aura_stock_received
+           WHERE purchase_id = ? AND LOWER(COALESCE(status, '')) != 'cancelled'`,
+          [purchaseId]
+        );
+        for (const grn of linkedGrns) {
+          await revertStockMovementsForReceipt(conn, grn.id);
+          await conn.query(
+            `UPDATE aura_stock_received SET status = 'cancelled', updated_by = ?, updated_at = NOW() WHERE id = ?`,
+            [user.id || 1, grn.id]
+          );
         }
+
+        // 2. Delete direct 'Purchases' stock movements cleanly via StockLedgerService (deleteStock trigger updates all 6 tables!)
+        await StockLedger.deleteTransactionMovements(
+          conn,
+          [StockLedger.TX.PURCHASE, StockLedger.TX.PURCHASE_REVERSAL],
+          purchaseId
+        );
+
+        await conn.query(
+          `UPDATE aura_purchase_items SET quantity_received = 0, quantity_balance = quantity, status = 'cancelled' WHERE purchase_id = ?`,
+          [purchaseId]
+        );
+      }
+
+      // Direct Stock Receiving when transitioning status -> 'received' while Stock Received (GRN) sub-module is OFF (AURA_v1 concept)
+      if (newStatus === 'received' && purchase.status !== 'received') {
+        if (purchase.status === 'cancelled' || purchase.status === 'returned') {
+          throw new Error(`Cannot mark a ${purchase.status} purchase as received.`);
+        }
+        const { stockReceivedEnabled } = await PurchasesModel.getProcurementModuleFlags(conn);
+        if (stockReceivedEnabled) {
+          const err = new Error(
+            'Stock Received (GRN) sub-module is ON. Please use "Add Stock Received" to receive stock, or disable "Stock Received" in Module Settings to receive directly on Purchase.'
+          );
+          err.statusCode = 400;
+          throw err;
+        }
+
+        const receiveDate = new Date().toISOString().slice(0, 19).replace('T', ' ');
+        for (const it of purchase.items || []) {
+          const remainingQty = Math.max(0, parseFloat(it.quantityBalance ?? (it.quantity - it.quantityReceived)) || 0);
+          if (remainingQty <= 0 || !it.productId) continue;
+
+          const conversionRatio = (parseFloat(it.quantity) > 0 && parseFloat(it.unitQuantity) > 0)
+            ? (parseFloat(it.unitQuantity) / parseFloat(it.quantity))
+            : 1;
+          const remainingBaseQty = remainingQty * conversionRatio;
+
+          await StockLedger.postStockIn(conn, {
+            date: receiveDate,
+            reference_no: purchase.referenceNo,
+            transaction: StockLedger.TX.PURCHASE,
+            transaction_id: purchaseId,
+            transaction_item_id: it.id,
+            warehouse_id: it.warehouseId || purchase.warehouseId || 1,
+            biller_id: purchase.billerId || 1,
+            product_id: it.productId,
+            product_type: 'standard',
+            product_code: it.productCode || '',
+            product_name: it.productName || 'Product',
+            base_unit_cost: parseFloat(it.baseUnitCost || it.unitCost || 0),
+            base_quantity: remainingBaseQty,
+            unit_quantity: remainingQty,
+            weight: 0,
+            unit_code: it.unitCode || 'Unit',
+            unit_id: it.unitId || null,
+            option_id: it.optionId || null,
+            expiry: StockLedger.normalizeDateOnly(it.expiry),
+            user_id: user.id || 1,
+          });
+        }
+
+        await conn.query(
+          `UPDATE aura_purchase_items SET quantity_received = quantity, quantity_balance = 0, status = 'received' WHERE purchase_id = ?`,
+          [purchaseId]
+        );
       }
 
       await conn.query(
@@ -980,117 +1189,101 @@ const PurchasesModel = {
   },
 
   /**
-   * Receive goods for a purchase order (partial or full receipt)
+   * Receive goods for a purchase order (creates Stock Received GRN voucher + posts to aura_stock_movement)
    */
-  async receiveGoods(id, receiveItems = [], user = {}) {
+  async receiveGoods(id, receivePayload = [], user = {}) {
     const purchaseId = parseInt(id, 10);
     const purchase = await PurchasesModel.getPurchaseById(purchaseId);
     if (!purchase) {
       throw new Error(`Purchase #${purchaseId} not found`);
     }
 
-    if (purchase.status === 'cancelled') {
-      throw new Error(`Cannot receive goods for a cancelled purchase`);
+    if (purchase.status === 'cancelled' || purchase.status === 'returned') {
+      throw new Error(`Cannot receive goods for a ${purchase.status} purchase`);
     }
+
+    const isArrayPayload = Array.isArray(receivePayload);
+    const receiveItems = isArrayPayload ? receivePayload : (receivePayload?.items || []);
+    const meta = isArrayPayload ? {} : (receivePayload || {});
+
+    const grnItems = [];
+    for (const recItem of receiveItems) {
+      const itemId = parseInt(recItem.item_id || recItem.purchase_item_id || recItem.id, 10);
+      const qtyToReceive = Math.max(parseFloat(recItem.quantity_to_receive ?? recItem.received_quantity ?? recItem.quantity ?? 0), 0);
+      if (qtyToReceive <= 0) continue;
+
+      const dbItem = purchase.items.find(it => it.id === itemId);
+      if (!dbItem) {
+        throw new Error(`Purchase item #${itemId} not found in this order`);
+      }
+
+      if (qtyToReceive > (dbItem.quantityBalance + 0.0001)) {
+        throw new Error(`Cannot receive ${qtyToReceive} for ${dbItem.productName}. Maximum remaining balance is ${dbItem.quantityBalance}`);
+      }
+
+      grnItems.push({
+        purchase_item_id: dbItem.id,
+        product_id: dbItem.productId,
+        product_code: dbItem.productCode,
+        product_name: dbItem.productName,
+        product_type: 'standard',
+        product_unit_id: dbItem.unitId,
+        product_unit_code: dbItem.unitCode || 'Unit',
+        option_id: dbItem.optionId || null,
+        unit_cost: parseFloat(recItem.unit_cost ?? dbItem.unitCost ?? 0),
+        quantity: qtyToReceive,
+        quantity_ordered: dbItem.quantity,
+        quantity_rejected: Math.max(0, parseFloat(recItem.quantity_rejected || 0)),
+        batch_no: recItem.batch_no || '',
+        expiry: recItem.expiry || dbItem.expiry || null,
+      });
+    }
+
+    if (grnItems.length === 0) {
+      throw new Error('Please provide at least one item with a positive quantity to receive.');
+    }
+
+    // Determine whether this receipt completes all remaining balances on the purchase
+    const receivingMap = new Map(grnItems.map(g => [g.purchase_item_id, g.quantity]));
+    const completesAll = purchase.items.every(it => {
+      const incoming = receivingMap.get(it.id) || 0;
+      return (it.quantityReceived + incoming) + 1e-6 >= it.quantity;
+    });
+    const grnStatus = meta.status || (completesAll ? 'received' : 'partial');
 
     const conn = await db.getConnection();
     try {
       await conn.beginTransaction();
 
-      const receiptDate = new Date().toISOString().slice(0, 19).replace('T', ' ');
+      const receiptDate = meta.date
+        ? String(meta.date).replace('T', ' ').slice(0, 19)
+        : new Date().toISOString().slice(0, 19).replace('T', ' ');
 
-      for (const recItem of receiveItems) {
-        const itemId = parseInt(recItem.item_id || recItem.id, 10);
-        const qtyToReceive = Math.max(parseFloat(recItem.quantity_to_receive || recItem.received_quantity || 0), 0);
-
-        if (qtyToReceive <= 0) continue;
-
-        const dbItem = purchase.items.find(it => it.id === itemId);
-        if (!dbItem) {
-          throw new Error(`Purchase item #${itemId} not found in this order`);
-        }
-
-        if (qtyToReceive > (dbItem.quantityBalance + 0.0001)) {
-          throw new Error(`Cannot receive ${qtyToReceive} for ${dbItem.productName}. Maximum remaining balance is ${dbItem.quantityBalance}`);
-        }
-
-        // Unit conversion for warehouse addition
-        const unitObj = dbItem.unitId ? { id: dbItem.unitId, code: dbItem.unitCode } : null;
-        let baseUnitQty = qtyToReceive;
-        if (dbItem.unitId) {
-          const [uRows] = await conn.query('SELECT * FROM aura_units WHERE id = ?', [dbItem.unitId]);
-          if (uRows.length) {
-            baseUnitQty = unitToBaseQty(qtyToReceive, uRows[0]);
-          }
-        }
-
-        const newReceived = dbItem.quantityReceived + qtyToReceive;
-        const newBalance = Math.max(0, dbItem.quantity - newReceived);
-        const itemStatus = (newBalance <= 0) ? 'received' : 'partial';
-
-        // 1. Update purchase item
-        await conn.query(
-          `
-          UPDATE aura_purchase_items 
-          SET quantity_received = ?, quantity_balance = ?, status = ?
-          WHERE id = ?
-          `,
-          [newReceived, newBalance, itemStatus, itemId]
-        );
-
-        // 2. Insert stock movement entry (DB trigger automatically updates warehouse & variant stock)
-        await conn.query(
-          `
-          INSERT INTO aura_stock_movement
-          (
-            date, reference_no, transaction, transaction_id, warehouse_id,
-            product_id, product_type, product_code, product_name, real_unit_cost,
-            quantity, unit_quantity, unit_code, unit_id, option_id, user_id
-          )
-          VALUES (?, ?, 'Purchases', ?, ?, ?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `,
-          [
-            receiptDate,
-            purchase.referenceNo,
-            purchaseId,
-            dbItem.warehouseId,
-            dbItem.productId,
-            dbItem.productCode,
-            dbItem.productName,
-            dbItem.baseUnitCost,
-            qtyToReceive,
-            baseUnitQty,
-            dbItem.unitCode,
-            dbItem.unitId,
-            dbItem.optionId,
-            user.id || 1
-          ]
-        );
-      }
-
-      // Check overall purchase status
-      const [allBal] = await conn.query(
-        `SELECT SUM(quantity_balance) AS total_bal, SUM(quantity_received) AS total_rcvd FROM aura_purchase_items WHERE purchase_id = ?`,
-        [purchaseId]
-      );
-
-      const totalBal = parseFloat(allBal[0]?.total_bal || 0);
-      const totalRcvd = parseFloat(allBal[0]?.total_rcvd || 0);
-
-      let overallStatus = 'ordered';
-      if (totalBal <= 0 && totalRcvd > 0) {
-        overallStatus = 'received';
-      } else if (totalRcvd > 0) {
-        overallStatus = 'partial';
-      }
-
-      await conn.query(
-        `UPDATE aura_purchases SET status = ?, updated_by = ?, updated_at = NOW() WHERE id = ?`,
-        [overallStatus, user.id || 1, purchaseId]
-      );
+      const grnResult = await createGrnTransaction(conn, {
+        date: receiptDate,
+        biller_id: purchase.billerId || null,
+        supplier_id: purchase.supplierId,
+        supplier: purchase.supplier,
+        warehouse_id: meta.warehouse_id || purchase.warehouseId,
+        purchase_id: purchaseId,
+        purchase_order_id: purchase.purchaseOrderId || null,
+        re_reference_no: meta.reference_no || meta.re_reference_no || null,
+        pu_reference_no: purchase.referenceNo,
+        si_reference_no: meta.si_reference_no || null,
+        dn_reference: meta.dn_reference || null,
+        truck: meta.truck || null,
+        note: meta.note || `Goods received against Purchase ${purchase.referenceNo}`,
+        status: grnStatus,
+        received_by: meta.received_by || null,
+        items: grnItems,
+      }, user);
 
       await conn.commit();
-      return PurchasesModel.getPurchaseById(purchaseId);
+      const updated = await PurchasesModel.getPurchaseById(purchaseId);
+      if (updated) {
+        updated.latestStockReceived = grnResult;
+      }
+      return updated;
     } catch (err) {
       await conn.rollback();
       throw err;
@@ -1281,7 +1474,10 @@ const PurchasesModel = {
       `SELECT id, code, name, base_unit, operator, operation_value FROM aura_units ORDER BY name ASC`
     );
 
-    const nextRef = await PurchasesModel.generateNextReference();
+    const [nextRef, moduleFlags] = await Promise.all([
+      PurchasesModel.generateNextReference(),
+      PurchasesModel.getProcurementModuleFlags(),
+    ]);
 
     return {
       suppliers: suppliers.map(s => ({
@@ -1305,7 +1501,8 @@ const PurchasesModel = {
         operator: u.operator,
         operationValue: parseFloat(u.operation_value || 1)
       })),
-      nextReference: nextRef
+      nextReference: nextRef,
+      ...moduleFlags,
     };
   }
 };

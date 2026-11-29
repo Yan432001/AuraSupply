@@ -34,12 +34,13 @@ import {
   CalculatorOutlined,
   FileTextOutlined
 } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { formatCurrency } from '../../../utils/uiTheme';
 import { useAdminTheme } from '../../../hooks/useAdminTheme';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import BpasItemEditModal from '../../../components/common/BpasItemEditModal';
+import AuraAssetUploader from '../../../components/common/AuraAssetUploader';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -50,6 +51,9 @@ const API_BASE = '/api/admin/sales_orders';
 const AddSaleOrderPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const quoteIdParam = searchParams.get('quote_id');
+  const [sourceQuote, setSourceQuote] = useState(null);
   const adminTheme = useAdminTheme();
   const themeTokens = adminTheme?.themeTokens || adminTheme;
   const isDark = adminTheme?.isDark;
@@ -64,6 +68,7 @@ const AddSaleOrderPage = () => {
   const [customers, setCustomers] = useState([]);
   const [billers, setBillers] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [units, setUnits] = useState([]);
   const [taxRates, setTaxRates] = useState([]);
 
   // Selected Warehouse
@@ -90,39 +95,47 @@ const AddSaleOrderPage = () => {
   // Advance Deposit collection
   const [collectDeposit, setCollectDeposit] = useState(false);
 
-  // 1. Fetch metadata (customers, billers, warehouses, taxRates, next reference)
+  // 1. Fetch metadata (customers, billers, warehouses, taxRates, next reference) + optional ?quote_id= prefill
   useEffect(() => {
     fetchMetadata();
-  }, []);
+  }, [quoteIdParam]);
 
   const fetchMetadata = async () => {
     try {
       setLoadingMeta(true);
       const res = await axios.get(`${API_BASE}/meta/options`);
-      if (res.data?.success && res.data?.data) {
+      let nextRefDefault = `SALE-ORD-${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, '0')}-0001`;
+      let defaultWh = 1;
+      let defaultBiller = 1;
+      let defaultCustomer = 1;
+
+      if ((res.data?.status || res.data?.success) && res.data?.data) {
         const {
           customers = [],
           billers = [],
           warehouses = [],
+          units = [],
           taxRates = [],
-          nextReference = ''
+          nextReference = '',
+          nextReferenceNo = ''
         } = res.data.data;
 
         setCustomers(customers);
         setBillers(billers);
         setWarehouses(warehouses);
+        setUnits(units);
         setTaxRates(taxRates);
 
-        // Set form defaults
-        const defaultWh = warehouses[0]?.id || 1;
-        const defaultBiller = billers[0]?.id || 1;
-        const defaultCustomer = customers[0]?.id || 1;
+        defaultWh = warehouses[0]?.id || 1;
+        defaultBiller = billers[0]?.id || 1;
+        defaultCustomer = customers[0]?.id || 1;
+        nextRefDefault = nextReference || nextReferenceNo || nextRefDefault;
 
         setSelectedWarehouseId(defaultWh);
 
         form.setFieldsValue({
           date: new Date().toISOString().slice(0, 10),
-          reference_no: nextReference || `SALE-ORD-${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, '0')}-0001`,
+          reference_no: nextRefDefault,
           warehouse_id: defaultWh,
           biller_id: defaultBiller,
           customer_id: defaultCustomer,
@@ -134,6 +147,64 @@ const AddSaleOrderPage = () => {
           paid: 0,
           paid_by: 'Cash'
         });
+      }
+
+      // AURA_v1 workflow: Prefill Sale Order from Quotation (?quote_id=...)
+      if (quoteIdParam) {
+        try {
+          const qRes = await axios.get(`/api/admin/quotes/${quoteIdParam}`);
+          if ((qRes.data?.status || qRes.data?.success) && qRes.data?.data) {
+            const q = qRes.data.data;
+            setSourceQuote(q);
+            const qWh = q.warehouse_id || defaultWh;
+            setSelectedWarehouseId(qWh);
+            setOrderDiscount(String(q.order_discount_id || q.order_discount || '0'));
+            setOrderTaxId(q.order_tax_id ? Number(q.order_tax_id) : null);
+            setShipping(Number(q.shipping) || 0);
+
+            form.setFieldsValue({
+              date: new Date().toISOString().slice(0, 10),
+              reference_no: nextRefDefault,
+              warehouse_id: qWh,
+              biller_id: q.biller_id || defaultBiller,
+              customer_id: q.customer_id || defaultCustomer,
+              due_date: q.valid_day || undefined,
+              order_status: 'pending',
+              sale_status: 'order',
+              order_discount: String(q.order_discount_id || q.order_discount || '0'),
+              order_tax_id: q.order_tax_id ? Number(q.order_tax_id) : null,
+              shipping: Number(q.shipping) || 0,
+              note: q.note ? `${q.note}\n[From Quote ${q.reference_no}]` : `Converted from Quotation ${q.reference_no}`,
+              staff_note: q.internal_note || '',
+            });
+
+            if (Array.isArray(q.items) && q.items.length > 0) {
+              setFormItems(q.items.map((it) => ({
+                product_id: it.product_id,
+                product_code: it.product_code,
+                product_name: it.product_name,
+                product_type: it.product_type || 'standard',
+                description: it.comment || '',
+                net_unit_price: Number(it.real_unit_price || it.net_unit_price || it.unit_price || 0),
+                unit_price: Number(it.unit_price || it.net_unit_price || 0),
+                real_unit_price: Number(it.real_unit_price || it.unit_price || 0),
+                quantity: Number(it.quantity || 1),
+                unit_quantity: Number(it.unit_quantity || it.quantity || 1),
+                product_unit_id: it.product_unit_id || 1,
+                product_unit_code: it.product_unit_code || it.unit_code || 'Unit',
+                qoh: Number(it.qoh || 0),
+                item_discount: String(it.discount || it.item_discount || '0'),
+                discount: Number(it.item_discount || 0),
+                item_tax: Number(it.item_tax || 0),
+                tax_rate_id: it.tax_rate_id || 1,
+                tax: it.tax || '0%',
+                expiry: ''
+              })));
+            }
+          }
+        } catch (qErr) {
+          console.warn('Could not load source quote for Sale Order:', qErr.message);
+        }
       }
     } catch (err) {
       console.error('Error fetching sales order metadata:', err);
@@ -157,7 +228,7 @@ const AddSaleOrderPage = () => {
           warehouse_id: selectedWarehouseId || 1
         }
       });
-      if (res.data?.success && Array.isArray(res.data?.data)) {
+      if ((res.data?.status || res.data?.success) && Array.isArray(res.data?.data)) {
         setSuggestions(res.data.data);
       } else {
         setSuggestions([]);
@@ -193,10 +264,16 @@ const AddSaleOrderPage = () => {
         net_unit_price: Number(found.price) || 0,
         unit_price: Number(found.price) || 0,
         real_unit_price: Number(found.price) || 0,
+        base_unit_id: found.base_unit_id || found.unit_id || 1,
+        base_unit_price: Number(found.base_unit_price || found.price) || 0,
         quantity: 1,
         unit_quantity: 1,
         product_unit_id: found.unit_id || 1,
-        product_unit_code: found.unit_name || 'Unit',
+        unit_id: found.unit_id || 1,
+        product_unit_code: found.unit_name || found.unit_code || 'Unit',
+        unit_name: found.unit_name || found.unit_code || 'Unit',
+        units: found.units || [],
+        variants: found.variants || [],
         qoh: Number(found.qoh) || 0,
         item_discount: '0',
         discount: 0,
@@ -239,15 +316,22 @@ const AddSaleOrderPage = () => {
   const handleSaveEditedItem = (savedData) => {
     if (editingIndex < 0) return;
     const updated = [...formItems];
+    const nextPrice = Number(savedData.unit_price ?? savedData.real_unit_price ?? savedData.net_unit_price ?? updated[editingIndex].net_unit_price);
+    const nextQty = Number(savedData.unit_quantity ?? savedData.quantity ?? updated[editingIndex].quantity);
     updated[editingIndex] = {
       ...updated[editingIndex],
       ...savedData,
-      quantity: Number(savedData.quantity) || updated[editingIndex].quantity,
-      net_unit_price: Number(savedData.net_unit_cost || savedData.net_unit_price) || updated[editingIndex].net_unit_price,
-      item_discount: savedData.discount || updated[editingIndex].item_discount,
+      quantity: nextQty,
+      unit_quantity: nextQty,
+      net_unit_price: nextPrice,
+      unit_price: nextPrice,
+      real_unit_price: nextPrice,
+      item_discount: savedData.discount !== undefined ? String(savedData.discount) : updated[editingIndex].item_discount,
       expiry: savedData.expiry || updated[editingIndex].expiry,
       product_unit_id: savedData.product_unit_id || updated[editingIndex].product_unit_id,
-      product_unit_code: savedData.product_unit_code || updated[editingIndex].product_unit_code,
+      unit_id: savedData.product_unit_id || updated[editingIndex].unit_id,
+      product_unit_code: savedData.product_unit_code || savedData.unit_name || updated[editingIndex].product_unit_code,
+      unit_name: savedData.unit_name || savedData.product_unit_code || updated[editingIndex].unit_name,
       description: savedData.description !== undefined ? savedData.description : updated[editingIndex].description
     };
     setFormItems(updated);
@@ -340,9 +424,11 @@ const AddSaleOrderPage = () => {
         sale_status: values.sale_status || 'order',
         note: values.note || '',
         staff_note: values.staff_note || '',
-        order_discount: orderDiscount,
+        order_discount: calculations.orderDiscountVal || 0,
+        order_tax: calculations.orderTaxVal || 0,
         order_tax_id: orderTaxId,
         shipping: shipping,
+        quote_id: sourceQuote?.id || (quoteIdParam ? Number(quoteIdParam) : null),
         items: formItems.map((item) => ({
           product_id: item.product_id,
           product_code: item.product_code,
@@ -371,19 +457,20 @@ const AddSaleOrderPage = () => {
       }
 
       const res = await axios.post(API_BASE, payload);
-      if (res.data?.success) {
+      if (res.data?.status || res.data?.success) {
         message.success(t('sale_order_created_success', 'Sales order created successfully!'));
         navigate('/admins/sales/orders');
       } else {
         message.error(res.data?.message || t('failed_create_sale_order', 'Failed to create sales order'));
       }
     } catch (err) {
-      console.error('Error creating sales order:', err);
-      if (err.errorFields) {
-        message.error(t('form_validation_failed', 'Please fill in all required fields'));
-      } else {
-        message.error(err.response?.data?.message || t('error_saving_sale_order', 'Error saving sales order'));
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
       }
+      console.error('Error creating sales order:', err);
+      message.error(err.response?.data?.message || t('error_saving_sale_order', 'Error saving sales order'));
     } finally {
       setSubmitting(false);
     }
@@ -403,7 +490,11 @@ const AddSaleOrderPage = () => {
             <Title level={3} style={{ margin: 0, color: themeTokens.colorTextHeading }}>
               {t('add_sale_order', 'Add Sales Order')}
             </Title>
-            <Tag color="cyan">AURA_v1 Concept</Tag>
+            {sourceQuote && (
+              <Tag color="blue" style={{ fontWeight: 600 }}>
+                From Quote: {sourceQuote.reference_no}
+              </Tag>
+            )}
           </div>
           <Text type="secondary" style={{ marginLeft: 42 }}>
             {t('add_sale_order_desc', 'Please fill in the information below. Field labels marked with * are required input fields.')}
@@ -571,10 +662,15 @@ const AddSaleOrderPage = () => {
               </Form.Item>
             </Col>
 
-            {/* Note */}
-            <Col xs={24}>
+            {/* Note & Signed Contract / PO File */}
+            <Col xs={24} md={12}>
               <Form.Item name="note" label={t('note', 'Order Note')}>
                 <Input placeholder={t('order_note_placeholder', 'Client-facing note or delivery remarks...')} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item name="attachment" label={t('contract_po_attachment', 'Contract / Purchase Order File (assets/files/contracts)')}>
+                <AuraAssetUploader section="contract" folder="files/contracts" mode="document" compact />
               </Form.Item>
             </Col>
           </Row>
@@ -997,10 +1093,13 @@ const AddSaleOrderPage = () => {
       {/* BPAS Item Edit Modal */}
       {editingItem && (
         <BpasItemEditModal
-          visible={editModalVisible}
+          open={editModalVisible}
           item={editingItem}
-          onCancel={() => setEditModalVisible(false)}
+          onClose={() => setEditModalVisible(false)}
           onSave={handleSaveEditedItem}
+          units={units}
+          taxRates={taxRates}
+          mode="sales"
         />
       )}
     </div>

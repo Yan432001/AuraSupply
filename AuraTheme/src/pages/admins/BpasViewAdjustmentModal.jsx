@@ -12,10 +12,12 @@ import {
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { formatCurrency } from '../../utils/uiTheme';
+import { useAdminTheme } from '../../hooks/useAdminTheme';
 
 const { Title, Text, Paragraph } = Typography;
 
 export default function BpasViewAdjustmentModal({ open, onClose, adjustment }) {
+  const adminTheme = useAdminTheme();
   const printRef = useRef(null);
 
   if (!adjustment) return null;
@@ -155,7 +157,7 @@ export default function BpasViewAdjustmentModal({ open, onClose, adjustment }) {
         </div>
 
         {/* Voucher Metadata Grid */}
-        <Card size="small" style={{ background: '#f8fafc', marginBottom: 20, borderColor: '#e2e8f0' }}>
+        <Card size="small" style={{ background: adminTheme.cardMuted, marginBottom: 20, borderColor: adminTheme.border }}>
           <Row gutter={[16, 12]}>
             <Col span={8}>
               <Text type="secondary" style={{ fontSize: 12 }}>Adjustment Date</Text>
@@ -223,7 +225,7 @@ export default function BpasViewAdjustmentModal({ open, onClose, adjustment }) {
 
             return (
               <Table.Summary fixed>
-                <Table.Summary.Row style={{ background: '#f8fafc', fontWeight: 700 }}>
+                <Table.Summary.Row style={{ background: adminTheme.cardMuted, fontWeight: 700 }}>
                   <Table.Summary.Cell index={0} colSpan={3}>
                     Total Summary ({pageData.length} items)
                   </Table.Summary.Cell>

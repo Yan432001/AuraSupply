@@ -27,6 +27,8 @@ import axios from 'axios';
 import { useAdminTheme } from '../../../hooks/useAdminTheme';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import MoneyModuleNav from './MoneyModuleNav';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 
@@ -40,6 +42,7 @@ const TransferCompaniesPage = () => {
 
   const [loading, setLoading] = useState(false);
   const [companies, setCompanies] = useState([]);
+  const companySelection = useTableBulkSelection({ dataSource: companies, rowKey: 'id' });
   const [searchText, setSearchText] = useState('');
 
   // Add / Edit Transfer Company Modal (replicates add_transfer_company.php & edit_transfer_company.php)
@@ -168,8 +171,32 @@ const TransferCompaniesPage = () => {
           <Button onClick={() => fetchCompanies(searchText)}>{t('search', 'Search')}</Button>
         </div>
 
+        <ListBulkActionsBar
+          selectedCount={companySelection.selectedCount}
+          totalCount={companies.length}
+          itemLabel="transfer companies"
+          onExportSelected={() =>
+            companySelection.exportSelected({
+              columns: [
+                { title: 'ID', dataIndex: 'id' },
+                { title: 'Transfer Company Name', dataIndex: 'name' },
+              ],
+              fileName: 'aura_transfer_companies',
+            })
+          }
+          onBulkDelete={() =>
+            companySelection.runBulkDelete(
+              (id) => axios.delete(`${API_BASE}/transfer-companies/${id}`),
+              { onRefresh: () => fetchCompanies(), entityLabel: 'transfer company' }
+            )
+          }
+          bulkDeleting={companySelection.bulkDeleting}
+          onClear={companySelection.clearSelection}
+        />
+
         <Table
           rowKey="id"
+          rowSelection={companySelection.rowSelection}
           loading={loading}
           dataSource={companies}
           bordered

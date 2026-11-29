@@ -29,10 +29,14 @@ import TableActionDropdown from '../../../components/common/TableActionDropdown'
 const { Title, Text } = Typography;
 const { Option } = Select;
 
-const AssetCategoriesPage = () => {
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
+
+const AssetCategoriesPage = ({ onNavigateTab }) => {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [categories, setCategories] = useState([]);
+  const assetCatSelection = useTableBulkSelection({ dataSource: categories, rowKey: 'id' });
   const [searchText, setSearchText] = useState('');
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -66,7 +70,7 @@ const AssetCategoriesPage = () => {
     form.setFieldsValue({
       useful_life_months: 36,
       depreciation_rate: 20.0,
-      status: 'active'
+      status: 1
     });
     setModalOpen(true);
   };
@@ -80,7 +84,7 @@ const AssetCategoriesPage = () => {
       description: cat.description,
       useful_life_months: cat.useful_life_months,
       depreciation_rate: cat.depreciation_rate,
-      status: cat.status
+      status: (cat.status === 1 || cat.status === '1' || cat.status === 'active' || cat.status === true) ? 1 : 0
     });
     setModalOpen(true);
   };
@@ -88,15 +92,19 @@ const AssetCategoriesPage = () => {
   const handleSave = async () => {
     try {
       const values = await form.validateFields();
+      const payload = {
+        ...values,
+        status: (values.status === 1 || values.status === '1' || values.status === 'active' || values.status === true) ? 1 : 0
+      };
       if (editingCategory) {
-        const res = await axios.put(`/api/admin/assets/categories/${editingCategory.id}`, values);
+        const res = await axios.put(`/api/admin/assets/categories/${editingCategory.id}`, payload);
         if (res.data?.status) {
           message.success(t('category_updated', 'Category updated successfully!'));
           setModalOpen(false);
           fetchCategories();
         }
       } else {
-        const res = await axios.post('/api/admin/assets/categories', values);
+        const res = await axios.post('/api/admin/assets/categories', payload);
         if (res.data?.status) {
           message.success(t('category_created', 'Category created successfully!'));
           setModalOpen(false);
@@ -173,11 +181,14 @@ const AssetCategoriesPage = () => {
       dataIndex: 'status',
       key: 'status',
       align: 'center',
-      render: (st) => (
-        <Tag color={st === 'active' ? 'success' : 'default'}>
-          {st ? st.toUpperCase() : 'ACTIVE'}
-        </Tag>
-      )
+      render: (st) => {
+        const isActive = st === 1 || st === '1' || st === 'active' || st === true;
+        return (
+          <Tag color={isActive ? 'success' : 'default'}>
+            {isActive ? 'ACTIVE' : 'INACTIVE'}
+          </Tag>
+        );
+      }
     },
     {
       title: t('actions', 'Actions'),
@@ -233,6 +244,20 @@ const AssetCategoriesPage = () => {
           </Text>
         </div>
         <Space wrap>
+          {onNavigateTab && (
+            <>
+              <Button icon={<AppstoreOutlined />} onClick={() => onNavigateTab('register')}>
+                {t('asset_register', 'Asset Register')}
+              </Button>
+              <Button
+                icon={<PlusOutlined />}
+                onClick={() => onNavigateTab('add-asset')}
+                style={{ borderColor: '#16a34a', color: '#16a34a' }}
+              >
+                {t('add_asset', 'Register Asset')}
+              </Button>
+            </>
+          )}
           <Button
             type="primary"
             icon={<PlusOutlined />}
@@ -258,10 +283,26 @@ const AssetCategoriesPage = () => {
         />
       </div>
 
+      <ListBulkActionsBar
+        selectedCount={assetCatSelection.selectedCount}
+        totalCount={categories.length}
+        itemLabel="asset categories"
+        onExportSelected={() => assetCatSelection.exportSelected({ columns, fileName: 'aura_asset_categories' })}
+        onBulkDelete={() =>
+          assetCatSelection.runBulkDelete(
+            (id) => axios.delete(`/api/admin/assets/categories/${id}`),
+            { onRefresh: fetchCategories, entityLabel: 'asset category' }
+          )
+        }
+        bulkDeleting={assetCatSelection.bulkDeleting}
+        onClear={assetCatSelection.clearSelection}
+      />
+
       <Table
         dataSource={categories}
         columns={columns}
         rowKey="id"
+        rowSelection={assetCatSelection.rowSelection}
         loading={loading}
         size="middle"
         pagination={false}
@@ -295,10 +336,10 @@ const AssetCategoriesPage = () => {
             <Input.TextArea rows={2} placeholder="Equipment included in this category..." />
           </Form.Item>
 
-          <Form.Item name="status" label={t('status', 'Status')}>
+          <Form.Item name="status" label={t('status', 'Status')} initialValue={1}>
             <Select>
-              <Option value="active">Active</Option>
-              <Option value="inactive">Inactive</Option>
+              <Option value={1}>Active</Option>
+              <Option value={0}>Inactive</Option>
             </Select>
           </Form.Item>
         </Form>

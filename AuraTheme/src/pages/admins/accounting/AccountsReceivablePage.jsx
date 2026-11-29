@@ -26,6 +26,8 @@ import dayjs from 'dayjs';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 
@@ -34,6 +36,7 @@ const AccountsReceivablePage = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [invoices, setInvoices] = useState([]);
+  const arSelection = useTableBulkSelection({ dataSource: invoices, rowKey: 'id' });
   const [search, setSearch] = useState('');
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20, total: 0 });
@@ -209,10 +212,18 @@ const AccountsReceivablePage = () => {
       </Card>
 
       <Card bordered={false} style={{ borderRadius: 10 }}>
+        <ListBulkActionsBar
+          selectedCount={arSelection.selectedCount}
+          totalCount={pagination.total || invoices.length}
+          itemLabel="AR invoices"
+          onExportSelected={() => arSelection.exportSelected({ columns, fileName: 'aura_accounts_receivable' })}
+          onClear={arSelection.clearSelection}
+        />
         <Table
           dataSource={invoices}
           columns={columns}
           rowKey="id"
+          rowSelection={arSelection.rowSelection}
           loading={loading}
           pagination={{
             current: pagination.current,

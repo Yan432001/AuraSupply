@@ -4,16 +4,19 @@ import {
   Drawer,
   Spin,
   message,
-  Grid,
   ConfigProvider,
+  theme as antdTheme,
 } from 'antd';
 import { useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
+import { CoffeeOutlined, ShopOutlined } from '@ant-design/icons';
 
 // Contexts & Hooks
 import { useAuth } from '../../../contexts/AuthContext';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import { useTheme } from '../../../contexts/ThemeContext';
+import { useAdminModules } from '../../../contexts/AdminModulesContext';
+import { resolvePosProfile } from '../../../data/erpModules';
 import { useAdminTheme } from '../../../hooks/useAdminTheme';
 
 // Modular Creative POS Components matching cyspharma & AURA_v1
@@ -24,6 +27,7 @@ import PosOpenRegisterView from './components/PosOpenRegisterView';
 import PosCheckoutModal from './components/PosCheckoutModal';
 import PosReceiptModal from './components/PosReceiptModal';
 import PosTableModal from './components/PosTableModal';
+import PosFloorPlanBoard from './components/PosFloorPlanBoard';
 import PosCloseRegisterModal from './components/PosCloseRegisterModal';
 import PosRegisterDetailsModal from './components/PosRegisterDetailsModal';
 import PosTodaySaleModal from './components/PosTodaySaleModal';
@@ -47,9 +51,8 @@ import {
   ManualAddProductModal,
 } from './components/PosCartModals';
 
-const { useBreakpoint } = Grid;
-const KHR_EXCHANGE_RATE = 4200;
-const THB_EXCHANGE_RATE = 36.5;
+const KHR_EXCHANGE_RATE = 4100;
+const THB_EXCHANGE_RATE = 36.0;
 
 // Web Audio API Sound Feedback
 const playPosAudio = (type = 'beep', soundEnabled = true) => {
@@ -97,41 +100,114 @@ const playPosAudio = (type = 'beep', soundEnabled = true) => {
   } catch (_) {}
 };
 
-// Default Sample Catalog
-const DEFAULT_SAMPLE_CATEGORIES = [
+// Category fallback base
+const INITIAL_CATEGORIES = [
   { id: 'all', name: 'All Items' },
-  { id: 'mart', name: 'Mart' },
-  { id: 'coffee', name: 'Coffee *' },
-  { id: 'car', name: 'Car' },
-  { id: 'water', name: 'Water' },
-  { id: 'skincare', name: 'Skincare' },
-  { id: 'snack', name: 'Snack & Drink' },
-  { id: 'shoe', name: 'Shoe' },
-];
-
-const DEFAULT_SAMPLE_PRODUCTS = [
-  { id: 1, code: 'BYD-01', name: 'BYD Seal', price: 20000.0, category_id: 'car', category_name: 'Car', quantity: 5, barcode: '8850001001' },
-  { id: 2, code: 'AV-12', name: 'Avatar 12', price: 3.0, category_id: 'coffee', category_name: 'Coffee *', quantity: 80, barcode: '8850001002' },
-  { id: 3, code: 'FM-01', name: 'Fresh Milk', price: 2.0, category_id: 'water', category_name: 'Water', quantity: 120, barcode: '8850001003' },
-  { id: 4, code: 'ABC-01', name: 'ABC', price: 0.0, category_id: 'mart', category_name: 'Mart', quantity: 10, barcode: '8850001004' },
-  { id: 5, code: 'ABC-T', name: 'ABC TEST', price: 1.5, category_id: 'mart', category_name: 'Mart', quantity: 25, barcode: '8850001005' },
-  { id: 6, code: 'JIN-01', name: 'jin', price: 6.0, category_id: 'snack', category_name: 'Snack & Drink', quantity: 50, barcode: '8850001006' },
-  { id: 7, code: 'LAY-01', name: 'Lays', price: 2.0, category_id: 'snack', category_name: 'Snack & Drink', quantity: 100, barcode: '8850001007' },
-  { id: 8, code: 'SH-01', name: 'Shirts / Tops', price: 1.0, category_id: 'shoe', category_name: 'Shoe', quantity: 30, barcode: '8850001008' },
-  { id: 9, code: 'TST-01', name: 'Test', price: 10.0, category_id: 'mart', category_name: 'Mart', quantity: 15, barcode: '8850001009' },
-  { id: 10, code: 'ISI-01', name: 'ISI Steel', price: 6.0, category_id: 'mart', category_name: 'Mart', quantity: 40, barcode: '8850001010' },
 ];
 
 export default function PosTerminal() {
-  const screens = useBreakpoint();
-  const isDesktop = screens.lg ?? (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true);
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const isPhone = viewportWidth < 640;
+  const isTablet = viewportWidth >= 640 && viewportWidth < 960;
+  const isDesktop = viewportWidth >= 960;
   const navigate = useNavigate();
   const location = useLocation();
-  const { user } = useAuth();
+  const { user, hasPermission, hasAnyPermission } = useAuth();
   const { t } = useTranslation();
-  const { themeMode, toggleThemeMode, currentTheme, themePreset, customSettings } = useTheme();
+  const { moduleState } = useAdminModules();
+
+  // Granular Per-User POS & Cashier Permissions (Synced with Permission Matrix + AURA_v1 aliases)
+  const posPerms = useMemo(() => ({
+    canCheckout: hasAnyPermission('pos-checkout', 'pos-index'),
+    canCancelItem: hasAnyPermission('pos-cancel_item', 'remove_item'),
+    canVoidCart: hasAnyPermission('pos-void', 'pos-cancel_item', 'remove_item'),
+    canProductDiscount: hasPermission('pos-product_discount'),
+    canOrderDiscount: hasPermission('pos-order_discount'),
+    canEditPrice: hasAnyPermission('pos-change_price', 'edit_price'),
+    canOrderTax: hasPermission('pos-order_tax'),
+    canShipping: hasPermission('pos-shipping'),
+    canHold: hasPermission('pos-hold'),
+    canDeleteSuspended: hasAnyPermission('pos-delete_suspended', 'pos-void'),
+    canCloseTable: hasAnyPermission('pos-close_table', 'close_table'),
+    canPrintBill: hasPermission('pos-print_bill'),
+    canCloseRegister: hasPermission('pos-close_register'),
+    canViewTodaySales: hasPermission('pos-view_today_sales'),
+    canViewProfit: hasPermission('pos-view_profit'),
+    canAddExpense: hasPermission('pos-add_expense'),
+    canPosSettings: hasAnyPermission('pos-settings', 'pos_settings'),
+    canPrinters: hasAnyPermission('pos-printers', 'list_printers'),
+    canCustomerStock: hasPermission('pos-customer_stock'),
+    canCoupons: hasPermission('pos-coupons'),
+  }), [hasPermission, hasAnyPermission]);
+
+  // POS is strictly isolated from Admin Theme & Visual Appearance and Night Mode
+  // Always runs in clean default light theme (like website default theme)
+  const isDark = false;
+  const themeMode = 'light';
+  const themePreset = 'default';
   const adminTheme = useAdminTheme();
-  const isDark = adminTheme.isDark;
+  const toggleThemeMode = () => {};
+  const customSettings = useMemo(() => ({
+    borderRadius: 8,
+    fontFamily: '"Plus Jakarta Sans", "Inter", "Segoe UI", sans-serif',
+  }), []);
+
+  // Ant Design light theme tokens strictly for POS (Force light mode, never inherit darkAlgorithm)
+  const posAntdTheme = useMemo(() => ({
+    algorithm: antdTheme.defaultAlgorithm,
+    token: {
+      colorPrimary: '#2F6FED',
+      borderRadius: 8,
+      fontFamily: '"Plus Jakarta Sans", "Inter", "Segoe UI", sans-serif',
+      colorBgBase: '#ffffff',
+      colorTextBase: '#0f172a',
+      colorBgContainer: '#ffffff',
+      colorBgElevated: '#ffffff',
+      colorBgLayout: '#f8fafc',
+      colorBorder: 'rgba(226, 232, 240, 0.85)',
+      colorText: '#0f172a',
+      colorTextHeading: '#0f172a',
+      colorTextSecondary: '#64748b',
+    },
+    components: {
+      Select: {
+        colorBgElevated: '#ffffff',
+        colorBgContainer: '#ffffff',
+        colorText: '#0f172a',
+        colorTextPlaceholder: '#94a3b8',
+        optionSelectedBg: '#eff6ff',
+        optionActiveBg: '#f1f5f9',
+      },
+      Dropdown: {
+        colorBgElevated: '#ffffff',
+        colorText: '#0f172a',
+      },
+      Button: {
+        colorBgContainer: '#ffffff',
+        colorText: '#0f172a',
+        primaryColor: '#ffffff',
+        borderColor: 'rgba(226, 232, 240, 0.85)',
+        dangerColor: '#ef4444',
+      },
+      Card: {
+        colorBgContainer: '#ffffff',
+      },
+      Modal: {
+        contentBg: '#ffffff',
+        headerBg: '#ffffff',
+        titleColor: '#0f172a',
+      },
+    },
+  }), []);
 
   // 1. Clock, Sound & Fullscreen
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -155,8 +231,8 @@ export default function PosTerminal() {
   const [listRegistersModalVisible, setListRegistersModalVisible] = useState(false);
 
   // 4. Products & Catalog State
-  const [products, setProducts] = useState(DEFAULT_SAMPLE_PRODUCTS);
-  const [categories, setCategories] = useState(DEFAULT_SAMPLE_CATEGORIES);
+  const [products, setProducts] = useState([]);
+  const [categories, setCategories] = useState(INITIAL_CATEGORIES);
   const [loadingProducts, setLoadingProducts] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchProductKeyword, setSearchProductKeyword] = useState('');
@@ -173,31 +249,36 @@ export default function PosTerminal() {
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch (_) {}
-    return [
-      {
-        id: 1,
-        code: 'BYD-01',
-        name: 'BYD Seal',
-        unit_price: 20000.0,
-        quantity: 1,
-        unit_name: 'Unit',
-        item_discount: 0,
-        item_note: '',
-      },
-      {
-        id: 2,
-        code: 'AV-12',
-        name: 'Avatar 12',
-        unit_price: 3.0,
-        quantity: 1,
-        unit_name: 'Unit',
-        item_discount: 0,
-        item_note: '',
-      },
-    ];
+    return [];
   });
 
   // Keep cart in sync with localStorage for seamless navigation between POS, Kitchen, and Settings
+  // Enforce clean website default light mode on body & documentElement while POS is open
+  useEffect(() => {
+    const doc = document.documentElement;
+    const body = document.body;
+    doc.classList.add('pos-active');
+    doc.classList.remove('admin-active', 'dark', 'theme-dark', 'admin-dark');
+    doc.classList.add('light', 'theme-light');
+    doc.setAttribute('data-mode', 'light');
+    doc.setAttribute('data-theme', 'default');
+    doc.style.colorScheme = 'light';
+    if (body) {
+      body.classList.add('pos-active');
+      body.classList.remove('admin-active', 'dark', 'theme-dark', 'admin-dark');
+      body.classList.add('light', 'theme-light');
+      body.setAttribute('data-mode', 'light');
+      body.setAttribute('data-theme', 'default');
+      body.style.colorScheme = 'light';
+      body.style.background = '#f8fafc';
+      body.style.color = '#0f172a';
+    }
+    return () => {
+      doc.classList.remove('pos-active');
+      if (body) body.classList.remove('pos-active');
+    };
+  }, []);
+
   useEffect(() => {
     try {
       localStorage.setItem('aura_pos_cart', JSON.stringify(cart));
@@ -261,8 +342,10 @@ export default function PosTerminal() {
 
   // Restaurant Tables & Floor Plan State (AURA_v1 Concept + Shared Groups & Multi-Bill)
   const [tableModalVisible, setTableModalVisible] = useState(false);
+  const [leftWorkspaceMode, setLeftWorkspaceMode] = useState('catalog'); // 'catalog' | 'tables'
   const [selectedTableId, setSelectedTableId] = useState(null);
   const [tablesList, setTablesList] = useState([]);
+  const [floorsList, setFloorsList] = useState([]);
   const [activeTableOrder, setActiveTableOrder] = useState(null);
   const [activeSubBillName, setActiveSubBillName] = useState(null);
   const [activeSubBillId, setActiveSubBillId] = useState(null);
@@ -291,32 +374,101 @@ export default function PosTerminal() {
     pro_limit: 30,
     pos_type: 'pos',
   });
+  const [posSubmodules, setPosSubmodules] = useState({});
+
+  const selectedBillerObj = useMemo(
+    () => billers.find((b) => Number(b.id) === Number(selectedBillerId)) || null,
+    [billers, selectedBillerId]
+  );
+
+  const handleStoreEmenuEnabled = useCallback((billerId) => {
+    setBillers((prev) =>
+      prev.map((b) => (Number(b.id) === Number(billerId) ? { ...b, emenu_enabled: true } : b))
+    );
+  }, []);
+
+  const posProfile = useMemo(
+    () =>
+      resolvePosProfile({
+        biller: selectedBillerObj,
+        globalPosSettings: posSettingsData,
+        moduleState,
+        posSubmodules,
+      }),
+    [selectedBillerObj, posSettingsData, moduleState, posSubmodules]
+  );
+
+  const scopedTablesList = useMemo(() => {
+    if (!posProfile.hasSpaces) return [];
+    return (tablesList || []).filter((tbl) => {
+      const kind = String(tbl.type || 'table').toLowerCase();
+      return kind === 'room' || kind === 'bungalow' || kind === 'vip'
+        ? posProfile.hasRoom
+        : posProfile.hasTable;
+    });
+  }, [tablesList, posProfile.hasSpaces, posProfile.hasRoom, posProfile.hasTable]);
+
+  const occupiedTablesCount = useMemo(
+    () => scopedTablesList.filter((tbl) => tbl.is_occupied).length,
+    [scopedTablesList]
+  );
 
   // Fetch POS Settings, Billers, Warehouses & Customer directory on mount
   useEffect(() => {
     axios
       .get('/api/admin/pos/settings')
-      .then((res) => {
+      .then(async (res) => {
         if (res.data?.success) {
           const s = res.data.settings || {};
           const bList = res.data.billers || [];
           const wList = res.data.warehouses || [];
           setBillers(bList);
           setWarehouses(wList);
+          
+          // Fetch live exchange rates from central currency hub
+          try {
+            const curRes = await axios.get('/api/admin/currencies');
+            if (curRes.data?.data && Array.isArray(curRes.data.data)) {
+              const liveKhr = curRes.data.data.find((c) => c.code === 'KHR');
+              if (liveKhr?.rate) {
+                s.exchange_rate = parseFloat(liveKhr.rate);
+              }
+            }
+          } catch (_) {}
+
           setPosSettingsData((prev) => ({ ...prev, ...s }));
+          if (res.data?.pos_submodules) {
+            setPosSubmodules(res.data.pos_submodules);
+          }
           if (res.data?.overselling !== undefined) {
             setAllowOverselling(Number(res.data.overselling) === 1);
           }
 
           if (res.data.customers && res.data.customers.length > 0) {
-            setCustomers(res.data.customers);
+            const cList = res.data.customers;
+            setCustomers(cList);
+            setSelectedCustomerId((prevId) => {
+              if (cList.some((c) => Number(c.id) === Number(prevId))) return prevId;
+              const defaultMatch = cList.find((c) => Number(c.id) === Number(s.default_customer));
+              return defaultMatch ? defaultMatch.id : cList[0].id;
+            });
           }
 
-          // Initial Biller: Restricted for standard biller user, selectable for Super Admin
+          // Initial Biller: Honor Admin Switch Store selection if valid; restricted for standard branch staff
+          let savedAdminStoreId = null;
+          try {
+            const rawSaved = window.localStorage.getItem('aura_admin_active_branch_id');
+            if (rawSaved && rawSaved !== 'all' && /^\d+$/.test(rawSaved.trim())) {
+              savedAdminStoreId = Number(rawSaved.trim());
+            }
+          } catch (_) {}
+
           let initialBillerId = null;
           if (!isSuperAdmin && user?.biller_id) {
             initialBillerId = Number(user.biller_id);
-          } else if (s.default_biller) {
+          } else if (savedAdminStoreId && bList.some((b) => Number(b.id) === savedAdminStoreId)) {
+            initialBillerId = savedAdminStoreId;
+          } else if (s.default_biller && bList.some((b) => Number(b.id) === Number(s.default_biller))) {
             initialBillerId = Number(s.default_biller);
           } else if (bList.length > 0) {
             initialBillerId = bList[0].id;
@@ -354,6 +506,20 @@ export default function PosTerminal() {
       const wObj = warehouses.find((w) => w.id === wid);
       if (wObj) setCurrentWarehouse(wObj.name);
     }
+    const nextProf = resolvePosProfile({
+      biller: matched || null,
+      globalPosSettings: posSettingsData,
+      moduleState,
+      posSubmodules,
+    });
+    if (!nextProf.hasSpaces) {
+      setCurrentTable('Takeaway / Walk-in');
+      setSelectedTableId(null);
+      setActiveTableOrder(null);
+      setActiveSubBillName(null);
+      setActiveSubBillId(null);
+      setLeftWorkspaceMode('catalog');
+    }
   };
 
   const handleSelectWarehouse = (warehouseId) => {
@@ -368,6 +534,7 @@ export default function PosTerminal() {
       const res = await axios.get('/api/admin/pos/tables');
       if (res.data?.success) {
         setTablesList(res.data.tables || []);
+        setFloorsList(res.data.floors || []);
       }
     } catch (err) {
       console.warn('[POS] Failed to fetch tables:', err);
@@ -378,19 +545,44 @@ export default function PosTerminal() {
     fetchPosTables();
   }, [fetchPosTables, selectedWarehouseId]);
 
+  const resetTableSelectionState = useCallback(() => {
+    setCurrentTable('Takeaway / Walk-in');
+    setSelectedTableId(null);
+    setActiveTableOrder(null);
+    setActiveSubBillName(null);
+    setActiveSubBillId(null);
+  }, []);
+
+  const handleClearActiveTable = () => {
+    const hadLoadedTableBill = Boolean(activeSubBillId || activeTableOrder?.suspended_bill_id);
+    resetTableSelectionState();
+    if (hadLoadedTableBill) {
+      clearCart();
+    }
+    message.info('Switched back to Takeaway / Walk-in');
+  };
+
   const handleSelectTable = (tbl, subBill = null) => {
     if (!tbl || !tbl.id) {
-      setCurrentTable('Takeaway / Walk-in');
-      setSelectedTableId(null);
-      setActiveTableOrder(null);
-      setActiveSubBillName(null);
-      setActiveSubBillId(null);
+      resetTableSelectionState();
+      return;
+    }
+
+    // If cashier previously had another table's suspended bill loaded, clear it before seating empty table
+    const switchingAwayFromOpenBill = Boolean(activeSubBillId && selectedTableId !== tbl.id);
+    if (switchingAwayFromOpenBill) {
+      clearCart();
+    }
+
+    setCurrentTable(tbl.name);
+    setSelectedTableId(tbl.id);
+    setActiveTableOrder(tbl);
+    setActiveSubBillName(subBill?.sub_bill_name || null);
+    setActiveSubBillId(subBill?.id || null);
+
+    if (!switchingAwayFromOpenBill && cart.length > 0) {
+      message.success(`Assigned current ${cart.length} cart items to "${tbl.name}"`);
     } else {
-      setCurrentTable(tbl.name);
-      setSelectedTableId(tbl.id);
-      setActiveTableOrder(tbl);
-      setActiveSubBillName(subBill?.sub_bill_name || null);
-      setActiveSubBillId(subBill?.id || null);
       message.info(`Table "${tbl.name}" selected`);
     }
   };
@@ -433,12 +625,48 @@ export default function PosTerminal() {
 
       setCart(loadedCart);
       if (targetBill?.customer_id || tbl.bill_customer_id) {
-        setSelectedCustomerId(targetBill?.customer_id || tbl.bill_customer_id);
+        const custId = targetBill?.customer_id || tbl.bill_customer_id;
+        if (customers.some((c) => Number(c.id) === Number(custId))) {
+          setSelectedCustomerId(custId);
+        }
       }
       playPosAudio('success', soundEnabled);
-      message.success(`Loaded active order for ${tbl.name}${subName ? ` (${subName})` : ''} (${loadedCart.length} items, $${Number(billTotal).toFixed(2)})`);
+      message.success(`Loaded ${tbl.name}${subName ? ` (${subName})` : ''} (${loadedCart.length} items, $${Number(billTotal).toFixed(2)})`);
     } else {
       clearCart();
+      message.info(`Opened empty table "${tbl.name}" — tap menu items to add`);
+    }
+  };
+
+  const handleCheckoutTable = (tbl, subBill = null) => {
+    handleLoadTableOrder(tbl, subBill);
+    setCheckoutModalVisible(true);
+  };
+
+  const handleSelectTableFromPicker = (tableName) => {
+    if (!tableName || tableName === 'Takeaway / Walk-in') {
+      handleClearActiveTable();
+      return;
+    }
+
+    const tbl = scopedTablesList.find((item) => item.name === tableName) || tablesList.find((item) => item.name === tableName);
+    if (!tbl) {
+      setCurrentTable(tableName);
+      setSelectedTableId(null);
+      setActiveSubBillId(null);
+      setActiveSubBillName(null);
+      return;
+    }
+
+    if (tbl.is_occupied) {
+      if (tbl.bills && tbl.bills.length > 1) {
+        setLeftWorkspaceMode('tables');
+        message.info(`"${tbl.name}" has ${tbl.bills.length} shared groups — pick a group to open`);
+      } else {
+        handleLoadTableOrder(tbl, tbl.bills?.[0] || null);
+      }
+    } else {
+      handleSelectTable(tbl);
     }
   };
 
@@ -569,6 +797,11 @@ export default function PosTerminal() {
 
   // Open Shift Close Modal & Fetch Live Summary
   const handleInitiateCloseRegister = async () => {
+    if (!posPerms.canCloseRegister) {
+      playPosAudio('error', soundEnabled);
+      message.warning('អ្នកមិនមានសិទ្ធិបិទ Cash Register ទេ (No permission: Close Cash Register)');
+      return;
+    }
     setLoadingSummary(true);
     setCloseRegisterModalVisible(true);
     try {
@@ -644,21 +877,21 @@ export default function PosTerminal() {
         axios.get('/api/admin/pos/categories'),
       ]);
 
-      if (prodRes.data?.success && Array.isArray(prodRes.data.products) && prodRes.data.products.length > 0) {
+      if (prodRes.data?.success && Array.isArray(prodRes.data.products)) {
         setProducts(prodRes.data.products);
       }
       if (prodRes.data?.overselling !== undefined) {
         setAllowOverselling(Number(prodRes.data.overselling) === 1);
       }
-      if (catRes.data?.success && Array.isArray(catRes.data.categories) && catRes.data.categories.length > 0) {
-        const cats = catRes.data.categories;
+      if (catRes.data?.success && Array.isArray(catRes.data.categories)) {
+        const cats = [...catRes.data.categories];
         if (!cats.some((c) => c.id === 'all')) {
           cats.unshift({ id: 'all', name: 'All Items' });
         }
         setCategories(cats);
       }
-    } catch (_) {
-      // Fallback to sample catalog
+    } catch (err) {
+      console.warn('[POS] Failed to fetch catalog from DB:', err);
     } finally {
       setLoadingProducts(false);
     }
@@ -670,11 +903,64 @@ export default function PosTerminal() {
     }
   }, [isRegisterOpen, fetchCatalog]);
 
-  // Add Item to Cart
-  const handleAddToCart = (product) => {
+  // Unified stock tracking rule matching StockLedgerService.shouldTrackQuantity
+  const isProductTracked = useCallback((p) => {
+    if (!p) return false;
+    if (p.tracks_stock !== undefined) return Boolean(p.tracks_stock);
+    const pType = String(p.type || p.product_type || 'standard').toLowerCase();
+    if (pType === 'service' || pType === 'digital') {
+      return Number(p.track_quantity) === 1;
+    }
+    return p.track_quantity === undefined || p.track_quantity === null
+      ? true
+      : Number(p.track_quantity) !== 0;
+  }, []);
+
+  // Add Item to Cart (with Multi-Unit support & strict Overselling Enforcement)
+  const handleAddToCart = (product, targetUnit = null) => {
+    const availableUnits = product.unit_prices || product.units || [];
+    const selectedUnit = targetUnit || (availableUnits.length > 0 ? availableUnits[0] : null);
+    const stepFactor = parseFloat(selectedUnit?.operation_value || 1) || 1;
+    const tracksStock = isProductTracked(product);
+    const canItemOversell = Boolean(!tracksStock || allowOverselling || product.can_oversell);
+
+    if (tracksStock && !canItemOversell) {
+      const availableQty = parseFloat(product.quantity ?? 0);
+      if (availableQty <= 0) {
+        playPosAudio('error', soundEnabled);
+        message.warning(
+          `"${product.name}" is out of stock (Qty: ${availableQty}). Overselling is disabled.`
+        );
+        return false;
+      }
+      const existingBaseInCart = cart
+        .filter((item) => Number(item.product_id || item.id) === Number(product.id))
+        .reduce(
+          (sum, item) => sum + (parseFloat(item.quantity) || 0) * (parseFloat(item.operation_value) || 1),
+          0
+        );
+      if (existingBaseInCart + stepFactor > availableQty + 0.0001) {
+        playPosAudio('error', soundEnabled);
+        message.warning(
+          `Insufficient stock for "${product.name}". Available: ${availableQty}, In cart: ${existingBaseInCart}.`
+        );
+        return false;
+      }
+    }
+
     playPosAudio('beep', soundEnabled);
+    const unitPrice = selectedUnit
+      ? parseFloat(selectedUnit.unit_price !== undefined ? selectedUnit.unit_price : selectedUnit.price || product.price || 0)
+      : parseFloat(product.price || product.unit_price || 0);
+    const unitName = selectedUnit?.unit_name || selectedUnit?.name || product.unit_name || product.unit || 'Unit';
+    const unitId = selectedUnit?.unit_id || selectedUnit?.id || product.unit_id || product.unit || 1;
+    const unitCode = selectedUnit?.unit_code || selectedUnit?.code || product.unit_code || 'pcs';
+    const unitCost = parseFloat(selectedUnit?.unit_cost !== undefined ? selectedUnit.unit_cost : (selectedUnit?.cost || product.cost || 0));
+    const unitBarcode = selectedUnit?.product_code || product.code || `PRD-${product.id}`;
+    const cartItemId = `${product.id}_u${unitId}`;
+
     setCart((prev) => {
-      const existingIndex = prev.findIndex((item) => item.id === product.id);
+      const existingIndex = prev.findIndex((item) => (item.cart_item_id || item.id) === cartItemId);
       if (existingIndex > -1) {
         const next = [...prev];
         next[existingIndex] = {
@@ -686,68 +972,172 @@ export default function PosTerminal() {
       return [
         ...prev,
         {
-          id: product.id,
+          id: cartItemId,
+          cart_item_id: cartItemId,
           product_id: product.id,
-          code: product.code || `PRD-${product.id}`,
+          code: unitBarcode,
           name: product.name,
-          unit_price: parseFloat(product.price || product.unit_price || 0),
+          unit_price: unitPrice,
+          base_price: parseFloat(product.price || unitPrice),
           quantity: 1,
-          unit_name: product.unit_name || product.unit || 'Unit',
-          unit_id: product.unit_id || product.unit || 1,
-          unit_code: product.unit_code || 'pcs',
-          operation_value: product.operation_value || 1,
+          unit_name: unitName,
+          unit_id: unitId,
+          unit_code: unitCode,
+          units: availableUnits.length > 0 ? availableUnits : [
+            {
+              id: unitId,
+              unit_id: unitId,
+              name: unitName,
+              unit_name: unitName,
+              code: unitCode,
+              unit_code: unitCode,
+              unit_price: unitPrice,
+              price: unitPrice,
+              unit_cost: unitCost,
+              cost: unitCost,
+              product_code: unitBarcode,
+            }
+          ],
+          operation_value: selectedUnit?.operation_value || 1,
           product_type: product.type || 'standard',
+          track_quantity: tracksStock ? 1 : 0,
+          tracks_stock: tracksStock,
           option_id: product.option_id || null,
-          cost: parseFloat(product.cost || 0),
+          cost: unitCost,
           item_discount: 0,
           item_note: '',
           image_url: product.image_url,
         },
       ];
     });
+    return true;
   };
 
-  // Barcode Scan Handler
+  // Barcode Scan Handler (Supports both product barcodes & Multi-Unit barcodes)
   const handleBarcodeScanSubmit = (scannedCode) => {
     if (!scannedCode || !scannedCode.trim()) return;
     const cleanCode = scannedCode.trim().toLowerCase();
-    const matched = products.find(
-      (p) =>
+
+    let matchedProduct = null;
+    let matchedUnit = null;
+
+    for (const p of products) {
+      // Direct product barcode/code match
+      if (
         (p.barcode && p.barcode.toLowerCase() === cleanCode) ||
         (p.code && p.code.toLowerCase() === cleanCode) ||
         (p.name && p.name.toLowerCase() === cleanCode)
-    );
+      ) {
+        matchedProduct = p;
+        break;
+      }
 
-    if (matched) {
-      handleAddToCart(matched);
+      // Unit-level barcode match (AURA_v1 Multi-Unit Control)
+      const uList = p.unit_prices || p.units || [];
+      const foundU = uList.find(
+        (u) =>
+          (u.product_code && u.product_code.toLowerCase() === cleanCode) ||
+          (u.code && u.code.toLowerCase() === cleanCode) ||
+          (u.barcode && u.barcode.toLowerCase() === cleanCode)
+      );
+      if (foundU) {
+        matchedProduct = p;
+        matchedUnit = foundU;
+        break;
+      }
+    }
+
+    if (matchedProduct) {
+      const added = handleAddToCart(matchedProduct, matchedUnit);
       setSearchProductKeyword('');
-      message.success(`Added: ${matched.name}`);
+      if (added) {
+        message.success(
+          `Added: ${matchedProduct.name}${matchedUnit ? ` [${matchedUnit.unit_name || matchedUnit.name}]` : ''}`
+        );
+      }
     } else {
       playPosAudio('error', soundEnabled);
       message.warning(`No product found for barcode: "${scannedCode}"`);
     }
   };
 
-  // Cart Operations
+  // Cart Operations (Enforces per-user POS permissions & available stock cap when overselling is disabled)
   const updateItemQuantity = (idOrIndex, newQtyOrDelta) => {
+    let blockedRemove = false;
     setCart((prev) =>
       prev
         .map((item, idx) => {
           if (item.id === idOrIndex || idx === idOrIndex) {
             const nextQty = Math.max(0, typeof newQtyOrDelta === 'number' ? newQtyOrDelta : (item.quantity || 1) + 1);
-            return nextQty > 0 ? { ...item, quantity: nextQty } : null;
+            if (nextQty <= 0) {
+              if (!posPerms.canCancelItem) {
+                blockedRemove = true;
+                return item;
+              }
+              return null;
+            }
+
+            // Enforce stock cap when increasing qty and overselling is disabled
+            if (nextQty > (item.quantity || 0) && !allowOverselling) {
+              const liveProd = products.find((p) => Number(p.id) === Number(item.product_id || item.id));
+              const refProd = liveProd || item;
+              const tracked = isProductTracked(refProd);
+              const canItemOversell = Boolean(!tracked || liveProd?.can_oversell);
+              if (tracked && !canItemOversell && liveProd) {
+                const avail = parseFloat(liveProd.quantity ?? 0);
+                const otherBaseInCart = prev
+                  .filter((o, oIdx) => oIdx !== idx && Number(o.product_id || o.id) === Number(liveProd.id))
+                  .reduce((s, o) => s + (parseFloat(o.quantity) || 0) * (parseFloat(o.operation_value) || 1), 0);
+                const nextBase = nextQty * (parseFloat(item.operation_value) || 1);
+                if (avail <= 0 || otherBaseInCart + nextBase > avail + 0.0001) {
+                  playPosAudio('error', soundEnabled);
+                  message.warning(
+                    `Insufficient stock for "${liveProd.name}". Available: ${avail}. Overselling is disabled.`
+                  );
+                  return item;
+                }
+              }
+            }
+            return { ...item, quantity: nextQty };
           }
           return item;
         })
         .filter(Boolean)
     );
+    if (blockedRemove) {
+      playPosAudio('error', soundEnabled);
+      message.warning('អ្នកមិនមានសិទ្ធិ Cancel / លុបផលិតផលចេញពីកន្ត្រកទេ (No permission: Cancel Product)');
+    }
   };
 
   const handleUpdateCartItem = (idOrIndex, updatedFields) => {
+    const safeFields = { ...updatedFields };
+    const isUnitSwitch = Boolean(updatedFields?.unit_id !== undefined || updatedFields?.product_unit_id !== undefined || updatedFields?.option_id !== undefined);
+
+    if (!posPerms.canProductDiscount && (
+      safeFields.discount_val !== undefined ||
+      safeFields.item_discount !== undefined ||
+      safeFields.discount_type !== undefined
+    )) {
+      playPosAudio('error', soundEnabled);
+      message.warning('អ្នកមិនមានសិទ្ធិបញ្ចុះតម្លៃលើផលិតផលទេ (No permission: Product Item Discount)');
+      delete safeFields.discount_val;
+      delete safeFields.item_discount;
+      delete safeFields.discount_type;
+    }
+
+    if (!posPerms.canEditPrice && !isUnitSwitch && safeFields.unit_price !== undefined) {
+      playPosAudio('error', soundEnabled);
+      message.warning('អ្នកមិនមានសិទ្ធិកែប្រែតម្លៃផលិតផលទេ (No permission: Edit Product Price)');
+      delete safeFields.unit_price;
+    }
+
+    if (Object.keys(safeFields).length === 0) return;
+
     setCart((prev) =>
       prev.map((item, idx) => {
         if (item.id === idOrIndex || idx === idOrIndex) {
-          return { ...item, ...updatedFields };
+          return { ...item, ...safeFields };
         }
         return item;
       })
@@ -755,6 +1145,11 @@ export default function PosTerminal() {
   };
 
   const removeItemFromCart = (idOrIndex) => {
+    if (!posPerms.canCancelItem) {
+      playPosAudio('error', soundEnabled);
+      message.warning('អ្នកមិនមានសិទ្ធិ Cancel / លុបផលិតផលចេញពីកន្ត្រកទេ (No permission: Cancel Product)');
+      return;
+    }
     setCart((prev) => prev.filter((item, idx) => item.id !== idOrIndex && idx !== idOrIndex));
   };
 
@@ -766,6 +1161,16 @@ export default function PosTerminal() {
     setOrderDiscountValue(0);
     setOrderTaxRate(0);
     setShippingFee(0);
+  };
+
+  // User-initiated Void / Clear Cart button & F8 shortcut (enforces pos-void permission)
+  const handleUserVoidCart = () => {
+    if (!posPerms.canVoidCart) {
+      playPosAudio('error', soundEnabled);
+      message.warning('អ្នកមិនមានសិទ្ធិ Void / លុបវិក្កយបត្រទាំងមូលទេ (No permission: Void Bill)');
+      return;
+    }
+    clearCart();
   };
 
   // Totals Calculations: Gross Subtotal, Product Discounts, Order Discounts, Taxes, Grand Total
@@ -853,10 +1258,50 @@ export default function PosTerminal() {
     posSettingsData?.exchange_rate,
   ]);
 
-  // Hold Order (Hold Bill & Kitchen Dispatch)
+  // Save Order to Table & Kitchen OR Hold Walk-in Order
   const handleHoldOrder = async () => {
+    if (!posPerms.canHold) {
+      playPosAudio('error', soundEnabled);
+      message.warning('អ្នកមិនមានសិទ្ធិ Hold / រក្សាទុកវិក្កយបត្រទេ (No permission: Hold Bill)');
+      return;
+    }
     if (cart.length === 0) {
-      message.warning('Cart is empty, nothing to hold.');
+      message.warning('Cart is empty, nothing to save or hold.');
+      return;
+    }
+
+    const isDineInTable = Boolean(selectedTableId || (currentTable && currentTable !== 'Takeaway / Walk-in'));
+
+    // Persist to backend for Kitchen Display System (KDS) & Restaurant Table Status
+    try {
+      await axios.post('/api/admin/pos/suspend', {
+        customer_id: selectedCustomerId,
+        customer: selectedCustomerName,
+        table_id: selectedTableId,
+        table_name: currentTable,
+        sub_bill_name: activeSubBillName,
+        suspended_bill_id: activeSubBillId || activeTableOrder?.suspended_bill_id || null,
+        suspend_note: activeSubBillName ? `${currentTable} (${activeSubBillName})` : currentTable,
+        items: cart,
+        total: grandTotalUSD,
+        biller_id: selectedBillerId,
+        warehouse_id: selectedWarehouseId,
+        user_id: user?.id || 1,
+      });
+      await fetchPosTables();
+    } catch (err) {
+      if (isDineInTable) {
+        message.error(err.response?.data?.message || 'Failed to save order to table');
+        return;
+      }
+    }
+
+    if (isDineInTable) {
+      const savedTableName = currentTable;
+      clearCart();
+      resetTableSelectionState();
+      playPosAudio('success', soundEnabled);
+      message.success(`Saved to ${savedTableName} & dispatched to Kitchen`);
       return;
     }
 
@@ -880,28 +1325,10 @@ export default function PosTerminal() {
     setHeldOrders(nextHolds);
     localStorage.setItem('aura_pos_held_orders', JSON.stringify(nextHolds));
 
-    // Persist to backend for Kitchen Display System (KDS) & Restaurant Table Status
-    try {
-      await axios.post('/api/admin/pos/suspend', {
-        customer_id: selectedCustomerId,
-        customer: selectedCustomerName,
-        table_id: selectedTableId,
-        table_name: currentTable,
-        sub_bill_name: activeSubBillName,
-        suspended_bill_id: activeSubBillId,
-        suspend_note: activeSubBillName ? `${currentTable} (${activeSubBillName})` : currentTable,
-        items: cart,
-        total: grandTotalUSD,
-        biller_id: selectedBillerId,
-        warehouse_id: selectedWarehouseId,
-        user_id: user?.id || 1,
-      });
-      fetchPosTables();
-    } catch (_) {}
-
     clearCart();
+    resetTableSelectionState();
     playPosAudio('success', soundEnabled);
-    message.success(`Sale placed on hold (#${newHold.reference}) for ${currentTable}`);
+    message.success(`Walk-in sale placed on hold (#${newHold.reference})`);
   };
 
   const resumeHeldOrder = (holdId) => {
@@ -914,9 +1341,16 @@ export default function PosTerminal() {
     }
 
     setCart(found.cart || []);
-    setSelectedCustomerId(found.customer_id || 1);
+    const fallbackCustId = customers[0]?.id || 2;
+    const matchedHeldCust = customers.some((c) => Number(c.id) === Number(found.customer_id))
+      ? found.customer_id
+      : fallbackCustId;
+    setSelectedCustomerId(matchedHeldCust);
     setSelectedCustomerName(found.customer_name || 'General Customer');
     setCurrentTable(found.table || 'Takeaway / Walk-in');
+    setSelectedTableId(found.table_id || null);
+    setActiveSubBillId(found.suspended_bill_id || null);
+    setActiveSubBillName(null);
     setOrderDiscountValue(found.orderDiscountValue || 0);
     setOrderDiscountType(found.orderDiscountType || 'fixed');
     setOrderTaxRate(found.orderTaxRate || 0);
@@ -959,7 +1393,7 @@ export default function PosTerminal() {
       warehouse_name: currentWh?.name || currentWarehouse,
       items: cart,
       subtotal: cartSubtotal,
-      discount_amount: discountAmount,
+      discount_amount: totalDiscount,
       tax_amount: taxAmount,
       shipping_amount: shippingFee,
       grand_total: grandTotalUSD,
@@ -973,8 +1407,45 @@ export default function PosTerminal() {
     setReceiptModalVisible(true);
   };
 
+  // Validate cart stock before opening checkout modal or finalizing payment when overselling is disabled
+  const validateCartStockForCheckout = useCallback(() => {
+    if (allowOverselling) return true;
+    const requestedByProd = new Map();
+    for (const line of cart) {
+      const pid = Number(line.product_id || line.id);
+      const liveProd = products.find((p) => Number(p.id) === pid);
+      const refProd = liveProd || line;
+      if (isProductTracked(refProd) && !liveProd?.can_oversell && liveProd) {
+        const baseAdd = (parseFloat(line.quantity) || 1) * (parseFloat(line.operation_value) || 1);
+        requestedByProd.set(pid, {
+          prod: liveProd,
+          qty: (requestedByProd.get(pid)?.qty || 0) + baseAdd,
+        });
+      }
+    }
+    for (const { prod, qty } of requestedByProd.values()) {
+      const avail = parseFloat(prod.quantity ?? 0);
+      if (avail <= 0 || qty > avail + 0.0001) {
+        playPosAudio('error', soundEnabled);
+        message.error(
+          `Cannot checkout "${prod.name}": Available stock is ${avail}, requested ${qty}. Overselling is disabled.`
+        );
+        return false;
+      }
+    }
+    return true;
+  }, [allowOverselling, cart, products, isProductTracked, soundEnabled]);
+
+  const handleOpenCheckout = useCallback(() => {
+    if (cart.length === 0) return;
+    if (!validateCartStockForCheckout()) return;
+    setCheckoutModalVisible(true);
+  }, [cart.length, validateCartStockForCheckout]);
+
   // Finalize Checkout & Create Sale (Matching cyspharma / AURA_v1 Finalize Sale)
   const handleFinalizePayment = async (checkoutData) => {
+    if (!validateCartStockForCheckout()) return;
+
     setIsSubmittingSale(true);
     try {
       const totalPaidSum =
@@ -1032,7 +1503,7 @@ export default function PosTerminal() {
         table_name: currentTable,
         items: cart,
         subtotal: cartSubtotal,
-        discount_amount: discountAmount,
+        discount_amount: totalDiscount,
         tax_amount: taxAmount,
         shipping_amount: shippingFee,
         grand_total: grandTotalUSD,
@@ -1079,16 +1550,24 @@ export default function PosTerminal() {
       playPosAudio('success', soundEnabled);
       message.success('Sale completed successfully!');
 
-      // 1. Optimistically decrement stock quantities on screen for responsive UX
+      // 1. Optimistically decrement stock quantities on screen for tracked products only
+      //    (allow negative stock when overselling is enabled — NEVER clamp to 0; skip untracked pure services)
       if (completedCart.length > 0) {
         setProducts((prev) =>
           prev.map((p) => {
-            const soldItem = completedCart.find((c) => c.id === p.id || c.product_id === p.id);
-            if (soldItem) {
-              const qtyDeducted = (parseFloat(soldItem.quantity) || 1) * (parseFloat(soldItem.operation_value) || 1);
+            if (!isProductTracked(p)) return p;
+            const matchingLines = completedCart.filter(
+              (c) => Number(c.id) === Number(p.id) || Number(c.product_id) === Number(p.id)
+            );
+            if (matchingLines.length > 0) {
+              const totalDeducted = matchingLines.reduce(
+                (acc, c) => acc + (parseFloat(c.quantity) || 1) * (parseFloat(c.operation_value) || 1),
+                0
+              );
+              const nextQty = Number(((parseFloat(p.quantity) || 0) - totalDeducted).toFixed(4));
               return {
                 ...p,
-                quantity: Math.max(0, (parseFloat(p.quantity) || 0) - qtyDeducted),
+                quantity: nextQty,
               };
             }
             return p;
@@ -1132,31 +1611,38 @@ export default function PosTerminal() {
         setQuickAddCustomerVisible(true);
       } else if (e.key === 'F3') {
         e.preventDefault();
-        setTableModalVisible((prev) => !prev);
+        if (posProfile.hasSpaces) {
+          setLeftWorkspaceMode((prev) => (prev === 'tables' ? 'catalog' : 'tables'));
+        }
       } else if (e.key === 'F4' || (e.code === 'Space' && !isInput)) {
         e.preventDefault();
-        if (cart.length > 0) setCheckoutModalVisible(true);
+        if (cart.length > 0 && posPerms.canCheckout) handleOpenCheckout();
       } else if (e.key === 'F6') {
         e.preventDefault();
-        handlePrintBill();
+        if (posPerms.canPrintBill) handlePrintBill();
+        else message.warning('អ្នកមិនមានសិទ្ធិព្រីនវិក្កយបត្រមុនគិតលុយទេ (No permission: Print Bill)');
       } else if (e.key === 'F7') {
         e.preventDefault();
         handleHoldOrder();
       } else if (e.key === 'F8') {
         e.preventDefault();
-        if (cart.length > 0 && window.confirm('Clear all items in cart?')) {
-          clearCart();
+        if (!posPerms.canVoidCart) {
+          playPosAudio('error', soundEnabled);
+          message.warning('អ្នកមិនមានសិទ្ធិ Void / លុបវិក្កយបត្រទាំងមូលទេ (No permission: Void Bill)');
+        } else if (cart.length > 0 && window.confirm('Clear all items in cart?')) {
+          handleUserVoidCart();
         }
       } else if (e.key === 'F9') {
         e.preventDefault();
-        navigate('/admins/pos/settings');
+        if (posPerms.canPosSettings) navigate('/admins/pos/settings');
+        else message.warning('អ្នកមិនមានសិទ្ធិចូល POS Settings ទេ');
       } else if (e.key === 'F10') {
         e.preventDefault();
         setCalculatorModalVisible((prev) => !prev);
       } else if (!isInput && e.key === 'Enter') {
         if (cart.length > 0 && !checkoutModalVisible) {
           e.preventDefault();
-          setCheckoutModalVisible(true);
+          handleOpenCheckout();
         }
       } else if (e.key === 'Escape') {
         setCheckoutModalVisible(false);
@@ -1188,12 +1674,12 @@ export default function PosTerminal() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [cart, grandTotalUSD]);
+  }, [cart, grandTotalUSD, posProfile.hasSpaces, handleOpenCheckout]);
 
   // Loading Screen for Initial Gatekeeper Check
   if (loadingRegister) {
     return (
-      <ConfigProvider theme={currentTheme}>
+      <ConfigProvider theme={posAntdTheme}>
         <div
           style={{
             width: '100vw',
@@ -1202,13 +1688,13 @@ export default function PosTerminal() {
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            background: isDark ? (adminTheme.cardMuted || adminTheme.pageBackground || '#090d16') : (adminTheme.pageBackground || '#f8fafc'),
-            color: adminTheme.text || (isDark ? '#f8fafc' : '#0f172a'),
+            background: '#f8fafc',
+            color: '#0f172a',
             gap: 16,
           }}
         >
           <Spin size="large" />
-          <span style={{ fontSize: 15, fontWeight: 700, color: adminTheme.text || (isDark ? '#f8fafc' : '#0f172a') }}>
+          <span style={{ fontSize: 15, fontWeight: 700, color: '#0f172a' }}>
             Loading POS Cash Register session...
           </span>
         </div>
@@ -1221,7 +1707,7 @@ export default function PosTerminal() {
   // =========================================================================
   if (!isRegisterOpen) {
     return (
-      <ConfigProvider theme={currentTheme}>
+      <ConfigProvider theme={posAntdTheme}>
         <PosOpenRegisterView
           user={user}
           openRegisterCashInHand={openRegisterCashInHand}
@@ -1233,8 +1719,8 @@ export default function PosTerminal() {
           billerName={billers.find((b) => b.id === selectedBillerId)?.name || user?.biller_name || 'Main Store'}
           warehouseName={warehouses.find((w) => w.id === selectedWarehouseId)?.name || currentWarehouse}
           onExit={() => navigate('/admins')}
-          themeMode={themeMode}
-          isDark={isDark}
+          themeMode="light"
+          isDark={false}
           adminTheme={adminTheme}
           t={t}
         />
@@ -1243,27 +1729,26 @@ export default function PosTerminal() {
   }
 
   // =========================================================================
-  // CREATIVE POS TERMINAL MAIN VIEW (Full Theme Settings Integration)
+  // CREATIVE POS TERMINAL MAIN VIEW (Strictly Clean Website Default Theme)
   // =========================================================================
   return (
-    <ConfigProvider theme={currentTheme}>
+    <ConfigProvider theme={posAntdTheme}>
       <div
-        className={`pos-terminal-root ${isDark ? 'dark theme-dark' : 'light theme-light'}`}
-        data-mode={isDark ? 'dark' : 'light'}
-        data-theme={themePreset || 'default'}
+        className="pos-terminal-root pos-standalone-viewport light theme-light"
+        data-mode="light"
+        data-theme="default"
         style={{
-          width: '100vw',
-          height: '100vh',
+          width: '100%',
+          height: '100dvh',
           maxWidth: '100vw',
-          maxHeight: '100vh',
+          maxHeight: '100dvh',
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
-          background: adminTheme.pageBackground || (isDark
-            ? `radial-gradient(circle at 10% 8%, ${adminTheme.colorPrimary || '#2F6FED'}18, transparent 35%), radial-gradient(circle at 90% 4%, #f59e0b12, transparent 30%), linear-gradient(180deg, #090d16 0%, #060911 100%)`
-            : `radial-gradient(circle at 10% 8%, ${adminTheme.colorPrimary || '#2F6FED'}12, transparent 30%), radial-gradient(circle at 90% 4%, rgba(255, 122, 61, 0.03), transparent 26%), linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%)`),
-          color: adminTheme.text || (isDark ? '#f8fafc' : '#0f172a'),
-          fontFamily: customSettings?.fontFamily || adminTheme.fontFamily || '"Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif',
+          background: 'linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%)',
+          color: '#0f172a',
+          fontSize: 'clamp(12px, 1vw, 14px)',
+          fontFamily: '"Plus Jakarta Sans", "Inter", system-ui, -apple-system, sans-serif',
         }}
       >
         {/* 1. PROFESSIONAL POS TOP HEADER (Controlled by Theme Settings) */}
@@ -1284,12 +1769,37 @@ export default function PosTerminal() {
           selectedWarehouseId={selectedWarehouseId}
           onSelectWarehouse={handleSelectWarehouse}
           isSuperAdmin={isSuperAdmin}
-          onOpenPosSettings={() => navigate('/admins/pos/settings')}
+          posPerms={posPerms}
+          onOpenPosSettings={() => {
+            if (!posPerms.canPosSettings) {
+              message.warning('អ្នកមិនមានសិទ្ធិចូល POS Settings ទេ');
+              return;
+            }
+            navigate('/admins/pos/settings');
+          }}
           onOpenShortcuts={() => setShortcutsModalVisible(true)}
           onOpenCalculator={() => setCalculatorModalVisible(true)}
-          onOpenExpense={() => setAddExpenseModalVisible(true)}
-          onOpenTodaySale={() => setTodaySaleModalVisible(true)}
-          onOpenTodayProfit={() => setTodaySaleModalVisible(true)}
+          onOpenExpense={() => {
+            if (!posPerms.canAddExpense) {
+              message.warning('អ្នកមិនមានសិទ្ធិបន្ថែមចំណាយក្នុង POS ទេ');
+              return;
+            }
+            setAddExpenseModalVisible(true);
+          }}
+          onOpenTodaySale={() => {
+            if (!posPerms.canViewTodaySales) {
+              message.warning('អ្នកមិនមានសិទ្ធិមើលរបាយការណ៍លក់ប្រចាំថ្ងៃទេ');
+              return;
+            }
+            setTodaySaleModalVisible(true);
+          }}
+          onOpenTodayProfit={() => {
+            if (!posPerms.canViewProfit) {
+              message.warning('អ្នកមិនមានសិទ្ធិមើលប្រាក់ចំណេញទេ');
+              return;
+            }
+            setTodaySaleModalVisible(true);
+          }}
           onOpenListRegisters={() => setListRegistersModalVisible(true)}
           onOpenRegisterDetails={() => setRegisterDetailsVisible(true)}
           onOpenSalesHistory={() => setSalesHistoryModalVisible(true)}
@@ -1300,10 +1810,18 @@ export default function PosTerminal() {
           onOpenKitchen={() => navigate('/admins/pos/kitchen')}
           onInitiateCloseRegister={handleInitiateCloseRegister}
           onExit={() => navigate('/admins')}
-          onOpenTablePlan={() => setTableModalVisible(true)}
-          posType={posSettingsData?.pos_type || 'pos'}
+          onOpenTablePlan={() => {
+            setLeftWorkspaceMode((prev) => (prev === 'tables' ? 'catalog' : 'tables'));
+          }}
+          leftWorkspaceMode={leftWorkspaceMode}
+          occupiedTablesCount={occupiedTablesCount}
+          posType={posProfile.effectiveMode}
+          posProfile={posProfile}
           currentTable={currentTable}
           currentTableId={selectedTableId}
+          viewportWidth={viewportWidth}
+          isPhone={isPhone}
+          isTablet={isTablet}
           themeMode={themeMode}
           isDark={isDark}
           adminTheme={adminTheme}
@@ -1321,7 +1839,7 @@ export default function PosTerminal() {
             position: 'relative',
           }}
         >
-          {/* LEFT: ITEM DISPLAY AREA (PRODUCT CATALOG & CATEGORIES) */}
+          {/* LEFT: MENU CATALOG / EMBEDDED FLOOR PLAN & ACTIVE TABLE BAR */}
           <div
             style={{
               flex: 1,
@@ -1329,58 +1847,270 @@ export default function PosTerminal() {
               display: 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
+              minWidth: 0,
             }}
           >
-            <PosCatalog
-              products={products}
-              categories={categories}
-              selectedCategory={selectedCategory}
-              setSelectedCategory={setSelectedCategory}
-              searchProductKeyword={searchProductKeyword}
-              setSearchProductKeyword={setSearchProductKeyword}
-              searchInputRef={searchInputRef}
-              onBarcodeScanSubmit={handleBarcodeScanSubmit}
-              onAddToCart={handleAddToCart}
-              loadingProducts={loadingProducts}
-              onOpenManualAddProduct={() => setManualAddProductModalVisible(true)}
-              catalogViewMode={catalogViewMode}
-              setCatalogViewMode={setCatalogViewMode}
-              khrExchangeRate={posSettingsData.exchange_rate || KHR_EXCHANGE_RATE}
-              allowOverselling={allowOverselling}
-              themeMode={themeMode}
-              isDark={isDark}
-              adminTheme={adminTheme}
-              customSettings={customSettings}
-              t={t}
-            />
+            {posProfile.hasSpaces && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: isPhone ? 6 : 8,
+                  padding: isPhone ? '6px 10px' : '7px 14px',
+                  background: '#ffffff',
+                  borderBottom: '1px solid #e2e8f0',
+                  flexShrink: 0,
+                  minWidth: 0,
+                }}
+              >
+                {/* Segmented Workspace Toggle: Menu <-> Tables Floor Plan */}
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    padding: 3,
+                    background: '#f1f5f9',
+                    borderRadius: 10,
+                    gap: 2,
+                    flexShrink: 0,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setLeftWorkspaceMode('catalog')}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: isPhone ? '4px 8px' : '5px 11px',
+                      borderRadius: 8,
+                      border: 'none',
+                      cursor: 'pointer',
+                      fontSize: isPhone ? 11.5 : 12,
+                      fontWeight: 800,
+                      background: leftWorkspaceMode === 'catalog' ? '#ffffff' : 'transparent',
+                      color: leftWorkspaceMode === 'catalog' ? '#2F6FED' : '#64748b',
+                      boxShadow: leftWorkspaceMode === 'catalog' ? '0 1px 3px rgba(15,23,42,0.08)' : 'none',
+                    }}
+                  >
+                    <ShopOutlined />
+                    <span>Menu</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLeftWorkspaceMode('tables')}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      padding: isPhone ? '4px 8px' : '5px 11px',
+                      borderRadius: 8,
+                      border: 'none',
+                      cursor: 'pointer',
+                      fontSize: isPhone ? 11.5 : 12,
+                      fontWeight: 800,
+                      background: leftWorkspaceMode === 'tables' ? '#ffffff' : 'transparent',
+                      color: leftWorkspaceMode === 'tables' ? '#d97706' : '#475569',
+                      boxShadow: leftWorkspaceMode === 'tables' ? '0 1px 3px rgba(15,23,42,0.08)' : 'none',
+                    }}
+                  >
+                    <CoffeeOutlined />
+                    <span>{isPhone ? `(${scopedTablesList.length})` : `Tables (${scopedTablesList.length})`}</span>
+                    {occupiedTablesCount > 0 && (
+                      <span
+                        style={{
+                          background: '#ef4444',
+                          color: '#ffffff',
+                          fontSize: 10,
+                          fontWeight: 800,
+                          padding: '0 5px',
+                          borderRadius: 10,
+                          lineHeight: '15px',
+                        }}
+                      >
+                        {occupiedTablesCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                <div style={{ width: 1, height: 22, background: '#e2e8f0', flexShrink: 0 }} />
+
+                {/* 1-Tap Quick-Table Switch Strip */}
+                <div
+                  className="pos-no-scrollbar"
+                  style={{
+                    flex: 1,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    overflowX: 'auto',
+                    scrollbarWidth: 'none',
+                    msOverflowStyle: 'none',
+                    paddingBottom: 1,
+                    minWidth: 0,
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={handleClearActiveTable}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: 20,
+                      fontSize: 11.5,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      border: `1.5px solid ${!selectedTableId && currentTable === 'Takeaway / Walk-in' ? '#2F6FED' : '#e2e8f0'}`,
+                      background: !selectedTableId && currentTable === 'Takeaway / Walk-in' ? '#eff6ff' : '#ffffff',
+                      color: !selectedTableId && currentTable === 'Takeaway / Walk-in' ? '#1d4ed8' : '#475569',
+                    }}
+                  >
+                    🚶 Walk-in
+                  </button>
+
+                  {[
+                    ...scopedTablesList.filter((item) => item.is_occupied || item.id === selectedTableId),
+                    ...scopedTablesList.filter((item) => !item.is_occupied && item.id !== selectedTableId).slice(0, 4),
+                  ].map((tbl) => {
+                    const isAct = selectedTableId === tbl.id || currentTable === tbl.name;
+                    const dot = tbl.is_occupied ? (tbl.is_shared ? '🟣' : '🔴') : tbl.is_booked ? '🟡' : '🟢';
+                    return (
+                      <button
+                        key={tbl.id}
+                        type="button"
+                        onClick={() => handleSelectTableFromPicker(tbl.name)}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 20,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          border: `1.5px solid ${
+                            isAct
+                              ? '#2F6FED'
+                              : tbl.is_occupied
+                              ? '#fecaca'
+                              : '#e2e8f0'
+                          }`,
+                          background: isAct
+                            ? '#eff6ff'
+                            : tbl.is_occupied
+                            ? '#fef2f2'
+                            : '#f8fafc',
+                          color: isAct
+                            ? '#1d4ed8'
+                            : tbl.is_occupied
+                            ? '#b91c1c'
+                            : '#334155',
+                        }}
+                      >
+                        <span style={{ fontSize: 9 }}>{dot}</span>
+                        <span>{tbl.name}</span>
+                        {tbl.is_occupied && Number(tbl.bill_total) > 0 && (
+                          <span style={{ fontWeight: 900 }}>
+                            ${Number(tbl.bill_total).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+              {posProfile.hasSpaces && leftWorkspaceMode === 'tables' ? (
+                <PosFloorPlanBoard
+                  embedded={true}
+                  visible={leftWorkspaceMode === 'tables'}
+                  tables={tablesList}
+                  floors={floorsList}
+                  onTablesChanged={fetchPosTables}
+                  currentTable={currentTable}
+                  currentTableId={selectedTableId}
+                  activeSubBillId={activeSubBillId}
+                  onSelectTable={(tbl, sub) => {
+                    handleSelectTable(tbl, sub);
+                    setLeftWorkspaceMode('catalog');
+                  }}
+                  onLoadTableOrder={(tbl, sub) => {
+                    handleLoadTableOrder(tbl, sub);
+                    setLeftWorkspaceMode('catalog');
+                  }}
+                  onCheckoutTable={handleCheckoutTable}
+                  onStartNewSubBill={(tbl, name) => {
+                    handleStartNewSubBill(tbl, name);
+                    setLeftWorkspaceMode('catalog');
+                  }}
+                  onSwitchToMenu={() => setLeftWorkspaceMode('catalog')}
+                  activeBillerColor={billers.find((b) => b.id === selectedBillerId)?.theme_color || adminTheme?.colorPrimary || '#2F6FED'}
+                  activeBillerSlug={posProfile.billerSlug}
+                  activeBillerName={posProfile.billerName || billers.find((b) => b.id === selectedBillerId)?.name || ''}
+                  onStoreEmenuEnabled={handleStoreEmenuEnabled}
+                  posProfile={posProfile}
+                  khrExchangeRate={posSettingsData.exchange_rate || KHR_EXCHANGE_RATE}
+                  isPhone={isPhone}
+                  isTablet={isTablet}
+                  bottomClearancePx={!isDesktop ? 84 : 0}
+                  t={t}
+                />
+              ) : (
+                <PosCatalog
+                  products={products}
+                  categories={categories}
+                  selectedCategory={selectedCategory}
+                  setSelectedCategory={setSelectedCategory}
+                  searchProductKeyword={searchProductKeyword}
+                  setSearchProductKeyword={setSearchProductKeyword}
+                  searchInputRef={searchInputRef}
+                  onBarcodeScanSubmit={handleBarcodeScanSubmit}
+                  onAddToCart={handleAddToCart}
+                  loadingProducts={loadingProducts}
+                  onOpenManualAddProduct={() => setManualAddProductModalVisible(true)}
+                  catalogViewMode={catalogViewMode}
+                  setCatalogViewMode={setCatalogViewMode}
+                  khrExchangeRate={posSettingsData.exchange_rate || KHR_EXCHANGE_RATE}
+                  allowOverselling={allowOverselling}
+                  isPhone={isPhone}
+                  isTablet={isTablet}
+                  bottomClearancePx={!isDesktop ? 84 : 0}
+                  themeMode={themeMode}
+                  isDark={isDark}
+                  adminTheme={adminTheme}
+                  customSettings={customSettings}
+                  t={t}
+                />
+              )}
+            </div>
           </div>
 
-          {/* RIGHT: ORDER DISPLAY AREA (CART, TOTALS, AND CHECKOUT) - PROPORTIONAL 38% SPLIT */}
+          {/* RIGHT: ORDER DISPLAY AREA (CART, TOTALS, AND CHECKOUT) - FLUID SPLIT */}
           {isDesktop && (
             <div
               style={{
-                width: '38%',
-                minWidth: 460,
-                maxWidth: 600,
+                width: viewportWidth < 1200 ? '40%' : '37%',
+                minWidth: viewportWidth < 1200 ? 330 : 410,
+                maxWidth: viewportWidth < 1200 ? 430 : 560,
                 height: '100%',
                 display: 'flex',
                 flexDirection: 'column',
-                borderLeft: `1px solid ${adminTheme.border || (isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(226, 232, 240, 0.85)')}`,
-                background: adminTheme.isTransparent
-                  ? (adminTheme.card || (isDark ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.85)'))
-                  : (isDark ? (adminTheme.cardBg || '#111827') : '#ffffff'),
-                backdropFilter: adminTheme.isTransparent ? `blur(${adminTheme.glassBlur || 20}px)` : 'none',
-                WebkitBackdropFilter: adminTheme.isTransparent ? `blur(${adminTheme.glassBlur || 20}px)` : 'none',
-                boxShadow: isDark ? '-4px 0 24px rgba(0, 0, 0, 0.35)' : '-4px 0 24px rgba(15, 23, 42, 0.03)',
+                borderLeft: '1px solid rgba(226, 232, 240, 0.85)',
+                background: '#ffffff',
+                boxShadow: '-4px 0 24px rgba(15, 23, 42, 0.03)',
                 zIndex: 10,
               }}
             >
               <PosCart
               cart={cart}
+              posPerms={posPerms}
               updateItemQuantity={updateItemQuantity}
               onUpdateCartItem={handleUpdateCartItem}
               removeItemFromCart={removeItemFromCart}
-              clearCart={clearCart}
+              clearCart={handleUserVoidCart}
               selectedCustomerId={selectedCustomerId}
               setSelectedCustomerId={setSelectedCustomerId}
               customers={customers}
@@ -1388,16 +2118,39 @@ export default function PosTerminal() {
               onOpenViewCustomer={() => setViewCustomerModalVisible(true)}
               currentTable={currentTable}
               setCurrentTable={setCurrentTable}
+              selectedTableId={selectedTableId}
+              onSelectTableFromPicker={handleSelectTableFromPicker}
+              onClearActiveTable={handleClearActiveTable}
               activeSubBillName={activeSubBillName}
               setActiveSubBillName={setActiveSubBillName}
               activeSubBillId={activeSubBillId}
-              onOpenTablePlan={() => setTableModalVisible(true)}
-              tablesList={tablesList}
+              posProfile={posProfile}
+              onStoreEmenuEnabled={handleStoreEmenuEnabled}
+              onOpenTablePlan={
+                posProfile.hasSpaces
+                  ? () => setLeftWorkspaceMode((p) => (p === 'tables' ? 'catalog' : 'tables'))
+                  : null
+              }
+              tablesList={scopedTablesList}
               heldOrders={heldOrders}
               resumeHeldOrder={resumeHeldOrder}
               onHoldOrder={handleHoldOrder}
-              onPrintBill={handlePrintBill}
-              onOpenCheckout={() => setCheckoutModalVisible(true)}
+              onPrintBill={() => {
+                if (!posPerms.canPrintBill) {
+                  playPosAudio('error', soundEnabled);
+                  message.warning('អ្នកមិនមានសិទ្ធិព្រីនវិក្កយបត្រមុនគិតលុយទេ (No permission: Print Bill)');
+                  return;
+                }
+                handlePrintBill();
+              }}
+              onOpenCheckout={() => {
+                if (!posPerms.canCheckout) {
+                  playPosAudio('error', soundEnabled);
+                  message.warning('អ្នកមិនមានសិទ្ធិ Checkout លក់ក្នុង POS ទេ (No permission: Complete Checkout)');
+                  return;
+                }
+                handleOpenCheckout();
+              }}
               onEditItem={(item) => {
                 setEditingItem(item);
                 setEditItemModalVisible(true);
@@ -1406,9 +2159,30 @@ export default function PosTerminal() {
                 setCommentingItem(item);
                 setItemCommentModalVisible(true);
               }}
-              onOpenOrderDiscount={() => setOrderDiscountModalVisible(true)}
-              onOpenOrderTax={() => setOrderTaxModalVisible(true)}
-              onOpenDeliveryFee={() => setDeliveryFeeModalVisible(true)}
+              onOpenOrderDiscount={() => {
+                if (!posPerms.canOrderDiscount) {
+                  playPosAudio('error', soundEnabled);
+                  message.warning('អ្នកមិនមានសិទ្ធិបញ្ចុះតម្លៃលើវិក្កយបត្រសរុបទេ (No permission: Order Discount)');
+                  return;
+                }
+                setOrderDiscountModalVisible(true);
+              }}
+              onOpenOrderTax={() => {
+                if (!posPerms.canOrderTax) {
+                  playPosAudio('error', soundEnabled);
+                  message.warning('អ្នកមិនមានសិទ្ធិកែប្រែពន្ធលើវិក្កយបត្រទេ (No permission: Order Tax)');
+                  return;
+                }
+                setOrderTaxModalVisible(true);
+              }}
+              onOpenDeliveryFee={() => {
+                if (!posPerms.canShipping) {
+                  playPosAudio('error', soundEnabled);
+                  message.warning('អ្នកមិនមានសិទ្ធិកែប្រែថ្លៃដឹកជញ្ជូនទេ (No permission: Shipping Fee)');
+                  return;
+                }
+                setDeliveryFeeModalVisible(true);
+              }}
               orderDiscountValue={orderDiscountValue}
               orderDiscountType={orderDiscountType}
               orderDiscountAmount={orderDiscountAmount}
@@ -1431,7 +2205,7 @@ export default function PosTerminal() {
           </div>
         )}
 
-        {/* MOBILE BOTTOM CART FLOATING BAR */}
+        {/* MOBILE & TABLET BOTTOM CART FLOATING BAR */}
         {!isDesktop && (
           <div
             style={{
@@ -1439,68 +2213,75 @@ export default function PosTerminal() {
               bottom: 0,
               left: 0,
               right: 0,
-              padding: '10px 16px',
-              background: isDark ? (adminTheme.cardBg || '#111827') : '#ffffff',
-              borderTop: isDark ? '1px solid rgba(255, 255, 255, 0.1)' : '1px solid #cbd5e1',
+              padding: isPhone ? '8px 12px calc(8px + env(safe-area-inset-bottom, 0px))' : '10px 20px',
+              background: '#ffffff',
+              borderTop: '1px solid #cbd5e1',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
+              gap: 10,
               zIndex: 100,
-              boxShadow: isDark ? '0 -4px 16px rgba(0, 0, 0, 0.4)' : '0 -4px 12px rgba(0, 0, 0, 0.1)',
+              boxShadow: '0 -4px 16px rgba(15, 23, 42, 0.08)',
             }}
           >
-            <div>
-              <div style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#64748b' }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 'clamp(11px, 2.5vw, 12.5px)', color: '#64748b', fontWeight: 600 }}>
                 Cart ({cart.reduce((sum, item) => sum + item.quantity, 0)} items)
+                {currentTable && currentTable !== 'Takeaway / Walk-in' ? ` • ${currentTable}` : ''}
               </div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: adminTheme.colorPrimary || '#2F6FED' }}>
+              <div style={{ fontSize: 'clamp(16px, 4vw, 20px)', fontWeight: 900, color: '#2F6FED', lineHeight: 1.2 }}>
                 ${grandTotalUSD.toFixed(2)}{' '}
-                <span style={{ fontSize: 12, fontWeight: 600, color: isDark ? '#94a3b8' : '#64748b' }}>
-                  (៛{(grandTotalUSD * (posSettingsData.exchange_rate || KHR_EXCHANGE_RATE)).toLocaleString()})
+                <span style={{ fontSize: 'clamp(11px, 2.5vw, 12.5px)', fontWeight: 600, color: '#64748b' }}>
+                  (៛{Math.round(grandTotalUSD * (posSettingsData.exchange_rate || KHR_EXCHANGE_RATE)).toLocaleString()})
                 </span>
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
               <button
                 type="button"
+                className="pos-press"
                 onClick={() => setMobileCartDrawerOpen(true)}
                 style={{
-                  padding: '8px 16px',
+                  padding: isPhone ? '9px 14px' : '10px 18px',
                   borderRadius: 10,
-                  background: isDark
-                    ? `linear-gradient(135deg, ${adminTheme.colorPrimary || '#2F6FED'} 0%, #1e40af 100%)`
-                    : 'linear-gradient(135deg, #2F6FED 0%, #1D4ED8 100%)',
+                  background: 'linear-gradient(135deg, #2F6FED 0%, #1D4ED8 100%)',
                   color: '#fff',
                   border: 'none',
-                  fontWeight: 700,
-                  fontSize: 14,
+                  fontWeight: 800,
+                  fontSize: 'clamp(12.5px, 3vw, 14px)',
                   cursor: 'pointer',
-                  boxShadow: `0 4px 12px ${adminTheme.colorPrimary || '#2F6FED'}44`,
+                  boxShadow: '0 4px 12px rgba(47, 111, 237, 0.32)',
+                  whiteSpace: 'nowrap',
                 }}
               >
-                View Cart & Pay
+                {isPhone ? `Cart (${cart.length})` : 'View Cart & Pay'}
               </button>
             </div>
           </div>
         )}
       </div>
 
-      {/* MOBILE CART DRAWER */}
+      {/* MOBILE / TABLET CART DRAWER (Side slide on Tablet, Bottom sheet on Phone) */}
       <Drawer
-        title="Current Cart & Checkout"
-        placement="bottom"
-        height="90vh"
+        title="Current Order & Checkout"
+        placement={isTablet ? 'right' : 'bottom'}
+        width={isTablet ? 'min(440px, 92vw)' : undefined}
+        height={isTablet ? undefined : '92dvh'}
         onClose={() => setMobileCartDrawerOpen(false)}
         open={mobileCartDrawerOpen && !isDesktop}
-        bodyStyle={{ padding: 0, background: isDark ? (adminTheme.cardBg || '#111827') : '#ffffff' }}
+        styles={{
+          header: { padding: '12px 16px', background: '#ffffff', borderBottom: '1px solid #e2e8f0' },
+          body: { padding: 0, background: '#ffffff' },
+        }}
       >
         <PosCart
           cart={cart}
+          posPerms={posPerms}
           updateItemQuantity={updateItemQuantity}
           onUpdateCartItem={handleUpdateCartItem}
           removeItemFromCart={removeItemFromCart}
-          clearCart={clearCart}
+          clearCart={handleUserVoidCart}
           selectedCustomerId={selectedCustomerId}
           setSelectedCustomerId={setSelectedCustomerId}
           customers={customers}
@@ -1508,16 +2289,42 @@ export default function PosTerminal() {
           onOpenViewCustomer={() => setViewCustomerModalVisible(true)}
           currentTable={currentTable}
           setCurrentTable={setCurrentTable}
+          selectedTableId={selectedTableId}
+          onSelectTableFromPicker={handleSelectTableFromPicker}
+          onClearActiveTable={handleClearActiveTable}
           activeSubBillName={activeSubBillName}
           setActiveSubBillName={setActiveSubBillName}
           activeSubBillId={activeSubBillId}
+          posProfile={posProfile}
+          onStoreEmenuEnabled={handleStoreEmenuEnabled}
+          onOpenTablePlan={
+            posProfile.hasSpaces
+              ? () => {
+                  setMobileCartDrawerOpen(false);
+                  setLeftWorkspaceMode('tables');
+                }
+              : null
+          }
+          tablesList={scopedTablesList}
           heldOrders={heldOrders}
           resumeHeldOrder={resumeHeldOrder}
           onHoldOrder={handleHoldOrder}
-          onPrintBill={handlePrintBill}
+          onPrintBill={() => {
+            if (!posPerms.canPrintBill) {
+              playPosAudio('error', soundEnabled);
+              message.warning('អ្នកមិនមានសិទ្ធិព្រីនវិក្កយបត្រមុនគិតលុយទេ (No permission: Print Bill)');
+              return;
+            }
+            handlePrintBill();
+          }}
           onOpenCheckout={() => {
+            if (!posPerms.canCheckout) {
+              playPosAudio('error', soundEnabled);
+              message.warning('អ្នកមិនមានសិទ្ធិ Checkout លក់ក្នុង POS ទេ (No permission: Complete Checkout)');
+              return;
+            }
             setMobileCartDrawerOpen(false);
-            setCheckoutModalVisible(true);
+            handleOpenCheckout();
           }}
           onEditItem={(item) => {
             setEditingItem(item);
@@ -1527,9 +2334,30 @@ export default function PosTerminal() {
             setCommentingItem(item);
             setItemCommentModalVisible(true);
           }}
-          onOpenOrderDiscount={() => setOrderDiscountModalVisible(true)}
-          onOpenOrderTax={() => setOrderTaxModalVisible(true)}
-          onOpenDeliveryFee={() => setDeliveryFeeModalVisible(true)}
+          onOpenOrderDiscount={() => {
+            if (!posPerms.canOrderDiscount) {
+              playPosAudio('error', soundEnabled);
+              message.warning('អ្នកមិនមានសិទ្ធិបញ្ចុះតម្លៃលើវិក្កយបត្រសរុបទេ (No permission: Order Discount)');
+              return;
+            }
+            setOrderDiscountModalVisible(true);
+          }}
+          onOpenOrderTax={() => {
+            if (!posPerms.canOrderTax) {
+              playPosAudio('error', soundEnabled);
+              message.warning('អ្នកមិនមានសិទ្ធិកែប្រែពន្ធលើវិក្កយបត្រទេ (No permission: Order Tax)');
+              return;
+            }
+            setOrderTaxModalVisible(true);
+          }}
+          onOpenDeliveryFee={() => {
+            if (!posPerms.canShipping) {
+              playPosAudio('error', soundEnabled);
+              message.warning('អ្នកមិនមានសិទ្ធិកែប្រែថ្លៃដឹកជញ្ជូនទេ (No permission: Shipping Fee)');
+              return;
+            }
+            setDeliveryFeeModalVisible(true);
+          }}
           orderDiscountValue={orderDiscountValue}
           orderDiscountType={orderDiscountType}
           orderDiscountAmount={orderDiscountAmount}
@@ -1578,17 +2406,25 @@ export default function PosTerminal() {
         t={t}
       />
 
-      {/* 2. RESTAURANT FLOOR PLAN & TABLE MODAL (AURA_v1 Table.php / suspended/index.php) */}
+      {/* 2. RESTAURANT FLOOR PLAN & TABLE MODAL (Mobile / Fallback Overlay) */}
       <PosTableModal
         visible={tableModalVisible}
         onClose={() => setTableModalVisible(false)}
+        tables={tablesList}
+        floors={floorsList}
+        onTablesChanged={fetchPosTables}
         currentTable={currentTable}
         currentTableId={selectedTableId}
         activeSubBillId={activeSubBillId}
         onSelectTable={handleSelectTable}
         onLoadTableOrder={handleLoadTableOrder}
+        onCheckoutTable={handleCheckoutTable}
         onStartNewSubBill={handleStartNewSubBill}
         activeBillerColor={billers.find((b) => b.id === selectedBillerId)?.theme_color || adminTheme?.colorPrimary || '#2F6FED'}
+        activeBillerSlug={posProfile.billerSlug}
+        activeBillerName={posProfile.billerName || billers.find((b) => b.id === selectedBillerId)?.name || ''}
+        onStoreEmenuEnabled={handleStoreEmenuEnabled}
+        posProfile={posProfile}
         khrExchangeRate={posSettingsData.exchange_rate || KHR_EXCHANGE_RATE}
         themeMode={themeMode}
         adminTheme={adminTheme}
@@ -1769,9 +2605,21 @@ export default function PosTerminal() {
           setEditingItem(null);
         }}
         item={editingItem}
+        posPerms={posPerms}
         themeMode={themeMode}
         onSave={(updated) => {
-          setCart((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+          setCart((prev) =>
+            prev.map((item) => {
+              if (item.id !== updated.id) return item;
+              return {
+                ...updated,
+                unit_price: posPerms.canEditPrice ? updated.unit_price : item.unit_price,
+                discount_type: posPerms.canProductDiscount ? updated.discount_type : item.discount_type,
+                discount_val: posPerms.canProductDiscount ? updated.discount_val : item.discount_val,
+                item_discount: posPerms.canProductDiscount ? updated.item_discount : item.item_discount,
+              };
+            })
+          );
           message.success('Item details updated');
         }}
       />

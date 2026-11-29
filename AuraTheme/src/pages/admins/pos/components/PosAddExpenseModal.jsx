@@ -17,7 +17,8 @@ const PosAddExpenseModal = ({
   themeMode,
   t,
 }) => {
-  const isDark = themeMode === 'dark';
+  // POS modals strictly run in clean default light theme
+  const isDark = false;
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
 
@@ -50,34 +51,26 @@ const PosAddExpenseModal = ({
       open={visible}
       onCancel={onClose}
       footer={null}
-      width={460}
+      width="min(460px, 96vw)"
       centered
       destroyOnClose
-      style={{ borderRadius: 20, overflow: 'hidden' }}
-      styles={{ body: { padding: '24px 28px' } }}
+      className="pos-modal pos-responsive-modal"
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
-        <div
-          style={{
-            width: 40,
-            height: 40,
-            borderRadius: 10,
-            background: 'rgba(239, 68, 68, 0.1)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#ef4444',
-            fontSize: 20,
-          }}
-        >
-          <PlusCircleOutlined />
-        </div>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
-            Quick Cash Expense (Drawer Out)
+      <div className="pos-modal-header">
+        <div className="pos-modal-header-main">
+          <div
+            className="pos-modal-header-icon"
+            style={{ background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444' }}
+          >
+            <PlusCircleOutlined />
           </div>
-          <div style={{ fontSize: 12, color: '#94a3b8' }}>
-            Record cash paid out from drawer for supplies, courier or petty expenses
+          <div style={{ minWidth: 0 }}>
+            <div className="pos-modal-header-title">
+              Quick Cash Expense (Drawer Out)
+            </div>
+            <div className="pos-modal-header-sub">
+              Record cash paid out from drawer for supplies, courier or petty expenses
+            </div>
           </div>
         </div>
       </div>

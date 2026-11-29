@@ -17,14 +17,14 @@ import { useAdminTheme } from '../../../hooks/useAdminTheme';
 
 const PosKitchenDisplay = () => {
   const navigate = useNavigate();
-  const adminTheme = useAdminTheme();
-  const isDark = Boolean(adminTheme?.isDark);
-  const primaryColor = adminTheme?.colorPrimary || '#2563eb';
-  const pageBg = adminTheme?.pageBackground || (isDark ? '#0b1120' : '#f8fafc');
-  const cardBg = adminTheme?.card || (isDark ? '#1e293b' : '#ffffff');
-  const borderColor = adminTheme?.border || (isDark ? 'rgba(255, 255, 255, 0.12)' : '#e2e8f0');
-  const textColor = adminTheme?.text || (isDark ? '#f8fafc' : '#0f172a');
-  const subtextColor = adminTheme?.subtext || (isDark ? '#94a3b8' : '#64748b');
+  // POS Kitchen strictly runs in clean default light theme (like website default)
+  const isDark = false;
+  const primaryColor = '#2F6FED';
+  const pageBg = '#f8fafc';
+  const cardBg = '#ffffff';
+  const borderColor = 'rgba(226, 232, 240, 0.85)';
+  const textColor = '#0f172a';
+  const subtextColor = '#64748b';
 
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -362,7 +362,9 @@ const PosKitchenDisplay = () => {
                         padding: '6px 10px',
                         borderTopLeftRadius: 4,
                         borderTopRightRadius: 4,
-                        border: '1px solid #000000',
+                        borderTop: '1px solid #000000',
+                        borderLeft: '1px solid #000000',
+                        borderRight: '1px solid #000000',
                         borderBottom: 'none',
                       }}
                     >

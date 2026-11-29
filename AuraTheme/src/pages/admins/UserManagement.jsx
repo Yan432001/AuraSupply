@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   Avatar,
   Button,
@@ -23,7 +24,8 @@ import {
   Timeline,
   Divider,
   Alert,
-  Flex
+  Flex,
+  Tabs
 } from 'antd';
 import {
   PlusOutlined,
@@ -43,12 +45,20 @@ import {
   ShopOutlined,
   AuditOutlined,
   SettingOutlined,
-  FilterOutlined
+  FilterOutlined,
+  LoginOutlined,
+  ApartmentOutlined,
+  DatabaseOutlined,
+  FolderOpenOutlined
 } from '@ant-design/icons';
 import axios from 'axios';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
+import { useAdminModules } from '../../hooks/useAdminModules';
 import { useTranslation } from '../../contexts/LanguageContext';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
+import UserPermissionMatrixEditor from '../../components/admin/UserPermissionMatrixEditor';
 
 const { Text, Title } = Typography;
 const { Option } = Select;
@@ -58,7 +68,8 @@ const PERMISSION_MODULES = [
   { key: 'inventory', label: 'Inventory & Catalog', description: 'Product listings, stock movements, and valuation' },
   { key: 'purchases', label: 'Purchases & Sourcing', description: 'Purchase orders, receiving, and vendor invoices' },
   { key: 'sales', label: 'Sales & Distribution', description: 'Wholesale sales orders, invoices, and deliveries' },
-  { key: 'crm', label: 'Buyers & Suppliers (CRM)', description: 'Customer & vendor relationships from users table' },
+  { key: 'loans', label: 'Loans & Microfinance', description: 'Loan products, applications, borrowers, and collections' },
+  { key: 'crm', label: 'Buyers & Suppliers (CRM)', description: 'Customer & vendor relationships from aura_users' },
   { key: 'accounts', label: 'General Accounting', description: 'Financial ledgers, payments, and account balances' },
   { key: 'hr', label: 'Human Resources', description: 'Staff directory, departments, and designations' },
   { key: 'attendance', label: 'Staff Attendance', description: 'Shift rosters, clock-in, and daily attendance' },
@@ -80,18 +91,67 @@ const PERMISSION_ACTIONS = [
 ];
 
 const ROLE_PRESETS = [
-  { key: 'owner', label: 'Enterprise Owner', level: 1, color: 'purple', badge: 'LEVEL 1' },
-  { key: 'admin', label: 'Administrator', level: 2, color: 'blue', badge: 'LEVEL 2' },
-  { key: 'manager', label: 'Store Manager', level: 2, color: 'cyan', badge: 'LEVEL 2' },
-  { key: 'salesman', label: 'Commercial Agent', level: 3, color: 'green', badge: 'LEVEL 3' },
-  { key: 'staff', label: 'Operations Staff', level: 3, color: 'default', badge: 'LEVEL 3' },
-  { key: 'cashier', label: 'POS Cashier', level: 3, color: 'gold', badge: 'LEVEL 3' },
-  { key: 'stock', label: 'Warehouse Controller', level: 3, color: 'geekblue', badge: 'LEVEL 3' },
-  { key: 'account', label: 'Senior Accountant', level: 3, color: 'magenta', badge: 'LEVEL 3' },
-  { key: 'audit', label: 'Tax Auditor', level: 3, color: 'orange', badge: 'LEVEL 3' },
-  { key: 'supplier', label: 'Verified Supplier', level: 4, color: 'volcano', badge: 'LEVEL 4' },
-  { key: 'buyer', label: 'Commercial Buyer', level: 5, color: 'lime', badge: 'LEVEL 5' }
+  { key: 'owner', label: 'Enterprise Owner', level: 1, color: 'purple', badge: 'LEVEL 1', category: 'staff' },
+  { key: 'admin', label: 'Administrator', level: 2, color: 'blue', badge: 'LEVEL 2', category: 'staff' },
+  { key: 'branch', label: 'Branch Manager', level: 10, color: 'cyan', badge: 'MANAGER', category: 'staff' },
+  { key: 'manager', label: 'Store Manager', level: 10, color: 'cyan', badge: 'MANAGER', category: 'staff' },
+  { key: 'staff', label: 'Staff / Operator', level: 35, color: 'default', badge: 'STAFF', category: 'staff' },
+  { key: 'officer', label: 'Loan / Field Officer', level: 25, color: 'processing', badge: 'OFFICER', category: 'officer' },
+  { key: 'salesman', label: 'Commercial Agent', level: 30, color: 'green', badge: 'AGENT', category: 'officer' },
+  { key: 'employee', label: 'Employee', level: 40, color: 'geekblue', badge: 'EMPLOYEE', category: 'employee' },
+  { key: 'teacher', label: 'Teacher / Instructor', level: 45, color: 'blue', badge: 'TEACHER', category: 'teacher' },
+  { key: 'cashier', label: 'POS Cashier', level: 30, color: 'gold', badge: 'CASHIER', category: 'staff' },
+  { key: 'stock', label: 'Warehouse Controller', level: 20, color: 'geekblue', badge: 'STOCK', category: 'staff' },
+  { key: 'account', label: 'Senior Accountant', level: 20, color: 'magenta', badge: 'ACCOUNT', category: 'staff' },
+  { key: 'audit', label: 'Tax Auditor', level: 40, color: 'orange', badge: 'AUDIT', category: 'staff' },
+  { key: 'driver', label: 'Delivery Driver', level: 60, color: 'cyan', badge: 'DRIVER', category: 'employee' },
+  { key: 'borrower', label: 'Loan Borrower', level: 85, color: 'orange', badge: 'BORROWER', category: 'borrower' },
+  { key: 'customer', label: 'Customer', level: 90, color: 'lime', badge: 'CUSTOMER', category: 'customer' },
+  { key: 'buyer', label: 'Commercial Buyer', level: 90, color: 'lime', badge: 'BUYER', category: 'customer' },
+  { key: 'supplier', label: 'Verified Supplier', level: 90, color: 'volcano', badge: 'SUPPLIER', category: 'supplier' },
+  { key: 'student', label: 'Student', level: 88, color: 'magenta', badge: 'STUDENT', category: 'student' },
+  { key: 'parent', label: 'Parent / Guardian', level: 89, color: 'gold', badge: 'PARENT', category: 'parent' },
 ];
+
+const PEOPLE_CATEGORIES = [
+  { key: 'all', label: 'All People', defaultRole: 'staff' },
+  { key: 'staff', label: 'Staff & Users', defaultRole: 'staff' },
+  { key: 'officer', label: 'Officers / Agents', defaultRole: 'officer', moduleKeys: ['loans', 'pawns', 'savings', 'installments', 'commission'] },
+  { key: 'employee', label: 'Employees', defaultRole: 'employee', moduleKeys: ['hr', 'payroll', 'attendance'] },
+  { key: 'customer', label: 'Customers', defaultRole: 'customer', moduleKeys: ['sales', 'pos', 'crm', 'ecommerce', 'emenu', 'clinic', 'repairs', 'leasing', 'rooms', 'tickets', 'gym', 'store_sales', 'property'] },
+  { key: 'supplier', label: 'Suppliers', defaultRole: 'supplier', moduleKeys: ['procurement'] },
+  { key: 'student', label: 'Students', defaultRole: 'student', moduleKeys: ['schools'] },
+  { key: 'parent', label: 'Parents', defaultRole: 'parent', moduleKeys: ['schools'] },
+  { key: 'teacher', label: 'Teachers', defaultRole: 'teacher', moduleKeys: ['schools'] },
+];
+
+const ROLE_CATEGORY_MODULE_KEYS = {
+  officer: ['loans', 'pawns', 'savings', 'installments', 'commission'],
+  borrower: ['loans', 'pawns', 'savings', 'installments'],
+  employee: ['hr', 'payroll', 'attendance'],
+  customer: ['sales', 'pos', 'crm', 'ecommerce', 'emenu', 'clinic', 'repairs', 'leasing', 'rooms', 'tickets', 'gym', 'store_sales', 'property'],
+  supplier: ['procurement'],
+  student: ['schools'],
+  parent: ['schools'],
+  teacher: ['schools'],
+};
+
+const MENU_TO_CATEGORY_MAP = {
+  'users-list': 'all',
+  users: 'all',
+  people: 'all',
+  'staff-list': 'staff',
+  'user-groups': 'staff',
+  employees: 'employee',
+  'officers-list': 'officer',
+  'borrowers-list': 'all',
+  'customers-list': 'customer',
+  customers: 'customer',
+  'suppliers-list': 'supplier',
+  suppliers: 'supplier',
+  'students-list': 'student',
+  'parents-list': 'parent',
+};
 
 const getDefaultPermissionsForRole = (roleKey) => {
   const perms = {};
@@ -155,12 +215,62 @@ const getDefaultPermissionsForRole = (roleKey) => {
 
 const UserManagement = () => {
   const adminTheme = useAdminTheme();
+  const { isModuleOpen, moduleState } = useAdminModules() || {};
+  const location = useLocation();
   const { t } = useTranslation();
+
+  const visibleCategories = useMemo(() => (
+    PEOPLE_CATEGORIES.filter((cat) => (
+      !cat.moduleKeys || cat.moduleKeys.some((mk) => (isModuleOpen ? isModuleOpen(mk) : true))
+    ))
+  ), [isModuleOpen, moduleState]);
+
+  const visibleRolePresets = useMemo(() => (
+    ROLE_PRESETS.filter((r) => {
+      const reqModules = ROLE_CATEGORY_MODULE_KEYS[r.category];
+      if (!reqModules) return true;
+      return reqModules.some((mk) => (isModuleOpen ? isModuleOpen(mk) : true));
+    })
+  ), [isModuleOpen, moduleState]);
+
+  const urlParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const initialMenuKey = urlParams.get('menu') || urlParams.get('category') || 'all';
+  const initialCategory = MENU_TO_CATEGORY_MAP[initialMenuKey] || 'all';
+
   const [users, setUsers] = useState([]);
+  const [categoryCounts, setCategoryCounts] = useState({});
   const [loading, setLoading] = useState(false);
   const [searchText, setSearchText] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState(
+    visibleCategories.some((c) => c.key === initialCategory) ? initialCategory : 'all'
+  );
   const [selectedRole, setSelectedRole] = useState('all');
   const [selectedStatus, setSelectedStatus] = useState('all');
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const mKey = params.get('menu') || params.get('category') || '';
+    const mapped = mKey && MENU_TO_CATEGORY_MAP[mKey]
+      ? MENU_TO_CATEGORY_MAP[mKey]
+      : (mKey && PEOPLE_CATEGORIES.some((c) => c.key === mKey) ? mKey : '');
+    if (mapped) {
+      setSelectedCategory(visibleCategories.some((c) => c.key === mapped) ? mapped : 'all');
+    } else if (params.get('module') === 'people' && !mKey) {
+      setSelectedCategory('all');
+    }
+  }, [location.search, visibleCategories]);
+
+  useEffect(() => {
+    if (!visibleCategories.some((c) => c.key === selectedCategory)) {
+      setSelectedCategory('all');
+    }
+  }, [selectedCategory, visibleCategories]);
+
+  useEffect(() => {
+    if (selectedRole !== 'all' && !visibleRolePresets.some((r) => r.key === selectedRole)) {
+      setSelectedRole('all');
+    }
+  }, [selectedRole, visibleRolePresets]);
 
   // Create / Edit User Modal
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -178,21 +288,54 @@ const UserManagement = () => {
   const [activityUser, setActivityUser] = useState(null);
   const [activityLogs, setActivityLogs] = useState([]);
   const [loadingActivity, setLoadingActivity] = useState(false);
+  const userSelection = useTableBulkSelection({ dataSource: users, rowKey: 'id' });
+
+  // Available Warehouses & Groups for multi-select assignment
+  const [availableWarehouses, setAvailableWarehouses] = useState([]);
 
   const getAuthHeader = () => {
-    const token = localStorage.getItem('token');
+    const token = localStorage.getItem('aura_admin_token') || localStorage.getItem('token');
     return token ? { Authorization: `Bearer ${token}` } : {};
   };
+
+  const fetchAvailableWarehouses = async () => {
+    try {
+      const res = await axios.get('/api/admin/warehouses', {
+        headers: getAuthHeader(),
+      });
+      if (res.data?.success) {
+        const list = Array.isArray(res.data?.data?.warehouses)
+          ? res.data.data.warehouses
+          : (Array.isArray(res.data?.data) ? res.data.data : []);
+        setAvailableWarehouses(list);
+      }
+    } catch (err) {
+      console.warn('Failed to load warehouses for user assignment:', err.message);
+    }
+  };
+
+  useEffect(() => {
+    fetchAvailableWarehouses();
+  }, []);
 
   const fetchUsers = async () => {
     setLoading(true);
     try {
-      const res = await axios.get('/api/admin/users', {
+      const res = await axios.get('/api/admin/people', {
         headers: getAuthHeader(),
-        params: { search: searchText, role: selectedRole, status: selectedStatus, limit: 100 }
+        params: {
+          search: searchText,
+          category: selectedCategory,
+          role: selectedRole,
+          status: selectedStatus,
+          limit: 150
+        }
       });
       if (res.data?.success && res.data?.data) {
         setUsers(res.data.data || []);
+        if (res.data.counts) {
+          setCategoryCounts(res.data.counts);
+        }
       }
     } catch (err) {
       console.warn('Failed to load users from API:', err.message);
@@ -203,29 +346,45 @@ const UserManagement = () => {
 
   useEffect(() => {
     fetchUsers();
-  }, [searchText, selectedRole, selectedStatus]);
+  }, [searchText, selectedCategory, selectedRole, selectedStatus]);
 
   // Modal Open Handlers
   const handleOpenCreate = () => {
     setEditingUser(null);
     form.resetFields();
+    const catMeta = visibleCategories.find((c) => c.key === selectedCategory) || visibleCategories[0];
+    const defaultRole = catMeta?.defaultRole || 'staff';
     form.setFieldsValue({
-      role: 'staff',
-      status: 'active'
+      role: defaultRole,
+      user_type: selectedCategory !== 'all' && visibleCategories.some((c) => c.key === selectedCategory) ? selectedCategory : defaultRole,
+      gender: 'male',
+      status: 'active',
+      warehouse_ids: []
     });
     setIsModalOpen(true);
   };
 
   const handleOpenEdit = (user) => {
     setEditingUser(user);
+    const assignedWarehouseIds = Array.isArray(user.warehouse_ids)
+      ? user.warehouse_ids.map((id) => Number(id)).filter((n) => Number.isFinite(n) && n > 0)
+      : (Array.isArray(user.warehouses) ? user.warehouses.map((w) => Number(w.id)).filter((n) => Number.isFinite(n) && n > 0) : []);
     form.setFieldsValue({
       username: user.username,
       first_name: user.first_name,
       last_name: user.last_name,
+      name_kh: user.name_kh,
+      gender: user.gender || 'male',
       email: user.email,
       phone: user.phone,
-      role: user.role || 'staff',
-      status: user.status || (user.active ? 'active' : 'inactive')
+      emp_code: user.emp_code,
+      unique_no: user.unique_no,
+      address: user.address,
+      company: user.company,
+      role: user.role || user.user_type || 'staff',
+      user_type: user.user_type || user.people_category || user.role || 'staff',
+      status: user.status || (user.active ? 'active' : 'inactive'),
+      warehouse_ids: assignedWarehouseIds
     });
     setIsModalOpen(true);
   };
@@ -233,21 +392,32 @@ const UserManagement = () => {
   const handleSaveUser = async () => {
     try {
       const values = await form.validateFields();
+      const rolePreset = ROLE_PRESETS.find((r) => r.key === values.role);
+      const payload = {
+        ...values,
+        user_type: values.user_type || rolePreset?.category || values.role || 'staff',
+        warehouse_ids: Array.isArray(values.warehouse_ids) ? values.warehouse_ids : [],
+      };
       if (editingUser) {
-        await axios.put(`/api/admin/users/${editingUser.id}`, values, {
+        await axios.put(`/api/admin/people/${editingUser.id}`, payload, {
           headers: getAuthHeader()
         });
-        message.success(`User @${editingUser.username} updated successfully!`);
+        message.success(`@${editingUser.username} updated successfully in aura_users!`);
       } else {
-        await axios.post('/api/admin/users', values, {
+        const res = await axios.post('/api/admin/people', payload, {
           headers: getAuthHeader()
         });
-        message.success(`Operator @${values.username} created successfully!`);
+        const createdName = res.data?.data?.username || values.username || values.first_name;
+        message.success(`@${createdName} created in aura_users (ready for self-login)!`);
       }
       setIsModalOpen(false);
       fetchUsers();
     } catch (err) {
-      if (err.errorFields) return;
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       message.error(err.response?.data?.message || 'Operation failed');
     }
   };
@@ -281,23 +451,9 @@ const UserManagement = () => {
     }
   };
 
-  // Permission Matrix Handlers
+  // Permission Matrix Handlers (Live per-user aura_user_permissions + current ERP modules)
   const handleOpenMatrix = (user) => {
     setMatrixUser(user);
-    const existing = user.permissions || {};
-    // Ensure all modules exist in structure
-    const full = {};
-    PERMISSION_MODULES.forEach((mod) => {
-      full[mod.key] = {
-        view: Boolean(existing[mod.key]?.view),
-        create: Boolean(existing[mod.key]?.create),
-        edit: Boolean(existing[mod.key]?.edit),
-        delete: Boolean(existing[mod.key]?.delete),
-        approve: Boolean(existing[mod.key]?.approve),
-        export: Boolean(existing[mod.key]?.export)
-      };
-    });
-    setMatrixPermissions(full);
     setIsMatrixOpen(true);
   };
 
@@ -417,10 +573,14 @@ const UserManagement = () => {
                 <Text strong style={{ color: adminTheme.text, fontSize: 13.5 }}>
                   {fullName || record.username}
                 </Text>
+                {record.name_kh && (
+                  <Text style={{ color: adminTheme.subtext, fontSize: 12 }}>({record.name_kh})</Text>
+                )}
                 {isSuper && <CrownOutlined style={{ color: '#7c3aed' }} />}
               </Flex>
               <Text style={{ color: adminTheme.subtext, fontSize: 12, display: 'block' }}>
                 @{record.username} &bull; {record.email}
+                {record.emp_code ? ` · #${record.emp_code}` : ''}
               </Text>
             </div>
           </Space>
@@ -428,33 +588,108 @@ const UserManagement = () => {
       }
     },
     {
-      title: t('role_level', 'Role & Privilege Level'),
+      title: t('role_level', 'People Type & Role'),
       dataIndex: 'role',
       key: 'role',
       render: (roleKey, record) => {
-        const meta = roleMetaMap[roleKey?.toLowerCase()] || { label: roleKey, color: 'blue', badge: `L${record.level || 3}` };
+        const catKey = (record.people_category || record.user_type || roleKey || 'staff').toLowerCase();
+        const meta = roleMetaMap[catKey] || roleMetaMap[roleKey?.toLowerCase()] || { label: roleKey, color: 'blue', badge: `L${record.level || 3}` };
         return (
           <Space orientation="horizontal" size={6} wrap>
             <Tag color={meta.color} style={{ borderRadius: 6, fontWeight: 700, textTransform: 'uppercase', fontSize: 11 }}>
               <SafetyCertificateOutlined style={{ marginRight: 4 }} />
-              {meta.label || roleKey}
+              {meta.badge || catKey.toUpperCase()}
             </Tag>
-            <Tag style={{ borderRadius: 6, fontSize: 10, fontWeight: 700, background: adminTheme.cardMuted }}>
-              {meta.badge}
+            <Tag style={{ borderRadius: 6, fontSize: 10.5, fontWeight: 600, background: adminTheme.cardMuted }}>
+              {record.role_description || record.role}
             </Tag>
+            {record.borrower_id && (
+              <Tag color="orange" style={{ borderRadius: 6, fontSize: 10, fontWeight: 600 }}>
+                KYC #{record.borrower_id}
+              </Tag>
+            )}
           </Space>
         );
       }
     },
     {
-      title: t('contact_phone', 'Contact / Phone'),
+      title: t('contact_phone', 'Contact & ID'),
       dataIndex: 'phone',
       key: 'phone',
-      render: (phone) => (
-        <Text style={{ color: adminTheme.subtext, fontSize: 12.5 }}>
-          {phone || '—'}
-        </Text>
+      render: (phone, record) => (
+        <div>
+          <Text style={{ color: adminTheme.text, fontSize: 12.5, display: 'block' }}>
+            {phone || '—'}
+          </Text>
+          {(record.unique_no || record.address) && (
+            <Text style={{ color: adminTheme.subtext, fontSize: 11 }}>
+              {record.unique_no ? `ID: ${record.unique_no}` : record.address}
+            </Text>
+          )}
+        </div>
       )
+    },
+    {
+      title: t('assigned_warehouses', 'Warehouses Access'),
+      key: 'warehouses',
+      width: 200,
+      render: (_, record) => {
+        const isSuperAdmin =
+          Number(record.level) <= 2 ||
+          Number(record.group_id) === 1 ||
+          Number(record.group_id) === 2 ||
+          ['owner', 'admin'].includes((record.role || '').toLowerCase());
+        if (isSuperAdmin) {
+          return (
+            <Tag icon={<ApartmentOutlined />} color="purple" style={{ borderRadius: 6, fontSize: 11, fontWeight: 600 }}>
+              All Warehouses
+            </Tag>
+          );
+        }
+        const assigned = Array.isArray(record.warehouses) ? record.warehouses : [];
+        if (assigned.length === 0) {
+          return (
+            <Text style={{ color: adminTheme.subtext, fontSize: 11.5 }}>
+              Unassigned
+            </Text>
+          );
+        }
+        return (
+          <Space size={4} wrap>
+            {assigned.slice(0, 3).map((wh) => (
+              <Tag
+                key={wh.id}
+                icon={Number(wh.is_group) === 1 ? <FolderOpenOutlined /> : <DatabaseOutlined />}
+                color={Number(wh.is_group) === 1 ? 'geekblue' : 'cyan'}
+                style={{ borderRadius: 6, fontSize: 11, marginInlineEnd: 0 }}
+              >
+                {wh.code ? `${wh.code}` : wh.name}
+              </Tag>
+            ))}
+            {assigned.length > 3 && (
+              <Tag style={{ borderRadius: 6, fontSize: 11 }}>+{assigned.length - 3}</Tag>
+            )}
+          </Space>
+        );
+      }
+    },
+    {
+      title: t('self_login', 'Self-Login Portal'),
+      key: 'self_login',
+      width: 155,
+      render: (_, record) => {
+        const canAdmin = Number(record.allow_admin_login) === 1;
+        const canWeb = Number(record.allow_web_login) === 1;
+        return (
+          <Tag
+            icon={<LoginOutlined />}
+            color={canAdmin ? 'geekblue' : canWeb ? 'green' : 'default'}
+            style={{ borderRadius: 6, fontSize: 11, fontWeight: 600 }}
+          >
+            {canAdmin ? 'Admin + Web Login' : canWeb ? 'Self-Service Login' : 'Portal Disabled'}
+          </Tag>
+        );
+      }
     },
     {
       title: t('status', 'Status'),
@@ -543,15 +778,15 @@ const UserManagement = () => {
   ];
 
   return (
-    <Space direction="vertical" size={20} style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
       {/* 1. Header Banner */}
       <Flex orientation="horizontal" justify="space-between" align="flex-start" wrap="wrap" gap={12}>
         <div>
           <Title level={3} style={{ margin: 0, color: adminTheme.text, fontWeight: 700 }}>
-            {t('users_access_control', 'User Accounts & Access Control')}
+            {t('people_unified_directory', 'Unified People Directory & Users (aura_users)')}
           </Title>
           <Text style={{ color: adminTheme.subtext, fontSize: 13, marginTop: 4, display: 'block' }}>
-            {t('users_directory_desc', 'Single Source of Truth: aura_users table. All role levels, authentication sessions, and granular module permissions are governed exclusively through this directory.')}
+            {t('users_directory_desc', 'Single Source of Truth: aura_users. Manage Staff, Employees, Loan Officers, Borrowers, Customers, Suppliers, Students, and Parents — all with self-login support.')}
           </Text>
         </div>
 
@@ -572,17 +807,54 @@ const UserManagement = () => {
             onClick={handleOpenCreate}
             style={{ borderRadius: 10, background: '#2563eb', borderColor: '#2563eb', fontWeight: 600 }}
           >
-            {t('add_user', 'Invite User')}
+            {selectedCategory !== 'all'
+              ? `${t('add', 'Add')} ${visibleCategories.find((c) => c.key === selectedCategory)?.label || 'Person'}`
+              : t('add_person_user', 'Add Person / User')}
           </Button>
         </Space>
       </Flex>
 
-      {/* 2. Filter & Stats Bar */}
+      {/* 2. People Category Tabs (Hidden/Shown dynamically via Module Control & stored in aura_users) */}
+      <Card style={{ borderRadius: 16, border: `1px solid ${adminTheme.border}`, background: adminTheme.card }} styles={{ body: { padding: '10px 18px 0 18px' } }}>
+        <Tabs
+          activeKey={selectedCategory}
+          onChange={(key) => {
+            setSelectedCategory(key);
+            setSelectedRole('all');
+          }}
+          items={visibleCategories.map((cat) => {
+            const countVal = categoryCounts[cat.key] ?? 0;
+            return {
+              key: cat.key,
+              label: (
+                <Space size={6}>
+                  <span style={{ fontWeight: selectedCategory === cat.key ? 700 : 500 }}>
+                    {cat.label}
+                  </span>
+                  <Badge
+                    count={countVal}
+                    showZero
+                    overflowCount={999}
+                    style={{
+                      backgroundColor: selectedCategory === cat.key ? '#2563eb' : '#10b98122',
+                      color: selectedCategory === cat.key ? '#fff' : '#059669',
+                      boxShadow: 'none',
+                      fontWeight: 700,
+                    }}
+                  />
+                </Space>
+              ),
+            };
+          })}
+        />
+      </Card>
+
+      {/* 3. Filter & Stats Bar */}
       <Card style={{ borderRadius: 16, border: `1px solid ${adminTheme.border}`, background: adminTheme.card }} styles={{ body: { padding: '16px 20px' } }}>
         <Row gutter={[16, 16]} align="middle">
           <Col xs={24} md={10}>
             <Input
-              placeholder={t('search_users_placeholder', 'Search by username, full name, email, or phone...')}
+              placeholder={t('search_users_placeholder', 'Search by username, name, Khmer name, phone, code, or ID...')}
               prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
               allowClear
               value={searchText}
@@ -596,11 +868,11 @@ const UserManagement = () => {
               <Select
                 value={selectedRole}
                 onChange={setSelectedRole}
-                style={{ width: 170 }}
+                style={{ width: 190 }}
                 placeholder={t('filter_role', 'Filter Role')}
               >
-                <Option value="all">{t('all_roles', 'All Roles')} ({ROLE_PRESETS.length})</Option>
-                {ROLE_PRESETS.map((r) => (
+                <Option value="all">{t('all_roles', 'All Roles')} ({visibleRolePresets.length})</Option>
+                {visibleRolePresets.map((r) => (
                   <Option key={r.key} value={r.key}>
                     {t(r.key, r.label)} ({r.badge})
                   </Option>
@@ -622,87 +894,85 @@ const UserManagement = () => {
 
           <Col xs={24} md={6} style={{ textAlign: 'right' }}>
             <Text style={{ color: adminTheme.subtext, fontSize: 12.5 }}>
-              <strong>{users.length}</strong> {t('operator_accounts_found', 'operator accounts found')}
+              <strong>{users.length}</strong> {t('people_records_found', 'records in aura_users')}
             </Text>
           </Col>
         </Row>
       </Card>
 
-      {/* 3. Main Users Data Table */}
+      {/* 4. Main People Data Table */}
       <Card style={{ borderRadius: 16, border: `1px solid ${adminTheme.border}`, background: adminTheme.card }} styles={{ body: { padding: 0 } }}>
+        <div style={{ padding: userSelection.selectedCount > 0 || users.length > 0 ? '12px 16px 0' : 0 }}>
+          <ListBulkActionsBar
+            selectedCount={userSelection.selectedCount}
+            totalCount={users.length}
+            itemLabel={t('users', 'people records')}
+            onExportSelected={() => userSelection.exportSelected({ columns, fileName: 'aura_people_users' })}
+            onBulkDelete={() =>
+              userSelection.runBulkDelete(
+                (id) => axios.delete(`/api/admin/users/${id}`, { headers: getAuthHeader() }),
+                { onRefresh: fetchUsers, entityLabel: 'user' }
+              )
+            }
+            bulkDeleting={userSelection.bulkDeleting}
+            onClear={userSelection.clearSelection}
+          />
+        </div>
         <Table
           columns={columns}
           dataSource={users}
           rowKey="id"
+          rowSelection={userSelection.rowSelection}
           loading={loading}
-          pagination={{ pageSize: 12, showSizeChanger: true }}
+          pagination={{ pageSize: 15, showSizeChanger: true }}
           size="middle"
-          scroll={{ x: 800 }}
+          scroll={{ x: 960 }}
         />
       </Card>
 
-      {/* 4. User Create / Edit Modal */}
+      {/* 5. Unified Person Create / Edit Modal */}
       <Modal
+        width={680}
         title={
           <Flex orientation="horizontal" align="center" gap={8}>
             <UserOutlined style={{ color: '#2563eb' }} />
-            <span>{editingUser ? `${t('edit_account', 'Edit Account')}: @${editingUser.username}` : t('invite_new_operator', 'Invite New Operator Account')}</span>
+            <span>{editingUser ? `${t('edit_account', 'Edit Account')}: @${editingUser.username}` : t('create_person_account', 'Register Person & Login Account (aura_users)')}</span>
           </Flex>
         }
         open={isModalOpen}
         onOk={handleSaveUser}
         onCancel={() => setIsModalOpen(false)}
-        okText={editingUser ? t('save_changes', 'Save Changes') : t('create_user', 'Create User')}
+        okText={editingUser ? t('save_changes', 'Save Changes') : t('create_user', 'Create Person')}
         cancelText={t('cancel', 'Cancel')}
         destroyOnHidden
       >
         <Form form={form} layout="vertical" style={{ marginTop: 14 }}>
-          <Row gutter={12}>
-            <Col span={12}>
-              <Form.Item
-                name="username"
-                label={t('username', 'Username')}
-                rules={[{ required: true, message: t('please_enter_username', 'Please enter username') }]}
-              >
-                <Input placeholder="e.g. john.doe" disabled={Boolean(editingUser)} />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item
-                name="email"
-                label={t('email_address', 'Email Address')}
-                rules={[
-                  { required: true, message: t('please_enter_email', 'Please enter email') },
-                  { type: 'email', message: t('valid_email_required', 'Valid email required') }
-                ]}
-              >
-                <Input placeholder="john@aurasupply.biz" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Row gutter={12}>
-            <Col span={12}>
-              <Form.Item name="first_name" label={t('first_name', 'First Name')}>
-                <Input placeholder={t('first_name', 'First Name')} />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="last_name" label={t('last_name', 'Last Name')}>
-                <Input placeholder={t('last_name', 'Last Name')} />
-              </Form.Item>
-            </Col>
-          </Row>
-
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 14, borderRadius: 10 }}
+            message="Unified aura_users Storage & Self-Login"
+            description="Every Staff, Employee, Officer, Borrower, Customer, Supplier, Student, and Parent is saved in aura_users and can sign in immediately when Active."
+          />
           <Row gutter={12}>
             <Col span={12}>
               <Form.Item
                 name="role"
-                label={t('role_privilege_preset', 'Role & Privilege Preset')}
+                label={t('role_privilege_preset', 'People Role / Group')}
                 rules={[{ required: true, message: t('please_select_role', 'Please select role') }]}
               >
-                <Select placeholder={t('select_role_preset', 'Select role preset')}>
-                  {ROLE_PRESETS.map((r) => (
+                <Select
+                  showSearch
+                  optionFilterProp="children"
+                  placeholder={t('select_role_preset', 'Select role preset')}
+                  onChange={(val) => {
+                    const preset = ROLE_PRESETS.find((r) => r.key === val);
+                    if (preset?.category) {
+                      form.setFieldValue('user_type', preset.category);
+                    }
+                  }}
+                >
+                  {ROLE_PRESETS.filter((r) => visibleRolePresets.some((vr) => vr.key === r.key) || editingUser?.role === r.key).map((r) => (
                     <Option key={r.key} value={r.key}>
                       {t(r.key, r.label)} ({r.badge})
                     </Option>
@@ -711,8 +981,94 @@ const UserManagement = () => {
               </Form.Item>
             </Col>
             <Col span={12}>
+              <Form.Item name="user_type" label={t('people_category', 'People Category (user_type)')}>
+                <Select>
+                  {visibleCategories.filter((c) => c.key !== 'all').map((c) => (
+                    <Option key={c.key} value={c.key}>{c.label}</Option>
+                  ))}
+                  {editingUser?.user_type && !visibleCategories.some((c) => c.key === editingUser.user_type) && (
+                    <Option key={editingUser.user_type} value={editingUser.user_type}>
+                      {editingUser.user_type}
+                    </Option>
+                  )}
+                </Select>
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={12}>
+            <Col span={8}>
+              <Form.Item name="first_name" label={t('first_name', 'First Name')} rules={[{ required: true, message: 'First name required' }]}>
+                <Input placeholder={t('first_name', 'First Name')} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="last_name" label={t('last_name', 'Last Name')}>
+                <Input placeholder={t('last_name', 'Last Name')} />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="name_kh" label={t('khmer_name', 'Khmer Name')}>
+                <Input placeholder="ឈ្មោះជាភាសាខ្មែរ" />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={12}>
+            <Col span={8}>
               <Form.Item name="phone" label={t('phone_number', 'Phone Number')}>
                 <Input placeholder="e.g. 012 345 678" />
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="gender" label={t('gender', 'Gender')}>
+                <Select>
+                  <Option value="male">Male</Option>
+                  <Option value="female">Female</Option>
+                  <Option value="other">Other</Option>
+                </Select>
+              </Form.Item>
+            </Col>
+            <Col span={8}>
+              <Form.Item name="emp_code" label={t('code_id', 'Code / Staff / Borrower ID')}>
+                <Input placeholder="e.g. BRW-001 or EMP-01" />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item name="unique_no" label={t('national_id', 'National ID / Passport')}>
+                <Input placeholder="ID Card / Passport No" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="address" label={t('address', 'Address')}>
+                <Input placeholder="Street / Village / City" />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Divider orientation="left" style={{ margin: '6px 0 12px', fontSize: 12 }}>
+            Self-Login Credentials (aura_users)
+          </Divider>
+
+          <Row gutter={12}>
+            <Col span={12}>
+              <Form.Item
+                name="username"
+                label={t('username', 'Username')}
+              >
+                <Input placeholder="Auto-generated from phone/code if blank" disabled={Boolean(editingUser)} />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item
+                name="email"
+                label={t('email_address', 'Email Address')}
+                rules={[{ type: 'email', message: t('valid_email_required', 'Valid email required') }]}
+              >
+                <Input placeholder="Optional — @aura.local fallback if blank" />
               </Form.Item>
             </Col>
           </Row>
@@ -720,36 +1076,64 @@ const UserManagement = () => {
           <Row gutter={12}>
             <Col span={12}>
               <Form.Item
+                name="password"
+                label={editingUser ? t('reset_password_optional', 'Reset Password (optional)') : t('account_password', 'Self-Login Password')}
+              >
+                <Input.Password placeholder={editingUser ? 'Leave blank to keep existing' : 'Default Aura@123 if blank'} prefix={<KeyOutlined />} />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item
                 name="status"
                 label={t('account_status', 'Account Status')}
                 rules={[{ required: true }]}
               >
                 <Select>
-                  <Option value="active">{t('active', 'Active')}</Option>
+                  <Option value="active">{t('active', 'Active (Can Login)')}</Option>
                   <Option value="inactive">{t('inactive', 'Suspended')}</Option>
                 </Select>
               </Form.Item>
             </Col>
-            <Col span={12}>
-              <Form.Item
-                name="password"
-                label={editingUser ? t('reset_password_optional', 'Reset Password (optional)') : t('account_password', 'Account Password')}
-                rules={editingUser ? [] : [{ required: true, message: t('password_is_required', 'Password is required') }]}
-              >
-                <Input.Password placeholder={t('at_least_6_chars', 'At least 6 characters')} prefix={<KeyOutlined />} />
-              </Form.Item>
-            </Col>
           </Row>
+
+          <Divider orientation="left" style={{ margin: '6px 0 12px', fontSize: 12 }}>
+            <ApartmentOutlined style={{ marginRight: 6, color: '#2563eb' }} />
+            Warehouse Access Scope (Groups &amp; Sub-Warehouses)
+          </Divider>
+
+          <Form.Item
+            name="warehouse_ids"
+            label={t('assigned_warehouses_label', 'Assigned Warehouses / Warehouse Groups')}
+            extra="Assigning a Warehouse Group automatically grants access to all Sub-Warehouses inside it. Owner/Admin roles always have access to all warehouses."
+          >
+            <Select
+              mode="multiple"
+              allowClear
+              showSearch
+              optionFilterProp="label"
+              placeholder="Select one or more Warehouse Groups or Sub-Warehouses..."
+              options={availableWarehouses.map((wh) => {
+                const isGroup = Number(wh.is_group) === 1;
+                const parentLabel = wh.parent_name ? ` — under ${wh.parent_name}` : '';
+                return {
+                  value: Number(wh.id),
+                  label: `${isGroup ? '[GROUP]' : '[Sub-WH]'} ${wh.code ? `${wh.code} · ` : ''}${wh.name}${parentLabel}`,
+                };
+              })}
+            />
+          </Form.Item>
         </Form>
       </Modal>
 
-      {/* 5. Permission Matrix Modal (Module x View/Create/Edit/Delete/Approve/Export) */}
+      {/* 5. Live Per-User Permission Matrix Modal (All Current ERP Modules + POS/Cashier Granular Controls) */}
       <Modal
         title={
-          <Flex orientation="horizontal" justify="space-between" align="center" style={{ width: '100%', paddingRight: 24 }}>
+          <Flex orientation="horizontal" justify="space-between" align="center" style={{ width: '100%', paddingRight: 28 }}>
             <Flex orientation="horizontal" align="center" gap={8}>
               <SafetyCertificateOutlined style={{ color: '#7c3aed', fontSize: 18 }} />
-              <span>Permission Matrix: @{matrixUser?.username} ({matrixUser?.role})</span>
+              <span>
+                Per-User Permission Matrix (កំណត់សិទ្ធិតាម User): @{matrixUser?.username} ({matrixUser?.role})
+              </span>
             </Flex>
             <Tag color="purple" style={{ borderRadius: 6, fontWeight: 700 }}>
               LEVEL {matrixUser?.level || 3}
@@ -757,96 +1141,22 @@ const UserManagement = () => {
           </Flex>
         }
         open={isMatrixOpen}
-        onOk={handleSaveMatrix}
-        confirmLoading={savingMatrix}
         onCancel={() => setIsMatrixOpen(false)}
-        width={860}
-        okText="Save Permissions"
+        footer={null}
+        width={1080}
+        styles={{ body: { maxHeight: '78vh', overflowY: 'auto', paddingTop: 12 } }}
         destroyOnHidden
       >
-        <Space direction="vertical" size={14} style={{ width: '100%', marginTop: 12 }}>
-          {/* Preset Buttons Bar */}
-          <Flex orientation="horizontal" justify="space-between" align="center" wrap="wrap" gap={8} style={{ background: adminTheme.cardMuted, padding: '10px 14px', borderRadius: 10 }}>
-            <div>
-              <Text strong style={{ fontSize: 12, marginRight: 8, color: adminTheme.text }}>
-                Quick Presets:
-              </Text>
-              {['admin', 'manager', 'salesman', 'stock', 'account', 'buyer', 'supplier'].map((role) => (
-                <Button
-                  key={role}
-                  size="small"
-                  onClick={() => handleApplyPreset(role)}
-                  style={{ marginRight: 4, borderRadius: 6, fontSize: 11.5 }}
-                >
-                  {role}
-                </Button>
-              ))}
-            </div>
-
-            <Space orientation="horizontal" size={6}>
-              <Button size="small" icon={<CheckSquareOutlined />} onClick={() => handleSelectAllPermissions(true)}>
-                Check All
-              </Button>
-              <Button size="small" icon={<BorderOutlined />} onClick={() => handleSelectAllPermissions(false)}>
-                Clear All
-              </Button>
-            </Space>
-          </Flex>
-
-          {/* Matrix Grid */}
-          <div style={{ maxHeight: 420, overflowY: 'auto', border: `1px solid ${adminTheme.border}`, borderRadius: 10 }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 12.5 }}>
-              <thead>
-                <tr style={{ background: adminTheme.cardMuted, borderBottom: `1px solid ${adminTheme.border}` }}>
-                  <th style={{ padding: '10px 14px', fontWeight: 600 }}>ERP Module</th>
-                  {PERMISSION_ACTIONS.map((act) => (
-                    <th key={act.key} style={{ padding: '10px 8px', textAlign: 'center', fontWeight: 600 }}>
-                      {act.label}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {PERMISSION_MODULES.map((mod, idx) => {
-                  const modPerms = matrixPermissions[mod.key] || {};
-                  return (
-                    <tr
-                      key={mod.key}
-                      style={{
-                        borderBottom: `1px solid ${adminTheme.border}`,
-                        background: idx % 2 === 0 ? 'transparent' : adminTheme.cardMuted
-                      }}
-                    >
-                      <td style={{ padding: '8px 14px' }}>
-                        <Text strong style={{ color: adminTheme.text, display: 'block', fontSize: 12.5 }}>
-                          {mod.label}
-                        </Text>
-                        <Text style={{ color: adminTheme.subtext, fontSize: 11 }}>
-                          {mod.description}
-                        </Text>
-                      </td>
-                      {PERMISSION_ACTIONS.map((act) => (
-                        <td key={act.key} style={{ padding: '8px', textAlign: 'center' }}>
-                          <Checkbox
-                            checked={Boolean(modPerms[act.key])}
-                            onChange={(e) => handleTogglePermission(mod.key, act.key, e.target.checked)}
-                          />
-                        </td>
-                      ))}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          <Alert
-            type="info"
-            showIcon
-            message="Granular Access Enforcement"
-            description="Permissions are saved directly into the user record in JSON format and verified on every server API request via the permission middleware."
+        {matrixUser?.id && (
+          <UserPermissionMatrixEditor
+            userId={matrixUser.id}
+            compact
+            onSaved={() => {
+              fetchUsers();
+            }}
+            onCancel={() => setIsMatrixOpen(false)}
           />
-        </Space>
+        )}
       </Modal>
 
       {/* 6. User Activity History Drawer */}

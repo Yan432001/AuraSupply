@@ -46,8 +46,22 @@ export function normalizeTaobaoProduct(rawProduct) {
 
   const id = rawProduct.id || 'prod-item-1';
   const name = rawProduct.name || rawProduct.title || 'Specialty Artisan Item';
-  const price = Number(rawProduct.price || 9.99);
-  const originalPrice = Number(rawProduct.originalPrice || (price * 1.25).toFixed(2));
+
+  // Promotion timeline evaluation
+  const promoPrice = Number(rawProduct.promo_price || 0);
+  const regularPrice = Number(rawProduct.regular_price || rawProduct.price || 9.99);
+  const today = new Date().toISOString().slice(0, 10);
+  const startDate = rawProduct.start_date ? String(rawProduct.start_date).slice(0, 10) : null;
+  const endDate = rawProduct.end_date ? String(rawProduct.end_date).slice(0, 10) : null;
+
+  const isPromoEnabled = Boolean(rawProduct.promotion) && promoPrice > 0;
+  const isDateValid = (!startDate || today >= startDate) && (!endDate || today <= endDate);
+  const isPromoActive = Boolean(rawProduct.isPromoActive ?? (isPromoEnabled && isDateValid));
+
+  const price = isPromoActive ? promoPrice : regularPrice;
+  const originalPrice = isPromoActive
+    ? regularPrice
+    : Number(rawProduct.originalPrice || (price * 1.25).toFixed(2));
   const discountPercent = Math.max(5, Math.round(((originalPrice - price) / originalPrice) * 100));
 
   const category = (rawProduct.category || '').toLowerCase();
@@ -68,105 +82,108 @@ export function normalizeTaobaoProduct(rawProduct) {
   // Optional video preview URL
   const videoUrl = rawProduct.video || null;
 
-  // 2. Product Category Specific Variants (SKU structure)
-  const isFoodDrink = category.includes('coffee') || category.includes('bakery') || category.includes('dining') || rawProduct.biller_id || rawProduct.category_id;
-  const isFashion = category.includes('fashion') || category.includes('apparel');
-  const isTech = category.includes('smartphones') || category.includes('computers') || category.includes('equipment');
+  // 2. Real Multi-Unit Packaging Variants (AURA_v1 Multi-Unit Control)
+  const rawUnits = (Array.isArray(rawProduct.unit_prices) && rawProduct.unit_prices.length > 0)
+    ? rawProduct.unit_prices
+    : (Array.isArray(rawProduct.units) && rawProduct.units.length > 0)
+    ? rawProduct.units
+    : [];
 
   let variantGroups = [];
 
-  if (isFoodDrink) {
-    variantGroups = [
-      {
-        name: 'Size / Portion',
-        options: [
-          { name: 'Regular (12oz)', priceDelta: 0, inStock: true },
-          { name: 'Large (16oz)', priceDelta: 0.75, inStock: true },
-          { name: 'Pitcher / Sharing', priceDelta: 3.50, inStock: false },
-        ],
-      },
-      {
-        name: 'Artisan Milk',
-        options: [
-          { name: 'Fresh Cow Milk', priceDelta: 0, inStock: true },
-          { name: 'Oat Milk (+0.60)', priceDelta: 0.60, inStock: true },
-          { name: 'Almond Milk (+0.60)', priceDelta: 0.60, inStock: true },
-          { name: 'Soy Milk', priceDelta: 0.50, inStock: true },
-        ],
-      },
-      {
-        name: 'Ice & Temperature',
-        options: [
-          { name: 'Normal Ice', priceDelta: 0, inStock: true },
-          { name: 'Less Ice', priceDelta: 0, inStock: true },
-          { name: 'Hot (Steamed)', priceDelta: 0, inStock: true },
-        ],
-      },
-    ];
-  } else if (isFashion) {
-    variantGroups = [
-      {
-        name: 'Color Selection',
-        options: [
-          { name: 'Obsidian Black', priceDelta: 0, inStock: true, image: images[0] },
-          { name: 'Titanium Slate', priceDelta: 0, inStock: true, image: images[1] || images[0] },
-          { name: 'Warm Cream', priceDelta: 0, inStock: true, image: images[2] || images[0] },
-          { name: 'Vintage Indigo', priceDelta: 5.0, inStock: false },
-        ],
-      },
-      {
-        name: 'Size',
-        options: [
-          { name: 'S (38)', priceDelta: 0, inStock: true },
-          { name: 'M (40)', priceDelta: 0, inStock: true },
-          { name: 'L (42)', priceDelta: 0, inStock: true },
-          { name: 'XL (44)', priceDelta: 0, inStock: true },
-          { name: 'XXL (46)', priceDelta: 2.0, inStock: false },
-        ],
-      },
-    ];
-  } else if (isTech) {
-    variantGroups = [
-      {
-        name: 'Storage & Configuration',
-        options: [
-          { name: '256GB Standard', priceDelta: 0, inStock: true },
-          { name: '512GB High Speed', priceDelta: 150, inStock: true },
-          { name: '1TB Pro Max Edition', priceDelta: 320, inStock: true },
-          { name: '2TB Studio Liquid', priceDelta: 600, inStock: false },
-        ],
-      },
-      {
-        name: 'Color Finish',
-        options: [
-          { name: 'Desert Titanium', priceDelta: 0, inStock: true, image: images[0] },
-          { name: 'Natural Titanium', priceDelta: 0, inStock: true, image: images[1] || images[0] },
-          { name: 'Black Titanium', priceDelta: 0, inStock: true, image: images[2] || images[0] },
-        ],
-      },
-    ];
-  } else {
-    variantGroups = [
-      {
-        name: 'Option Type',
-        options: [
-          { name: 'Standard Edition', priceDelta: 0, inStock: true },
-          { name: 'Premium Bundle (+Gift)', priceDelta: 4.50, inStock: true },
-          { name: 'Limited Collector Edition', priceDelta: 12.00, inStock: false },
-        ],
-      },
-    ];
+  // Group 1: Unit / Packaging (ខ្នាតទំនិញ) with real prices from AURA_v1 Multi-Unit
+  if (rawUnits.length > 0) {
+    variantGroups.push({
+      name: 'Unit / Packaging (ខ្នាតទំនិញ)',
+      isUnitGroup: true,
+      options: rawUnits.map((u, idx) => {
+        const uPrice = parseFloat(u.price !== undefined ? u.price : u.unit_price) || price;
+        const uName = u.name || u.unit_name || u.code || `Unit ${idx + 1}`;
+        return {
+          id: u.id || u.unit_id || idx,
+          unit_id: u.unit_id || u.id || idx,
+          name: `${uName} ($${uPrice.toFixed(2)})`,
+          displayName: uName,
+          price: uPrice,
+          priceDelta: uPrice - price,
+          inStock: true,
+          unit_qty: u.unit_qty || 1,
+          product_code: u.product_code || '',
+          rawUnit: u,
+        };
+      }),
+    });
+  }
+
+  // Group 2: Real Product Variants (if defined in catalog)
+  if (Array.isArray(rawProduct.variants) && rawProduct.variants.length > 0) {
+    variantGroups.push({
+      name: 'Variant Options (ជម្រើស)',
+      options: rawProduct.variants.map((v, vIdx) => {
+        const vPrice = parseFloat(v.price) > 0 ? parseFloat(v.price) : price;
+        return {
+          id: v.id || vIdx,
+          name: v.name || v.sku || `Option ${vIdx + 1}`,
+          displayName: v.name || v.sku || `Option ${vIdx + 1}`,
+          price: vPrice,
+          priceDelta: parseFloat(v.price) > 0 ? parseFloat(v.price) - price : 0,
+          inStock: (parseFloat(v.quantity) || 0) > 0 || rawProduct.inStock !== false,
+          sku: v.sku,
+          barcode: v.barcode,
+          rawVariant: v,
+        };
+      }),
+    });
+  }
+
+  // Group 3: Category-specific fallback only if NO catalog units or variants exist
+  if (variantGroups.length === 0) {
+    const catLower = (category || '').toLowerCase();
+    const isSpecialtyDrink = catLower.includes('coffee') || catLower.includes('cafe') || catLower.includes('latte') || catLower.includes('tea bar');
+    const isFashion = catLower.includes('apparel') || catLower.includes('clothing') || catLower.includes('t-shirt');
+
+    if (isSpecialtyDrink) {
+      variantGroups = [
+        {
+          name: 'Size / Portion',
+          options: [
+            { name: 'Regular (12oz)', priceDelta: 0, inStock: true },
+            { name: 'Large (16oz)', priceDelta: 0.75, inStock: true },
+          ],
+        },
+        {
+          name: 'Ice & Temperature',
+          options: [
+            { name: 'Normal Ice', priceDelta: 0, inStock: true },
+            { name: 'Less Ice', priceDelta: 0, inStock: true },
+            { name: 'Hot (Steamed)', priceDelta: 0, inStock: true },
+          ],
+        },
+      ];
+    } else if (isFashion) {
+      variantGroups = [
+        {
+          name: 'Size',
+          options: [
+            { name: 'S', priceDelta: 0, inStock: true },
+            { name: 'M', priceDelta: 0, inStock: true },
+            { name: 'L', priceDelta: 0, inStock: true },
+            { name: 'XL', priceDelta: 0, inStock: true },
+          ],
+        },
+      ];
+    }
   }
 
   // 3. Specifications Table Key-Values
   const specifications = [
-    { label: 'Brand / Roaster', value: rawProduct.seller || rawProduct.brand || 'Aura Specialty Official' },
-    { label: 'Product Code', value: rawProduct.code || `SKU-${id.replace('prod-', '').toUpperCase()}` },
-    { label: 'Category', value: rawProduct.category || 'Specialty & Lifestyle' },
-    { label: 'Origin', value: isFoodDrink ? 'Highland Estate (1,600m ASL)' : isFashion ? 'Okayama, Japan' : 'Cupertino / Global' },
-    { label: 'Net Content / Weight', value: isFoodDrink ? '350ml / 12 fl oz' : isFashion ? '320 GSM Heavyweight' : '221 grams' },
-    { label: 'Certification', value: 'ISO 22000 & Organic Certified' },
-    { label: 'Shelf Life / Warranty', value: isFoodDrink ? 'Consume fresh within 2 hours' : '12 Months Official Brand Warranty' },
+    { label: 'Brand / Supplier', value: rawProduct.seller || rawProduct.brand || 'Aura Partner' },
+    { label: 'Product Code / Barcode', value: rawProduct.code || rawProduct.barcode || `SKU-${id.replace('prod-', '').toUpperCase()}` },
+    { label: 'Category', value: rawProduct.category || 'General Wholesale' },
+    { label: 'Base Unit', value: rawProduct.unit || rawProduct.unit_name || 'Piece' },
+    { label: 'Origin', value: 'Cambodia / Regional Supply' },
+    { label: 'Quality & Assurance', value: '100% Verified Quality Checked' },
+    { label: 'Warranty & Returns', value: '7-Day Return / Authentic Guarantee' },
   ];
 
   // 4. Shop info
@@ -190,8 +207,14 @@ export function normalizeTaobaoProduct(rawProduct) {
     id,
     name,
     price,
+    regularPrice,
+    promoPrice,
     originalPrice,
     discountPercent,
+    promotion: rawProduct.promotion,
+    isPromoActive,
+    startDate,
+    endDate,
     images,
     videoUrl,
     description: rawDesc,
@@ -219,6 +242,8 @@ export default function TaobaoProductDetail({
   onAddToCart,
   onBuyNow,
   isModal = false,
+  isInModalContainer = false,
+  forceLightMode = false,
   triggerHaptic,
 }) {
   const navigate = useNavigate();
@@ -226,6 +251,28 @@ export default function TaobaoProductDetail({
   const { tg } = useTelegram();
   const { wishlist, toggleWishlist } = useWishlist();
   const { totalItems = 0 } = useCart();
+
+  // Enforce clean website default light theme: Always light mode unless explicitly in standalone Telegram Mini App dark mode
+  const isTmaRoute = typeof window !== 'undefined' && (
+    window.location.pathname.startsWith('/tg') ||
+    window.location.pathname.startsWith('/tma')
+  );
+  const isLight = forceLightMode || isInModalContainer || !isTmaRoute || tg?.colorScheme !== 'dark';
+
+  const lightVariables = isLight
+    ? {
+        '--tg-theme-bg-color': '#ffffff',
+        '--tg-theme-section-bg-color': '#ffffff',
+        '--tg-theme-secondary-bg-color': '#f8fafc',
+        '--tg-theme-header-bg-color': '#ffffff',
+        '--tg-theme-text-color': '#0f172a',
+        '--tg-theme-hint-color': '#64748b',
+        '--tg-theme-button-color': '#2F6FED',
+        '--tg-theme-button-text-color': '#ffffff',
+        '--tg-theme-subtitle-text-color': '#94a3b8',
+        '--tg-theme-destructive-text-color': '#ef4444',
+      }
+    : {};
 
   // Normalized product
   const product = useMemo(() => normalizeTaobaoProduct(initialProduct), [initialProduct]);
@@ -308,16 +355,25 @@ export default function TaobaoProductDetail({
     return false;
   });
 
-  // Calculate dynamic price based on selected SKU options
+  const selectedUnitOption = useMemo(() => {
+    const unitGroup = product.variantGroups.find((g) => g.isUnitGroup);
+    if (!unitGroup) return null;
+    const selectedName = selectedVariants[unitGroup.name];
+    return unitGroup.options.find((o) => o.name === selectedName) || unitGroup.options[0];
+  }, [product.variantGroups, selectedVariants]);
+
+  // Calculate dynamic price based on selected Multi-Unit & SKU options
   const dynamicPrice = useMemo(() => {
+    let base = selectedUnitOption ? Number(selectedUnitOption.price) : Number(product.price);
     let delta = 0;
     product.variantGroups.forEach((grp) => {
+      if (grp.isUnitGroup) return; // Unit price already included in base
       const selectedName = selectedVariants[grp.name];
       const opt = grp.options.find((o) => o.name === selectedName);
       if (opt && opt.priceDelta) delta += Number(opt.priceDelta);
     });
-    return Number((product.price + delta).toFixed(2));
-  }, [product.price, product.variantGroups, selectedVariants]);
+    return Number((base + delta).toFixed(2));
+  }, [product.price, product.variantGroups, selectedVariants, selectedUnitOption]);
 
   // Dynamic preview image if variant has image attached
   const currentPreviewImage = useMemo(() => {
@@ -377,6 +433,11 @@ export default function TaobaoProductDetail({
       price: dynamicPrice,
       quantity,
       selectedVariants,
+      selectedUnit: selectedUnitOption?.rawUnit || null,
+      unit_id: selectedUnitOption?.unit_id || product.unit_id || product.unit || 1,
+      unit_name: selectedUnitOption?.displayName || product.unit_name || product.unit || 'Unit',
+      unit_code: selectedUnitOption?.rawUnit?.code || product.unit_code || 'pcs',
+      product_code: selectedUnitOption?.product_code || product.code || '',
       image: currentPreviewImage,
       subtotal: Number((dynamicPrice * quantity).toFixed(2)),
     };
@@ -405,17 +466,24 @@ export default function TaobaoProductDetail({
   return (
     <div
       style={{
-        background: 'var(--tg-theme-bg-color, #ffffff)',
-        color: 'var(--tg-theme-text-color, #0f172a)',
+        background: isLight ? '#ffffff' : 'var(--tg-theme-bg-color, #ffffff)',
+        color: isLight ? '#0f172a' : 'var(--tg-theme-text-color, #0f172a)',
+        ...lightVariables,
       }}
-      className={`w-full min-h-screen flex flex-col font-sans relative pb-20 selection:bg-[var(--tg-theme-button-color,#2F6FED)] selection:text-white ${
+      className={`w-full ${isInModalContainer ? 'min-h-0' : 'min-h-screen'} flex flex-col font-sans relative pb-20 selection:bg-[var(--tg-theme-button-color,#2F6FED)] selection:text-white ${
         isModal ? 'max-w-[430px] mx-auto' : 'w-full'
       }`}
     >
       {/* ======================================================== */}
       {/* 1. TOP FLOATING NAVIGATION BAR (Desktop & Mobile Header) */}
       {/* ======================================================== */}
-      <header className="sticky top-0 z-40 px-3 py-2 flex items-center justify-between bg-[var(--tg-theme-bg-color,#ffffff)]/90 backdrop-blur-md border-b border-[var(--tg-theme-secondary-bg-color,#e2e8f0)]/70">
+      <header
+        className={`sticky top-0 z-40 px-3.5 py-2.5 flex items-center justify-between ${
+          isLight
+            ? 'bg-white/95 border-b border-slate-200 text-slate-800'
+            : 'bg-[var(--tg-theme-bg-color,#ffffff)]/90 border-b border-[var(--tg-theme-secondary-bg-color,#e2e8f0)]/70'
+        } backdrop-blur-md`}
+      >
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -425,11 +493,15 @@ export default function TaobaoProductDetail({
               else navigate(-1);
             }}
             aria-label="Back"
-            className="w-9 h-9 min-w-[36px] min-h-[36px] rounded-full bg-[var(--tg-theme-secondary-bg-color,#f1f5f9)] hover:opacity-90 flex items-center justify-center text-[var(--tg-theme-text-color,#0f172a)] transition active:scale-95 cursor-pointer border border-[var(--tg-theme-secondary-bg-color,#e2e8f0)]"
+            className={`w-9 h-9 min-w-[36px] min-h-[36px] rounded-full ${
+              isLight
+                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
+                : 'bg-[var(--tg-theme-secondary-bg-color,#f1f5f9)] text-[var(--tg-theme-text-color,#0f172a)] border border-[var(--tg-theme-secondary-bg-color,#e2e8f0)]'
+            } flex items-center justify-center transition active:scale-95 cursor-pointer`}
           >
-            {isModal ? <CloseOutlined style={{ fontSize: 13 }} /> : <ArrowLeftOutlined style={{ fontSize: 13 }} />}
+            {isModal || isInModalContainer ? <CloseOutlined style={{ fontSize: 13 }} /> : <ArrowLeftOutlined style={{ fontSize: 13 }} />}
           </button>
-          <span className="text-[13px] font-bold text-[var(--tg-theme-text-color,#0f172a)] truncate max-w-[200px] xs:max-w-[260px]">
+          <span className={`text-[13px] font-bold ${isLight ? 'text-slate-800' : 'text-[var(--tg-theme-text-color,#0f172a)]'} truncate max-w-[200px] xs:max-w-[260px]`}>
             {product.name}
           </span>
         </div>
@@ -440,7 +512,11 @@ export default function TaobaoProductDetail({
             type="button"
             onClick={handleShare}
             aria-label="Share product"
-            className="w-9 h-9 min-w-[36px] min-h-[36px] rounded-full bg-[var(--tg-theme-secondary-bg-color,#f1f5f9)] hover:opacity-90 flex items-center justify-center text-[var(--tg-theme-text-color,#0f172a)] transition active:scale-95 cursor-pointer border border-[var(--tg-theme-secondary-bg-color,#e2e8f0)]"
+            className={`w-9 h-9 min-w-[36px] min-h-[36px] rounded-full ${
+              isLight
+                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
+                : 'bg-[var(--tg-theme-secondary-bg-color,#f1f5f9)] text-[var(--tg-theme-text-color,#0f172a)] border border-[var(--tg-theme-secondary-bg-color,#e2e8f0)]'
+            } flex items-center justify-center transition active:scale-95 cursor-pointer`}
             title="Share Product"
           >
             <ShareAltOutlined style={{ fontSize: 13 }} />
@@ -454,7 +530,11 @@ export default function TaobaoProductDetail({
               navigate('/cart');
             }}
             aria-label="View Cart"
-            className="w-9 h-9 min-w-[36px] min-h-[36px] rounded-full bg-[var(--tg-theme-secondary-bg-color,#f1f5f9)] hover:opacity-90 flex items-center justify-center text-[var(--tg-theme-text-color,#0f172a)] transition active:scale-95 cursor-pointer relative border border-[var(--tg-theme-secondary-bg-color,#e2e8f0)]"
+            className={`w-9 h-9 min-w-[36px] min-h-[36px] rounded-full ${
+              isLight
+                ? 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200'
+                : 'bg-[var(--tg-theme-secondary-bg-color,#f1f5f9)] text-[var(--tg-theme-text-color,#0f172a)] border border-[var(--tg-theme-secondary-bg-color,#e2e8f0)]'
+            } flex items-center justify-center transition active:scale-95 cursor-pointer relative`}
             title="View Cart"
           >
             <ShoppingCartOutlined style={{ fontSize: 14 }} />
@@ -464,17 +544,33 @@ export default function TaobaoProductDetail({
               </span>
             )}
           </button>
+
+          {/* Direct Close Button in Modal */}
+          {onClose && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic?.('light');
+                onClose();
+              }}
+              aria-label="Close"
+              className="w-9 h-9 min-w-[36px] min-h-[36px] rounded-full bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-600 flex items-center justify-center transition active:scale-95 cursor-pointer border border-slate-200 ml-1"
+              title="Close"
+            >
+              <CloseOutlined style={{ fontSize: 13 }} />
+            </button>
+          )}
         </div>
       </header>
 
       {/* ======================================================== */}
       {/* DESKTOP 2-COLUMN vs MOBILE 1-COLUMN WRAPPER              */}
       {/* ======================================================== */}
-      <div className="w-full max-w-6xl mx-auto flex-1 grid grid-cols-1 lg:grid-cols-12 lg:gap-8 lg:p-6">
+      <div className={`w-full max-w-6xl mx-auto flex-1 grid grid-cols-1 ${isModal ? 'gap-3 p-3' : 'lg:grid-cols-12 lg:gap-8 lg:p-6'}`}>
         {/* ====================================================== */}
         {/* LEFT COLUMN (ON DESKTOP): IMAGE GALLERY & STORY        */}
         {/* ====================================================== */}
-        <div className="lg:col-span-6 flex flex-col space-y-4">
+        <div className={`${isModal ? '' : 'lg:col-span-6'} flex flex-col space-y-4`}>
           {/* Main Gallery Carousel with Touch Swiping */}
           <div
             onTouchStart={handleTouchStart}
@@ -645,11 +741,26 @@ export default function TaobaoProductDetail({
         {/* ====================================================== */}
         {/* RIGHT COLUMN: PRICE, SKU, DELIVERY, DETAILS, REVIEWS   */}
         {/* ====================================================== */}
-        <div className="lg:col-span-6 flex flex-col space-y-3.5 px-3 lg:px-0 pt-2 lg:pt-0">
+        <div className={`${isModal ? 'pt-1' : 'lg:col-span-6 px-3 lg:px-0 pt-2 lg:pt-0'} flex flex-col space-y-3.5`}>
           {/* ==================================================== */}
           {/* 2. PRICE & TITLE SECTION                             */}
           {/* ==================================================== */}
           <div className="p-3.5 rounded-2xl bg-[var(--tg-theme-section-bg-color,#ffffff)] border border-[var(--tg-theme-secondary-bg-color,#e2e8f0)] shadow-2xs space-y-2">
+            {/* Active Promotion Timeline Banner */}
+            {product.isPromoActive && (
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-gradient-to-r from-rose-500 to-amber-500 text-white shadow-xs">
+                <div className="flex items-center gap-1.5 font-bold text-xs tracking-wide">
+                  <span className="text-sm">🔥</span>
+                  <span>{t('limited_time_promo', 'LIMITED TIME PROMOTION')}</span>
+                </div>
+                {product.endDate && (
+                  <span className="text-[11px] font-mono font-semibold bg-black/25 px-2 py-0.5 rounded-full backdrop-blur-xs">
+                    ⏱️ {t('ends_on', 'Ends:')} {product.endDate}
+                  </span>
+                )}
+              </div>
+            )}
+
             {/* Price Row with Old Price and Discount */}
             <div className="flex items-baseline gap-2 flex-wrap">
               <span className="text-[length:var(--font-small)] font-bold text-rose-500 font-mono">$</span>
@@ -660,7 +771,7 @@ export default function TaobaoProductDetail({
                 ${product.originalPrice.toFixed(2)}
               </span>
               <span className="px-1.5 py-0.5 rounded text-[length:var(--font-small)] font-black bg-rose-500 text-white shadow-2xs">
-                -{product.discountPercent}% {t('off', 'OFF')}
+                -{product.discountPercent}% {product.isPromoActive ? t('promo_tag', 'PROMO') : t('off', 'OFF')}
               </span>
             </div>
 
@@ -1064,7 +1175,15 @@ export default function TaobaoProductDetail({
       {/* ======================================================== */}
       {/* 9. STICKY BOTTOM ACTION BAR (TAOBAO SIGNATURE)           */}
       {/* ======================================================== */}
-      <div className="fixed bottom-0 left-0 right-0 z-40 bg-[var(--tg-theme-bg-color,#ffffff)]/95 backdrop-blur-md border-t border-[var(--tg-theme-secondary-bg-color,#e2e8f0)] px-3 py-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] shadow-lg">
+      <div
+        className={`${
+          isInModalContainer ? 'sticky bottom-0 inset-x-0' : 'fixed bottom-0 left-0 right-0'
+        } z-40 ${
+          isLight
+            ? 'bg-white/95 border-t border-slate-200 text-slate-800 shadow-lg'
+            : 'bg-[var(--tg-theme-bg-color,#ffffff)]/95 border-t border-[var(--tg-theme-secondary-bg-color,#e2e8f0)] shadow-lg'
+        } backdrop-blur-md px-3.5 py-2.5 pb-[max(0.6rem,env(safe-area-inset-bottom))]`}
+      >
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-2">
           {/* Left Icons: Shop, Chat, Favorite */}
           <div className="flex items-center gap-1.5 shrink-0">
@@ -1074,7 +1193,9 @@ export default function TaobaoProductDetail({
                 triggerHaptic?.('light');
                 navigate('/shops');
               }}
-              className="flex flex-col items-center justify-center w-10 h-10 min-w-[40px] text-slate-500 hover:text-[var(--tg-theme-text-color,#0f172a)] active:scale-90 transition cursor-pointer"
+              className={`flex flex-col items-center justify-center w-10 h-10 min-w-[40px] ${
+                isLight ? 'text-slate-600 hover:text-slate-900' : 'text-slate-500 hover:text-[var(--tg-theme-text-color,#0f172a)]'
+              } active:scale-90 transition cursor-pointer`}
               title="Shop"
             >
               <ShopOutlined className="text-sm" />
@@ -1087,7 +1208,9 @@ export default function TaobaoProductDetail({
                 triggerHaptic?.('light');
                 message.info('Opening Customer Support chat with ' + product.shop.name);
               }}
-              className="flex flex-col items-center justify-center w-10 h-10 min-w-[40px] text-slate-500 hover:text-[var(--tg-theme-text-color,#0f172a)] active:scale-90 transition cursor-pointer"
+              className={`flex flex-col items-center justify-center w-10 h-10 min-w-[40px] ${
+                isLight ? 'text-slate-600 hover:text-slate-900' : 'text-slate-500 hover:text-[var(--tg-theme-text-color,#0f172a)]'
+              } active:scale-90 transition cursor-pointer`}
               title="Chat"
             >
               <MessageOutlined className="text-sm" />
@@ -1098,7 +1221,7 @@ export default function TaobaoProductDetail({
               type="button"
               onClick={handleToggleFav}
               className={`flex flex-col items-center justify-center w-10 h-10 min-w-[40px] active:scale-90 transition cursor-pointer ${
-                isFavorite ? 'text-rose-500' : 'text-slate-500 hover:text-rose-500'
+                isFavorite ? 'text-rose-500' : isLight ? 'text-slate-600 hover:text-rose-500' : 'text-slate-500 hover:text-rose-500'
               }`}
               title="Favorite"
             >

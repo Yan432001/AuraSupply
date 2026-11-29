@@ -195,12 +195,12 @@ export default function BpasImportExcelPage({ onBack }) {
           style={{
             padding: '16px 20px',
             borderRadius: 10,
-            background: '#f8fafc',
+            background: adminTheme.cardMuted,
             border: `1px solid ${adminTheme.border}`,
             marginBottom: 24,
           }}
         >
-          <Title level={5} style={{ margin: 0, color: '#0f172a' }}>
+          <Title level={5} style={{ margin: 0, color: adminTheme.text }}>
             {t('import_instructions', 'Instructions for Importing Products:')}
           </Title>
           <Paragraph style={{ marginTop: 8, fontSize: 13, color: adminTheme.subtext }}>

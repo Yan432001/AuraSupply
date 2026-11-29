@@ -33,12 +33,13 @@ import {
   CameraOutlined,
   CalculatorOutlined
 } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { formatCurrency } from '../../../utils/uiTheme';
 import { useAdminTheme } from '../../../hooks/useAdminTheme';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import BpasItemEditModal from '../../../components/common/BpasItemEditModal';
+import AuraAssetUploader from '../../../components/common/AuraAssetUploader';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -49,6 +50,9 @@ const API_BASE = '/api/admin/sales';
 const AddSalePage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const quoteIdParam = searchParams.get('quote_id');
+  const [sourceQuote, setSourceQuote] = useState(null);
   const { themeTokens, isDark } = useAdminTheme();
   const [form] = Form.useForm();
   const searchInputRef = useRef(null);
@@ -78,13 +82,14 @@ const AddSalePage = () => {
   const [variantModalVisible, setVariantModalVisible] = useState(false);
   const [selectedProductForVariant, setSelectedProductForVariant] = useState(null);
 
-  // Fetch Metadata
+  // Fetch Metadata (+ optional ?quote_id= prefill matching AURA_v1)
   const fetchMetadata = async () => {
     setLoadingMeta(true);
     try {
       const res = await axios.get(`${API_BASE}/meta/options`);
+      let meta = null;
       if (res.data?.status && res.data.data) {
-        const meta = res.data.data;
+        meta = res.data.data;
         setMetadata(meta);
         form.setFieldsValue({
           reference_no: meta.nextReference,
@@ -99,6 +104,58 @@ const AddSalePage = () => {
           paid: 0,
           paid_by: 'cash'
         });
+      }
+
+      if (quoteIdParam) {
+        try {
+          const qRes = await axios.get(`/api/admin/quotes/${quoteIdParam}`);
+          if ((qRes.data?.status || qRes.data?.success) && qRes.data?.data) {
+            const q = qRes.data.data;
+            setSourceQuote(q);
+            form.setFieldsValue({
+              reference_no: meta?.nextReference || form.getFieldValue('reference_no'),
+              customer_id: q.customer_id || meta?.customers?.[0]?.id || 1,
+              biller_id: q.biller_id || meta?.billers?.[0]?.id || 1,
+              warehouse_id: q.warehouse_id || meta?.warehouses?.[0]?.id || 1,
+              date: new Date().toISOString().slice(0, 10),
+              due_date: q.valid_day || undefined,
+              sale_status: 'completed',
+              order_tax_id: q.order_tax_id ? Number(q.order_tax_id) : (meta?.taxRates?.[0]?.id || 1),
+              order_discount: String(q.order_discount_id || q.order_discount || '0'),
+              shipping: Number(q.shipping || 0),
+              note: q.note ? `${q.note}\n[From Quote ${q.reference_no}]` : `Converted from Quotation ${q.reference_no}`,
+              staff_note: q.internal_note || '',
+            });
+
+            if (Array.isArray(q.items) && q.items.length > 0) {
+              setFormItems(q.items.map((it, idx) => ({
+                key: `${it.product_id}_${it.option_id || 0}_${idx}_${Date.now()}`,
+                product_id: it.product_id,
+                product_code: it.product_code,
+                product_name: it.product_name,
+                product_type: it.product_type || 'standard',
+                option_id: it.option_id || null,
+                product_unit_id: it.product_unit_id || 1,
+                product_unit_code: it.product_unit_code || it.unit_code || 'Unit',
+                unit_name: it.unit_name || it.product_unit_code || 'Unit',
+                quantity: Number(it.quantity || 1),
+                unit_quantity: Number(it.unit_quantity || it.quantity || 1),
+                unit_price: Number(it.real_unit_price || it.unit_price || it.net_unit_price || 0),
+                net_unit_price: Number(it.net_unit_price || it.unit_price || 0),
+                cost: Number(it.product_cost || 0),
+                qoh: Number(it.qoh || 0),
+                item_discount: Number(it.item_discount || 0),
+                discount: String(it.discount || it.item_discount || '0'),
+                item_tax: Number(it.item_tax || 0),
+                subtotal: Number(it.subtotal || 0),
+                serial_no: it.serial_no || '',
+                comment: it.comment || ''
+              })));
+            }
+          }
+        } catch (qErr) {
+          console.warn('Could not load source quote for Sale:', qErr.message);
+        }
       }
     } catch (err) {
       console.error('Failed to load sale metadata:', err);
@@ -172,8 +229,9 @@ const AddSalePage = () => {
         variant_name: variant ? variant.name : null,
         product_unit_id: product.unit_id || 1,
         unit_id: product.unit_id || 1,
-        product_unit_code: product.unit_code || 'Unit',
-        unit_name: product.unit_name || 'Unit',
+        base_unit_id: product.base_unit_id || product.unit_id || 1,
+        product_unit_code: product.unit_name || product.unit_code || 'Unit',
+        unit_name: product.unit_name || product.unit_code || 'Unit',
         base_unit_price: price,
         unit_price: price,
         real_unit_price: price,
@@ -326,6 +384,7 @@ const AddSalePage = () => {
         paid_by: values.paid_by || 'cash',
         note: values.note || '',
         staff_note: values.staff_note || '',
+        quote_id: sourceQuote?.id || (quoteIdParam ? Number(quoteIdParam) : null),
         pos: 0,
         items: formItems.map(it => ({
           product_id: it.product_id,
@@ -383,6 +442,11 @@ const AddSalePage = () => {
             <Title level={3} style={{ margin: 0, color: '#1e293b' }}>
               {t('add_sale', 'Add Sale Invoice')}
             </Title>
+            {sourceQuote && (
+              <Tag color="blue" style={{ fontWeight: 600 }}>
+                From Quote: {sourceQuote.reference_no}
+              </Tag>
+            )}
           </Space>
           <div style={{ marginTop: 4 }}>
             <Text type="secondary">
@@ -787,6 +851,11 @@ const AddSalePage = () => {
             <Col xs={24} md={12}>
               <Form.Item name="payment_note" label={t('payment_note', 'Payment Note / Transaction ID')}>
                 <Input placeholder="e.g. ABA Bank Ref #12345678" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} md={12}>
+              <Form.Item name="attachment" label={t('attach_contract_document', 'Attach Contract / Documentary File (assets/files/contracts)')}>
+                <AuraAssetUploader section="contract" folder="files/contracts" mode="document" compact />
               </Form.Item>
             </Col>
           </Row>

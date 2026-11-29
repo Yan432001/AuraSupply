@@ -62,6 +62,7 @@ const saveWebsiteData = (d) => {
 };
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { useTranslation } from '../../contexts/LanguageContext';
+import AuraAssetUploader from '../../components/common/AuraAssetUploader';
 
 const { Title, Text, Paragraph } = Typography;
 const { TextArea } = Input;
@@ -118,7 +119,7 @@ export default function AdminSimpleDataManager() {
             author: p.author || 'Aura Staff',
             category: p.category || 'General',
             created_at: p.created_at || (p.published_at ? new Date(p.published_at).toLocaleDateString() : 'Recent'),
-            image: p.image || 'https://images.unsplash.com/photo-1542744094-3a31f272c490?auto=format&fit=crop&w=120&q=80',
+            image: p.image || '/assets/uploads/no_image.png',
             views: p.views ?? 0,
           }));
         }
@@ -212,7 +213,12 @@ export default function AdminSimpleDataManager() {
       setFormModalVisible(false);
       form.resetFields();
     } catch (err) {
-      console.warn('Form validation failed:', err);
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
+      message.error('បរាជ័យក្នុងការរក្សាទុកទិន្នន័យ');
     }
   };
 
@@ -987,13 +993,13 @@ export default function AdminSimpleDataManager() {
 
           <Row gutter={24}>
             <Col xs={24} md={12}>
-              <Form.Item label="Brand Logo Image URL" name="logo_url" rules={[{ required: true }]}>
-                <Input placeholder="https://..." />
+              <Form.Item label="Brand Logo (assets/logos)" name="logo_url" rules={[{ required: true }]}>
+                <AuraAssetUploader section="logo" folder="logos" previewHeight={105} />
               </Form.Item>
             </Col>
             <Col xs={24} md={12}>
-              <Form.Item label="Favicon URL" name="favicon_url">
-                <Input placeholder="/aura.ico" />
+              <Form.Item label="Favicon Icon (assets/logos)" name="favicon_url">
+                <AuraAssetUploader section="logo" folder="logos" previewHeight={105} />
               </Form.Item>
             </Col>
           </Row>
@@ -1074,59 +1080,6 @@ export default function AdminSimpleDataManager() {
 
   return (
     <div style={{ padding: '4px 0 24px 0' }}>
-      {/* Top Banner */}
-      <div
-        style={{
-          background: 'linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%)',
-          borderRadius: 14,
-          padding: '24px 28px',
-          color: '#ffffff',
-          marginBottom: 20,
-          boxShadow: '0 4px 12px rgba(37,99,235,0.18)',
-        }}
-      >
-        <Row justify="space-between" align="middle" gutter={[16, 16]}>
-          <Col xs={24} md={16}>
-            <Title level={3} style={{ color: '#ffffff', margin: 0, fontWeight: 700 }}>
-              {t('website_data_mgmt', 'Website Data Management Panel')}
-            </Title>
-            <Paragraph style={{ color: 'rgba(255,255,255,0.85)', margin: '6px 0 0 0', fontSize: 14 }}>
-              {t('website_data_mgmt_desc', 'Centralized interface for viewing, filtering, editing, and bulk exporting all website data across Users, Posts, Stories, Media, and Categories.')}
-            </Paragraph>
-          </Col>
-          <Col xs={24} md={8} style={{ textAlign: 'right' }}>
-            <Space wrap size="middle">
-              <Button
-                icon={<QrcodeOutlined />}
-                onClick={() => handleTabChange('qrcode')}
-                style={{
-                  background: '#38bdf8',
-                  borderColor: '#38bdf8',
-                  color: '#0f172a',
-                  borderRadius: 8,
-                  fontWeight: 600,
-                }}
-              >
-                {t('qr_code_tool', 'QR Code Tool')}
-              </Button>
-              <Button
-                icon={<DownloadOutlined />}
-                onClick={handleExportAllCmsData}
-                style={{
-                  background: 'rgba(255,255,255,0.2)',
-                  borderColor: 'rgba(255,255,255,0.4)',
-                  color: '#ffffff',
-                  borderRadius: 8,
-                  fontWeight: 500,
-                }}
-              >
-                {t('export_all_csv', 'Export All (CSV)')}
-              </Button>
-            </Space>
-          </Col>
-        </Row>
-      </div>
-
       {/* Main Tabs Navigation */}
       <Tabs
         activeKey={activeTab}
@@ -1187,8 +1140,8 @@ export default function AdminSimpleDataManager() {
                   <Option value="inactive">Inactive</Option>
                 </Select>
               </Form.Item>
-              <Form.Item label="Avatar Image URL" name="avatar">
-                <Input placeholder="/assets/uploads/image.png or https://..." />
+              <Form.Item label="Avatar Photo (assets/avatars)" name="avatar">
+                <AuraAssetUploader section="avatar" folder="avatars" compact previewHeight={95} />
               </Form.Item>
             </>
           )}
@@ -1215,8 +1168,8 @@ export default function AdminSimpleDataManager() {
                   <Option value="scheduled">Scheduled</Option>
                 </Select>
               </Form.Item>
-              <Form.Item label="Featured Image URL" name="image" rules={[{ required: true }]}>
-                <Input placeholder="/assets/uploads/image.png or https://..." />
+              <Form.Item label="Featured Image (assets/banners)" name="image" rules={[{ required: true }]}>
+                <AuraAssetUploader section="banner" folder="banners" compact previewHeight={100} />
               </Form.Item>
               <Form.Item label="Excerpt / Short Summary" name="excerpt">
                 <TextArea rows={2} placeholder="Brief preview text..." />
@@ -1238,8 +1191,8 @@ export default function AdminSimpleDataManager() {
                   <Option value="video">Video</Option>
                 </Select>
               </Form.Item>
-              <Form.Item label="Media URL" name="media_url" rules={[{ required: true }]}>
-                <Input placeholder="https://..." />
+              <Form.Item label="Story Media File (assets/banners)" name="media_url" rules={[{ required: true }]}>
+                <AuraAssetUploader section="banner" folder="banners" compact previewHeight={100} />
               </Form.Item>
               <Form.Item label="Author" name="author" initialValue="Admin Aura">
                 <Input placeholder="Author name" />
@@ -1261,8 +1214,8 @@ export default function AdminSimpleDataManager() {
               <Form.Item label="Media Title" name="title" rules={[{ required: true }]}>
                 <Input placeholder="e.g. Signature Espresso Roasted Bag" />
               </Form.Item>
-              <Form.Item label="Asset URL" name="url" rules={[{ required: true }]}>
-                <Input placeholder="/assets/uploads/image.png or https://..." />
+              <Form.Item label="Asset File (Browse from Computer — assets)" name="url" rules={[{ required: true }]}>
+                <AuraAssetUploader section="product" folder="products" compact previewHeight={100} />
               </Form.Item>
               <Form.Item label="Category" name="category" initialValue="Products">
                 <Select>

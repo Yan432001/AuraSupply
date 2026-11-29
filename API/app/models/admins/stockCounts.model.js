@@ -899,58 +899,28 @@ class StockCountsModel {
           ]
         );
 
-        // Update warehouse product stock
+        // Post stock count variance strictly through StockLedgerService (triggers sync all 6 tables!)
+        const StockLedger = require('../../services/stockLedger.service');
         const delta = type === 'addition' ? adjustQty : -adjustQty;
-        await conn.query(
-          `UPDATE aura_warehouses_products 
-           SET quantity = quantity + ? 
-           WHERE product_id = ? AND warehouse_id = ?`,
-          [delta, item.product_id, stockCount.warehouse_id]
-        );
-
-        // Update master product total quantity
-        await conn.query(
-          `UPDATE aura_products 
-           SET quantity = quantity + ? 
-           WHERE id = ?`,
-          [delta, item.product_id]
-        );
-
-        // If variant, update variant quantity
-        if (item.product_variant_id) {
-          await conn.query(
-            `UPDATE aura_product_variants 
-             SET quantity = quantity + ? 
-             WHERE id = ?`,
-            [delta, item.product_variant_id]
-          );
-        }
-
-        // Record stock movement audit entry
-        await conn.query(
-          `INSERT INTO aura_stock_movement (
-            date, reference_no, transaction, transaction_id, warehouse_id, product_id,
-            product_type, product_code, product_name, real_unit_cost, quantity, unit_quantity,
-            weight, option_id, user_id, serial_no, expiry, actual_date
-          ) VALUES (
-            NOW(), ?, 'QuantityAdjustment', ?, ?, ?,
-            'standard', ?, ?, ?, ?, 1,
-            0, ?, ?, NULL, ?, NOW()
-          )`,
-          [
-            refNo,
-            adjustmentId,
-            stockCount.warehouse_id,
-            item.product_id,
-            item.product_code,
-            item.product_name,
-            item.cost || 0,
-            delta,
-            item.product_variant_id || null,
-            user_id || 1,
-            item.expiry || null
-          ]
-        );
+        await StockLedger.postStockDelta(conn, {
+          date: new Date(),
+          reference_no: refNo,
+          transaction: StockLedger.TX.ADJUSTMENT,
+          transaction_id: adjustmentId,
+          warehouse_id: stockCount.warehouse_id,
+          biller_id: biller_id || 1,
+          product_id: item.product_id,
+          product_code: item.product_code,
+          product_name: item.product_name,
+          base_unit_cost: item.cost || 0,
+          signed_quantity: delta,
+          base_quantity: adjustQty,
+          unit_quantity: adjustQty,
+          option_id: item.product_variant_id || null,
+          expiry: item.expiry || null,
+          user_id: user_id || 1,
+          forceAllowOversell: true,
+        });
       }
 
       // Mark stock count as finalized if not yet

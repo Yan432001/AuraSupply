@@ -83,6 +83,11 @@ import BpasRewardsExchangeWorkspace from './BpasRewardsExchangeWorkspace';
 import BpasPurchaseRequestsWorkspace from './BpasPurchaseRequestsWorkspace';
 import BpasPurchaseOrdersWorkspace from './BpasPurchaseOrdersWorkspace';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import ProductDetailModal from '../../components/common/ProductDetailModal';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
+import { resolveRecordId } from '../../utils/tableBulkUtils';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -93,9 +98,13 @@ const getLiveProducts = () => {
     const raw = localStorage.getItem(LIVE_PRODUCTS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed;
-    if (Array.isArray(parsed?.products)) return parsed.products;
-    return [];
+    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.products) ? parsed.products : [];
+    const seen = new Set();
+    return list.filter(p => {
+      if (!p || !p.id || seen.has(p.id)) return false;
+      seen.add(p.id);
+      return true;
+    });
   } catch {
     return [];
   }
@@ -104,12 +113,98 @@ const getLiveProducts = () => {
 const saveLiveProducts = (prods) => {
   try {
     const list = Array.isArray(prods) ? prods : Array.isArray(prods?.products) ? prods.products : [];
-    localStorage.setItem(LIVE_PRODUCTS_KEY, JSON.stringify(list));
+    const seen = new Set();
+    const unique = list.filter(p => {
+      if (!p || !p.id || seen.has(p.id)) return false;
+      seen.add(p.id);
+      return true;
+    });
+    // Store concise payload to prevent exceeding browser localStorage quota
+    const trimmed = unique.slice(0, 200).map(p => ({
+      id: p.id,
+      code: p.code,
+      name: p.name,
+      price: p.price,
+      cost: p.cost,
+      quantity: p.quantity,
+      type: p.type,
+      track_quantity: p.track_quantity,
+      status: p.status,
+      unit_name: p.unit_name,
+      category_name: p.category_name,
+      warehouse_stock: p.warehouse_stock,
+      image: p.image,
+    }));
+    localStorage.setItem(LIVE_PRODUCTS_KEY, JSON.stringify(trimmed));
   } catch (_) {}
 };
 
+/**
+ * Robust URL-to-Tab Resolver:
+ * Ensures URL query params (?tab=...) and sub-paths always map deterministically to activeTab,
+ * and defaults cleanly to 'products' when navigating back to /admins/products from sub-workspaces!
+ */
+export const resolveInventoryTabFromUrl = (loc) => {
+  if (!loc) return 'products';
+  const params = new URLSearchParams(loc.search || '');
+  const rawTab = params.get('tab') || params.get('menu');
+  if (rawTab) {
+    const t = String(rawTab).toLowerCase().replace(/_/g, '-');
+    if (t !== 'inventory') {
+      return t;
+    }
+  }
+
+  const cleanPath = (loc.pathname || '').toLowerCase();
+  if (cleanPath.includes('purchase_order') || cleanPath.includes('purchase-order') || cleanPath.includes('purchases_order') || cleanPath.includes('purchases-order')) {
+    return 'purchase-orders';
+  }
+  if (cleanPath.includes('purchase_request') || cleanPath.includes('purchase-request')) {
+    return 'purchase-requests';
+  }
+  if (cleanPath.includes('stock_received') || cleanPath.includes('stock-received')) {
+    return 'stock-received';
+  }
+  if (cleanPath.includes('consignments')) {
+    return 'consignments';
+  }
+  if (cleanPath.includes('rewards_exchange') || cleanPath.includes('rewards-exchange')) {
+    return 'rewards-exchange';
+  }
+  if (cleanPath.includes('cost_adjustment') || cleanPath.includes('cost-adjustment')) {
+    return 'cost-adjustments';
+  }
+  if (cleanPath.includes('using_stock') || cleanPath.includes('using-stock')) {
+    return 'using-stock';
+  }
+  if (cleanPath.includes('quantity_adjustment') || cleanPath.includes('quantity-adjustment') || cleanPath.includes('add_adjustment')) {
+    return 'quantity-adjustments';
+  }
+  if (cleanPath.includes('stock_count') || cleanPath.includes('stock-count')) {
+    return 'stock-counts';
+  }
+  if (cleanPath.includes('transfers')) {
+    return 'transfers';
+  }
+  if (cleanPath.includes('movements') || cleanPath.includes('stock_movement')) {
+    return 'movements';
+  }
+  if (cleanPath.includes('warehouse_stock') || cleanPath.includes('warehouse-stock')) {
+    return 'warehouse-stock';
+  }
+  if (cleanPath.includes('attributes')) {
+    return 'attributes';
+  }
+
+  return 'products';
+};
+
 const getAuthHeaders = () => {
-  const token = localStorage.getItem('admin_token') || localStorage.getItem('token') || localStorage.getItem('auth_token');
+  const token =
+    localStorage.getItem('aura_admin_token') ||
+    localStorage.getItem('admin_token') ||
+    localStorage.getItem('token') ||
+    localStorage.getItem('auth_token');
   return token ? { Authorization: `Bearer ${token}` } : {};
 };
 
@@ -144,36 +239,18 @@ export default function BpasInventoryWorkspace() {
   const [editingRecord, setEditingRecord] = useState(null);
   const [barcodeSelectedItems, setBarcodeSelectedItems] = useState([]);
 
-  // Active Tab: products | attributes | warehouse-stock | movements | stock-counts | quantity-adjustments | cost-adjustments | stock-received | using-stock | transfers | consignments | rewards-exchange | purchase-requests | purchase-orders
-  const initialTab =
-    searchParams.get('tab') ||
-    searchParams.get('menu') ||
-    (location.pathname.includes('purchase_orders') || location.pathname.includes('purchase-orders') || location.pathname.includes('purchases_orders') || location.pathname.includes('purchases-orders')
-      ? 'purchase-orders'
-      : location.pathname.includes('purchase_requests') || location.pathname.includes('purchase-requests')
-      ? 'purchase-requests'
-      : location.pathname.includes('rewards_exchange') || location.pathname.includes('rewards-exchange')
-      ? 'rewards-exchange'
-      : location.pathname.includes('consignments')
-      ? 'consignments'
-      : location.pathname.includes('stock_received') || location.pathname.includes('stock-received')
-      ? 'stock-received'
-      : location.pathname.includes('cost_adjustments') || location.pathname.includes('cost-adjustments')
-      ? 'cost-adjustments'
-      : location.pathname.includes('using_stock') || location.pathname.includes('using-stock')
-      ? 'using-stock'
-      : location.pathname.includes('quantity_adjustments') || location.pathname.includes('quantity-adjustments')
-      ? 'quantity-adjustments'
-      : location.pathname.includes('stock_counts') || location.pathname.includes('stock-counts')
-      ? 'stock-counts'
-      : 'products');
-  const [activeTab, setActiveTab] = useState(initialTab === 'inventory' ? 'products' : initialTab);
+  // Active Tab: dynamically resolved from URL query params or path, defaults to 'products'
+  const [activeTab, setActiveTab] = useState(() => resolveInventoryTabFromUrl(location));
 
-  // Sync tab with URL if changed externally
+  // Sync tab with URL if changed externally (e.g. clicking sidebar menu items or browser back/forward)
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const currentTab = params.get('tab') || params.get('menu');
     const currentAction = params.get('action');
+    const paramBiller = params.get('biller_id') || params.get('store_id') || params.get('shop_id');
+    if (paramBiller) {
+      setFilterBiller(String(paramBiller));
+    }
 
     if (location.pathname.endsWith('/add') || currentAction === 'add' || currentTab === 'add-product') {
       setPageMode('add');
@@ -183,36 +260,23 @@ export default function BpasInventoryWorkspace() {
       setPageMode('barcode');
     } else {
       setPageMode('list');
-      if (location.pathname.includes('purchase_orders') || location.pathname.includes('purchase-orders') || location.pathname.includes('purchases_orders') || location.pathname.includes('purchases-orders')) {
-        setActiveTab('purchase-orders');
-      } else if (location.pathname.includes('purchase_requests') || location.pathname.includes('purchase-requests')) {
-        setActiveTab('purchase-requests');
-      } else if (location.pathname.includes('rewards_exchange') || location.pathname.includes('rewards-exchange')) {
-        setActiveTab('rewards-exchange');
-      } else if (location.pathname.includes('consignments')) {
-        setActiveTab('consignments');
-      } else if (location.pathname.includes('stock_received') || location.pathname.includes('stock-received')) {
-        setActiveTab('stock-received');
-      } else if (location.pathname.includes('using_stock') || location.pathname.includes('using-stock')) {
-        setActiveTab('using-stock');
-      } else if (location.pathname.includes('quantity_adjustments') || location.pathname.includes('quantity-adjustments')) {
-        setActiveTab('quantity-adjustments');
-      } else if (location.pathname.includes('stock_counts') || location.pathname.includes('stock-counts')) {
-        setActiveTab('stock-counts');
-      } else if (currentTab && currentTab !== 'inventory') {
-        setActiveTab(currentTab);
-      }
+      const targetTab = resolveInventoryTabFromUrl(location);
+      setActiveTab(targetTab);
     }
   }, [location.pathname, location.search]);
 
   // Main Data States
   const [productsList, setProductsList] = useState(() => getLiveProducts());
   const [selectedRowKeys, setSelectedRowKeys] = useState([]);
+  const [selectedRows, setSelectedRows] = useState([]);
   const [isSyncing, setIsSyncing] = useState(false);
 
   // Filters
   const [showFilterDrawer, setShowFilterDrawer] = useState(false);
   const [filterSearch, setFilterSearch] = useState('');
+  const [filterBiller, setFilterBiller] = useState(
+    () => searchParams.get('biller_id') || searchParams.get('store_id') || searchParams.get('shop_id') || 'all'
+  );
   const [filterCategory, setFilterCategory] = useState('all');
   const [filterBrand, setFilterBrand] = useState('all');
   const [filterType, setFilterType] = useState('all');
@@ -271,16 +335,30 @@ export default function BpasInventoryWorkspace() {
   // Tab: Stock Movements Data
   const [movementsData, setMovementsData] = useState([]);
   const [isMovementsLoading, setIsMovementsLoading] = useState(false);
+  const [movementSearch, setMovementSearch] = useState('');
+  const [movementTransactionFilter, setMovementTransactionFilter] = useState('all');
+  const [movementBatchFilter, setMovementBatchFilter] = useState('');
+  const [movementExpiryFilter, setMovementExpiryFilter] = useState('all');
+  const [stockHealthStatus, setStockHealthStatus] = useState(null);
+  const [isCheckingHealth, setIsCheckingHealth] = useState(false);
+
+  const attrValSelection = useTableBulkSelection({ dataSource: attributeValuesList, rowKey: 'id' });
+  const warehouseStockSelection = useTableBulkSelection({
+    dataSource: warehouseStockData,
+    rowKey: (r) => r.unique_row_key || `${r.warehouse_id}_${r.product_id}_${r.variant_id || r.option_id || 0}_${r.wp_id || r.id || 'wh_p'}`,
+  });
+  const movementsSelection = useTableBulkSelection({ dataSource: movementsData, rowKey: 'id' });
 
   // Fetch Metadata
   const fetchMetadata = async () => {
     try {
-      const [whRes, catRes, unitsRes, brandsRes, billersRes] = await Promise.allSettled([
+      const [whRes, catRes, unitsRes, brandsRes, billersRes, shopsRes] = await Promise.allSettled([
         axios.get('/api/warehouses', { headers: getAuthHeaders() }),
         axios.get('/api/categories', { headers: getAuthHeaders() }),
         axios.get('/api/units', { headers: getAuthHeaders() }),
         axios.get('/api/brands', { headers: getAuthHeaders() }),
         axios.get('/api/billers', { headers: getAuthHeaders() }),
+        axios.get('/api/shops', { headers: getAuthHeaders() }),
       ]);
 
       if (whRes.status === 'fulfilled' && Array.isArray(whRes.value.data?.data)) {
@@ -297,8 +375,18 @@ export default function BpasInventoryWorkspace() {
         const raw = brandsRes.value.data?.data || brandsRes.value.data;
         if (Array.isArray(raw)) setBrandsList(raw);
       }
-      if (billersRes.status === 'fulfilled' && Array.isArray(billersRes.value.data?.data)) {
-        setBillersList(billersRes.value.data.data);
+      const shopsData =
+        shopsRes.status === 'fulfilled'
+          ? shopsRes.value.data?.data || shopsRes.value.data
+          : null;
+      const billersData =
+        billersRes.status === 'fulfilled'
+          ? billersRes.value.data?.data || billersRes.value.data
+          : null;
+      if (Array.isArray(shopsData) && shopsData.length > 0) {
+        setBillersList(shopsData);
+      } else if (Array.isArray(billersData) && billersData.length > 0) {
+        setBillersList(billersData);
       }
     } catch (err) {
       console.warn('Metadata fetch note:', err.message);
@@ -311,29 +399,46 @@ export default function BpasInventoryWorkspace() {
     try {
       const params = new URLSearchParams();
       if (filterSearch) params.append('search', filterSearch);
+      if (filterBiller && filterBiller !== 'all') params.append('biller_id', filterBiller);
       if (filterCategory && filterCategory !== 'all') params.append('category_id', filterCategory);
       if (filterWarehouse && filterWarehouse !== 'all') params.append('warehouse_id', filterWarehouse);
       if (filterStockStatus && filterStockStatus !== 'all') params.append('stock_status', filterStockStatus);
       params.append('limit', '500');
 
       let prods = [];
+      let loadedFromApi = false;
       try {
         const res = await axios.get(`/api/admin/products?${params.toString()}`, { headers: getAuthHeaders() });
         if ((res.data?.status || res.data?.success) && Array.isArray(res.data?.data)) {
           prods = res.data.data;
+          loadedFromApi = true;
         }
       } catch (_) {}
 
-      if (!prods.length && !filterSearch && filterCategory === 'all') {
-        const pubRes = await axios.get('/api/products?limit=500', { headers: getAuthHeaders() });
-        if (pubRes.data?.success && Array.isArray(pubRes.data?.data?.products)) {
-          prods = pubRes.data.data.products;
+      if (!loadedFromApi) {
+        const pubRes = await axios.get(`/api/products?${params.toString()}`, { headers: getAuthHeaders() });
+        const pubData = Array.isArray(pubRes.data?.data)
+          ? pubRes.data.data
+          : Array.isArray(pubRes.data?.data?.products)
+          ? pubRes.data.data.products
+          : [];
+        if (pubRes.data?.success || pubData.length > 0) {
+          prods = pubData;
+          loadedFromApi = true;
         }
       }
 
-      if (prods.length > 0) {
-        setProductsList(prods);
-        saveLiveProducts(prods);
+      if (loadedFromApi) {
+        const seen = new Set();
+        const unique = prods.filter(p => {
+          if (!p || !p.id || seen.has(p.id)) return false;
+          seen.add(p.id);
+          return true;
+        });
+        setProductsList(unique);
+        if (!filterSearch && filterBiller === 'all' && filterCategory === 'all') {
+          saveLiveProducts(unique);
+        }
       }
     } catch (err) {
       console.warn('Live products fetch note:', err.message);
@@ -388,10 +493,25 @@ export default function BpasInventoryWorkspace() {
   };
 
   // Fetch Movements Ledger
-  const fetchMovements = async () => {
+  const fetchMovements = async (
+    overrideSearch = movementSearch,
+    overrideTx = movementTransactionFilter,
+    overrideBatch = movementBatchFilter,
+    overrideExpiry = movementExpiryFilter
+  ) => {
     setIsMovementsLoading(true);
     try {
-      const res = await axios.get('/api/admin/inventory/movements?limit=100', { headers: getAuthHeaders() });
+      const res = await axios.get('/api/admin/inventory/movements', {
+        headers: getAuthHeaders(),
+        params: {
+          limit: 150,
+          warehouse_id: filterWarehouse && filterWarehouse !== 'all' ? filterWarehouse : undefined,
+          search: overrideSearch || undefined,
+          transaction: overrideTx && overrideTx !== 'all' ? overrideTx : undefined,
+          batch_no: overrideBatch || undefined,
+          expiry_status: overrideExpiry && overrideExpiry !== 'all' ? overrideExpiry : undefined,
+        },
+      });
       if (res.data?.success && Array.isArray(res.data?.data)) {
         setMovementsData(res.data.data);
       }
@@ -402,9 +522,51 @@ export default function BpasInventoryWorkspace() {
     }
   };
 
+  // Run Stock Ledger Health Audit (compares aura_stock_movement sums against all summary tables)
+  const checkStockHealth = async () => {
+    setIsCheckingHealth(true);
+    try {
+      const res = await axios.get('/api/admin/inventory/health', { headers: getAuthHeaders() });
+      const data = res.data?.data;
+      setStockHealthStatus(data || null);
+      if (data?.healthy) {
+        message.success('Stock Ledger 100% synced — 0 drifted products or warehouses!');
+      } else {
+        const dp = data?.products?.drifted_products ?? data?.drifted_products ?? 0;
+        const dw = data?.warehouses_products?.drifted_warehouse_rows ?? data?.drifted_warehouse_rows ?? 0;
+        const dv = data?.variants?.drifted_variants ?? data?.drifted_variants ?? 0;
+        message.warning(
+          `Detected drift: ${dp} products, ${dw} warehouse rows, ${dv} variants`
+        );
+      }
+    } catch (err) {
+      message.error(err.response?.data?.message || 'Failed to check stock health');
+    } finally {
+      setIsCheckingHealth(false);
+    }
+  };
+
+  const rebuildStockBalances = async () => {
+    setIsCheckingHealth(true);
+    try {
+      const res = await axios.post('/api/admin/inventory/rebuild-balances', {}, { headers: getAuthHeaders() });
+      message.success(res.data?.message || 'Rebuilt all stock balances from ledger!');
+      await checkStockHealth();
+      fetchLiveProducts();
+      fetchMovements();
+    } catch (err) {
+      message.error(err.response?.data?.message || 'Failed to rebuild stock balances');
+    } finally {
+      setIsCheckingHealth(false);
+    }
+  };
+
   useEffect(() => {
     fetchMetadata();
     fetchLiveProducts();
+    const onLiveProductsUpdated = () => fetchLiveProducts();
+    window.addEventListener('aura_live_products_updated', onLiveProductsUpdated);
+    return () => window.removeEventListener('aura_live_products_updated', onLiveProductsUpdated);
   }, []);
 
   const prevTabRef = useRef(activeTab);
@@ -415,16 +577,23 @@ export default function BpasInventoryWorkspace() {
       fetchWarehouseStock();
     } else if (activeTab === 'movements') {
       fetchMovements();
-    } else if (activeTab === 'products' && prevTabRef.current !== 'products') {
+    } else if (activeTab === 'products') {
       fetchLiveProducts();
     }
     prevTabRef.current = activeTab;
-  }, [activeTab, filterWarehouse]);
+  }, [activeTab, filterWarehouse, filterBiller]);
 
   // Client-side Filtered Products fallback
   const filteredProducts = useMemo(() => {
     const list = Array.isArray(productsList) ? productsList : [];
-    return list.filter((item) => {
+    const seen = new Set();
+    const deduplicated = list.filter((p) => {
+      if (!p || !p.id || seen.has(p.id)) return false;
+      seen.add(p.id);
+      return true;
+    });
+
+    return deduplicated.filter((item) => {
       const matchSearch =
         !filterSearch ||
         (item.name && item.name.toLowerCase().includes(filterSearch.toLowerCase())) ||
@@ -434,6 +603,12 @@ export default function BpasInventoryWorkspace() {
         (item.sku && item.sku.toLowerCase().includes(filterSearch.toLowerCase())) ||
         (item.brand_name && item.brand_name.toLowerCase().includes(filterSearch.toLowerCase())) ||
         (item.brand && String(item.brand).toLowerCase().includes(filterSearch.toLowerCase()));
+
+      const itemBillerId = item.biller_id || item.storeId || item.shop_id || 3;
+      const matchBiller =
+        filterBiller === 'all' ||
+        String(itemBillerId) === String(filterBiller) ||
+        (item.billerName && item.billerName.toLowerCase() === String(filterBiller).toLowerCase());
 
       const matchCategory =
         filterCategory === 'all' ||
@@ -465,15 +640,16 @@ export default function BpasInventoryWorkspace() {
         filterWarehouse === 'all' ||
         (Array.isArray(item.warehouse_stock) && item.warehouse_stock.some((w) => String(w.warehouse_id) === String(filterWarehouse)));
 
-      return matchSearch && matchCategory && matchBrand && matchType && matchStockStatus && matchWarehouse;
+      return matchSearch && matchBiller && matchCategory && matchBrand && matchType && matchStockStatus && matchWarehouse;
     });
-  }, [productsList, filterSearch, filterCategory, filterBrand, filterType, filterStockStatus, filterWarehouse]);
+  }, [productsList, filterSearch, filterBiller, filterCategory, filterBrand, filterType, filterStockStatus, filterWarehouse]);
 
   // Navigation handlers
   const handleOpenAddProduct = () => {
     setEditingRecord(null);
     setPageMode('add');
-    navigate('/admins/products?action=add', { replace: true });
+    const qs = filterBiller && filterBiller !== 'all' ? `?action=add&biller_id=${filterBiller}` : '?action=add';
+    navigate(`/admins/products${qs}`, { replace: true });
   };
 
   const handleEditProduct = (record) => {
@@ -516,7 +692,12 @@ export default function BpasInventoryWorkspace() {
     }
     let successCount = 0;
     let archivedCount = 0;
-    for (const id of selectedRowKeys) {
+    const ids = Array.from(
+      new Set(
+        selectedRowKeys.map((k, idx) => resolveRecordId(selectedRows[idx], k)).filter((v) => v !== undefined && v !== null)
+      )
+    );
+    for (const id of ids) {
       try {
         const res = await axios.delete(`/api/admin/products/${id}`, { headers: getAuthHeaders() });
         if (res.data?.archived) archivedCount++;
@@ -524,15 +705,21 @@ export default function BpasInventoryWorkspace() {
       } catch (_) {}
     }
     setSelectedRowKeys([]);
+    setSelectedRows([]);
     message.success(`Processed deletion: ${successCount} deleted, ${archivedCount} safely archived.`);
     fetchLiveProducts();
   };
 
   const handleOpenBarcodePrint = (items = []) => {
+    const selectedIds = new Set(
+      selectedRowKeys.map((k, idx) => resolveRecordId(selectedRows[idx], k))
+    );
     const targets = items.length
       ? items
+      : selectedRows.length
+      ? selectedRows
       : selectedRowKeys.length
-      ? productsList.filter((p) => selectedRowKeys.includes(p.id))
+      ? productsList.filter((p) => selectedIds.has(p.id))
       : productsList.slice(0, 10);
     setBarcodeSelectedItems(targets);
     setPageMode('barcode');
@@ -623,7 +810,12 @@ export default function BpasInventoryWorkspace() {
         message.error(res.data?.message || 'Failed to receive stock');
       }
     } catch (err) {
-      message.error(err.response?.data?.message || 'Validation error or server error');
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
+      message.error(err.response?.data?.message || 'បរាជ័យក្នុងការទទួលទំនិញចូលស្តុក');
     }
   };
 
@@ -641,7 +833,12 @@ export default function BpasInventoryWorkspace() {
         message.error(res.data?.message || 'Failed to issue stock');
       }
     } catch (err) {
-      message.error(err.response?.data?.message || 'Stock balance insufficient or request invalid');
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
+      message.error(err.response?.data?.message || 'ចំនួនស្តុកមិនគ្រប់គ្រាន់ ឬសំណើមិនត្រឹមត្រូវ');
     }
   };
 
@@ -673,7 +870,12 @@ export default function BpasInventoryWorkspace() {
         message.error(res.data?.message || 'Failed to record adjustment');
       }
     } catch (err) {
-      message.error(err.response?.data?.message || 'Validation error or server error');
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
+      message.error(err.response?.data?.message || 'បរាជ័យក្នុងការទទួលទំនិញចូលស្តុក');
     }
   };
 
@@ -706,14 +908,24 @@ export default function BpasInventoryWorkspace() {
         message.error(res.data?.message || 'Failed to transfer stock');
       }
     } catch (err) {
-      message.error(err.response?.data?.message || 'Source warehouse has insufficient balance or request failed');
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
+      message.error(err.response?.data?.message || 'ឃ្លាំងប្រភពមិនមានស្តុកគ្រប់គ្រាន់ ឬសំណើផ្ទេរមិនត្រឹមត្រូវ');
     }
   };
 
   // Export to CSV
   const handleExportExcel = () => {
-    const targetItems = selectedRowKeys.length
-      ? productsList.filter((p) => selectedRowKeys.includes(p.id))
+    const selectedIds = new Set(
+      selectedRowKeys.map((k, idx) => resolveRecordId(selectedRows[idx], k))
+    );
+    const targetItems = selectedRows.length
+      ? selectedRows
+      : selectedRowKeys.length
+      ? productsList.filter((p) => selectedIds.has(p.id))
       : filteredProducts;
 
     const headers = ['ID', 'Code', 'Name', 'Type', 'Category', 'Unit', 'Cost', 'Price', 'Stock Quantity', 'Variants Count', 'Alert Qty'];
@@ -874,10 +1086,10 @@ export default function BpasInventoryWorkspace() {
     ];
 
     return (
-      <div style={{ padding: '12px 16px', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', margin: '6px 0' }}>
+      <div style={{ padding: '12px 16px', background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f8fafc', borderRadius: 8, border: `1px solid ${adminTheme.border}`, margin: '6px 0' }}>
         <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
-          <Text strong style={{ color: '#1e293b', fontSize: 12 }}>
-            <TagsOutlined style={{ color: '#2563eb', marginRight: 6 }} />
+          <Text strong style={{ color: adminTheme.text, fontSize: 12 }}>
+            <TagsOutlined style={{ color: adminTheme.isDark ? '#60a5fa' : '#2563eb', marginRight: 6 }} />
             Configured Product Variants ({variants.length})
           </Text>
           <Space size={6}>
@@ -920,7 +1132,7 @@ export default function BpasInventoryWorkspace() {
             cursor: 'pointer',
             border: `1px solid ${adminTheme.border}`,
             margin: '0 auto',
-            background: '#f8fafc',
+            background: adminTheme.cardMuted,
           }}
         >
           <img
@@ -1000,6 +1212,29 @@ export default function BpasInventoryWorkspace() {
       },
     },
     {
+      title: 'Store (ហាង)',
+      dataIndex: 'billerName',
+      key: 'billerName',
+      width: 170,
+      render: (billerName, record) => {
+        const storeLabel =
+          billerName ||
+          record.biller_name ||
+          record.storeName ||
+          record.shopName ||
+          'Aura Specialty Coffee';
+        return (
+          <Tag
+            color="geekblue"
+            icon={<ShopOutlined />}
+            style={{ borderRadius: 6, fontWeight: 600, fontSize: 11.5 }}
+          >
+            {storeLabel}
+          </Tag>
+        );
+      },
+    },
+    {
       title: t('category', 'Category'),
       dataIndex: 'category_name',
       key: 'category_name',
@@ -1071,9 +1306,24 @@ export default function BpasInventoryWorkspace() {
       align: 'right',
       sorter: (a, b) => (a.quantity ?? a.stockCount ?? 0) - (b.quantity ?? b.stockCount ?? 0),
       render: (qty, record) => {
+        const isServiceOrDigital = record.type === 'service' || record.type === 'digital';
+        const isUntrackedService = isServiceOrDigital && Number(record.track_quantity) === 0;
+        if (isUntrackedService) {
+          return (
+            <div style={{ textAlign: 'right' }}>
+              <Tag color="purple" style={{ margin: 0, fontWeight: 700, borderRadius: 4 }}>
+                Service
+              </Tag>
+              <div style={{ fontSize: 10, color: '#6366f1', fontWeight: 600, marginTop: 2 }}>
+                No Qty Check
+              </div>
+            </div>
+          );
+        }
         const count = Number(qty ?? record.stockCount ?? 0);
         const alertQty = Number(record.alert_quantity ?? record.alertQuantity ?? 10);
-        const isOut = count <= 0;
+        const isOversold = count < 0;
+        const isOut = count === 0;
         const isLow = count > 0 && count <= alertQty;
 
         return (
@@ -1082,15 +1332,20 @@ export default function BpasInventoryWorkspace() {
               style={{
                 fontWeight: 800,
                 fontSize: 13,
-                color: isOut ? '#dc2626' : isLow ? '#ea580c' : '#16a34a',
-                padding: '2px 6px',
+                color: isOversold || isOut ? '#dc2626' : isLow ? '#ea580c' : '#16a34a',
+                padding: '2px 7px',
                 borderRadius: 4,
-                background: isOut ? '#fee2e2' : isLow ? '#ffedd5' : 'transparent',
+                background: isOversold ? '#fecaca' : isOut ? '#fee2e2' : isLow ? '#ffedd5' : 'transparent',
+                border: isOversold ? '1px solid #f87171' : 'none',
               }}
             >
               {count}
             </span>
-            {isOut ? (
+            {isOversold ? (
+              <div style={{ fontSize: 10, color: '#b91c1c', fontWeight: 700, marginTop: 2 }}>
+                Oversold
+              </div>
+            ) : isOut ? (
               <div style={{ fontSize: 10, color: '#dc2626', fontWeight: 700, marginTop: 2 }}>
                 Out of Stock
               </div>
@@ -1106,18 +1361,46 @@ export default function BpasInventoryWorkspace() {
     {
       title: 'Warehouse Distribution',
       key: 'warehouse_breakdown',
-      width: 170,
+      width: 215,
       render: (_, record) => {
         const breakdown = record.warehouse_stock;
         if (Array.isArray(breakdown) && breakdown.length > 0) {
           return (
-            <div style={{ fontSize: 11, display: 'flex', flexDirection: 'column', gap: 2 }}>
-              {breakdown.map((w) => (
-                <div key={w.warehouse_id} style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: '#64748b' }}>{w.warehouse_name || `WH ${w.warehouse_id}`}:</span>
-                  <strong style={{ color: '#0284c7' }}>{w.quantity}</strong>
-                </div>
-              ))}
+            <div style={{ fontSize: 11.5, display: 'flex', flexDirection: 'column', gap: 3, minWidth: 165 }}>
+              {breakdown.map((w) => {
+                const wQty = Number(w.quantity) || 0;
+                return (
+                  <div
+                    key={w.warehouse_id}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 10,
+                    }}
+                  >
+                    <span
+                      style={{
+                        color: '#64748b',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {w.warehouse_name || `WH ${w.warehouse_id}`}:
+                    </span>
+                    <strong
+                      style={{
+                        color: wQty < 0 ? '#dc2626' : wQty === 0 ? '#64748b' : '#0284c7',
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {wQty}
+                    </strong>
+                  </div>
+                );
+              })}
             </div>
           );
         }
@@ -1273,6 +1556,23 @@ export default function BpasInventoryWorkspace() {
     },
   ];
 
+  // Stores (ហាង / Billers) dropdown menu
+  const storeMenuItems = [
+    {
+      key: 'all',
+      icon: <ShopOutlined />,
+      label: 'All Stores (គ្រប់ហាងទាំងអស់)',
+      onClick: () => setFilterBiller('all'),
+    },
+    { type: 'divider' },
+    ...billersList.map((b) => ({
+      key: String(b.id),
+      icon: <ShopOutlined style={{ color: '#2563eb' }} />,
+      label: b.company || b.name,
+      onClick: () => setFilterBiller(String(b.id)),
+    })),
+  ];
+
   // Warehouses dropdown menu
   const warehouseMenuItems = [
     {
@@ -1396,6 +1696,20 @@ export default function BpasInventoryWorkspace() {
             )}
 
             {activeTab === 'products' && (
+              <Button
+                icon={<SyncOutlined spin={isSyncing} />}
+                onClick={() => fetchLiveProducts()}
+                loading={isSyncing}
+                style={{
+                  fontWeight: 700,
+                  borderRadius: 8,
+                }}
+              >
+                {isSyncing ? 'Syncing...' : 'Sync Catalog'}
+              </Button>
+            )}
+
+            {activeTab === 'products' && (
               <Tooltip title={showFilterDrawer ? t('hide_filters', 'Hide Filters') : t('show_advanced_filters', 'Show Advanced Filters')}>
                 <Button
                   type="text"
@@ -1411,6 +1725,27 @@ export default function BpasInventoryWorkspace() {
                   {showFilterDrawer ? t('collapse_filters', 'Collapse Filters') : t('filter_products', 'Filter Products')}
                 </Button>
               </Tooltip>
+            )}
+
+            {activeTab === 'products' && (
+              <Dropdown menu={{ items: storeMenuItems }} trigger={['click']}>
+                <Button
+                  style={{
+                    fontWeight: 700,
+                    borderRadius: 8,
+                    borderColor: filterBiller !== 'all' ? '#2563eb' : undefined,
+                    color: filterBiller !== 'all' ? '#2563eb' : undefined,
+                  }}
+                  icon={<ShopOutlined />}
+                >
+                  {filterBiller === 'all'
+                    ? 'All Stores (ហាង)'
+                    : billersList.find((b) => String(b.id) === String(filterBiller))?.company ||
+                      billersList.find((b) => String(b.id) === String(filterBiller))?.name ||
+                      'Selected Store'}{' '}
+                  <DownOutlined style={{ fontSize: 10 }} />
+                </Button>
+              </Dropdown>
             )}
 
             <Dropdown menu={{ items: warehouseMenuItems }} trigger={['click']}>
@@ -1459,6 +1794,25 @@ export default function BpasInventoryWorkspace() {
                     onChange={(e) => setFilterSearch(e.target.value)}
                     allowClear
                   />
+                </div>
+              </Col>
+              <Col xs={12} sm={6} md={4}>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 700, color: adminTheme.text, display: 'block', marginBottom: 6 }}>
+                    Store / Shop (ហាង):
+                  </label>
+                  <Select
+                    value={filterBiller}
+                    onChange={setFilterBiller}
+                    style={{ width: '100%' }}
+                  >
+                    <Option value="all">All Stores (គ្រប់ហាង)</Option>
+                    {billersList.map((b) => (
+                      <Option key={b.id} value={String(b.id)}>
+                        {b.company || b.name}
+                      </Option>
+                    ))}
+                  </Select>
                 </div>
               </Col>
               <Col xs={12} sm={6} md={4}>
@@ -1626,15 +1980,23 @@ export default function BpasInventoryWorkspace() {
 
             <Table
               rowKey="id"
+              loading={isSyncing}
               columns={columns}
               dataSource={filteredProducts}
+              onRow={buildDetailRowProps((record) => {
+                setDetailProduct(record);
+                setIsDetailModalOpen(true);
+              })}
               expandable={{
                 expandedRowRender,
                 rowExpandable: (record) => (record.variants && record.variants.length > 0) || (record.variant_count && record.variant_count > 0),
               }}
               rowSelection={{
                 selectedRowKeys,
-                onChange: (keys) => setSelectedRowKeys(keys),
+                onChange: (keys, rows) => {
+                  setSelectedRowKeys(keys);
+                  setSelectedRows((rows || []).filter(Boolean));
+                },
               }}
               pagination={{
                 pageSize: 15,
@@ -1734,8 +2096,35 @@ export default function BpasInventoryWorkspace() {
                   }
                   style={{ borderRadius: 10, border: `1px solid ${adminTheme.border}` }}
                 >
+                  <ListBulkActionsBar
+                    selectedCount={attrValSelection.selectedCount}
+                    totalCount={attributeValuesList.length}
+                    itemLabel="attribute values"
+                    onExportSelected={() =>
+                      attrValSelection.exportSelected({
+                        columns: [
+                          { title: 'Value Name', dataIndex: 'value' },
+                          { title: 'Color / Hex Code', dataIndex: 'color_code' },
+                          { title: 'Sort Order', dataIndex: 'sort_order' },
+                        ],
+                        fileName: 'aura_attribute_values',
+                      })
+                    }
+                    onBulkDelete={
+                      selectedAttribute
+                        ? () =>
+                            attrValSelection.runBulkDelete(
+                              (id) => axios.delete(`/api/admin/attributes/${selectedAttribute.id}/values/${id}`, { headers: getAuthHeaders() }),
+                              { onRefresh: () => fetchAttributeValues(selectedAttribute.id), entityLabel: 'attribute value' }
+                            )
+                        : undefined
+                    }
+                    bulkDeleting={attrValSelection.bulkDeleting}
+                    onClear={attrValSelection.clearSelection}
+                  />
                   <Table
                     rowKey="id"
+                    rowSelection={attrValSelection.rowSelection}
                     dataSource={attributeValuesList}
                     pagination={false}
                     size="small"
@@ -1816,10 +2205,51 @@ export default function BpasInventoryWorkspace() {
                 Refresh Balances
               </Button>
             </Flex>
+            <ListBulkActionsBar
+              selectedCount={warehouseStockSelection.selectedCount}
+              totalCount={warehouseStockData.length}
+              itemLabel="warehouse stock rows"
+              onExportSelected={() =>
+                warehouseStockSelection.exportSelected({
+                  columns: [
+                    { title: 'Warehouse', dataIndex: 'warehouse_name' },
+                    { title: 'Product', dataIndex: 'product_name' },
+                    { title: 'Variant Name', dataIndex: 'variant_name' },
+                    { title: 'SKU / Barcode', exportValue: (r) => r.variant_sku || r.product_code || '' },
+                    { title: 'Available Quantity', dataIndex: 'quantity' },
+                    { title: 'Unit', exportValue: (r) => r.unit_name || 'Pcs' },
+                    { title: 'Avg Unit Cost', exportValue: (r) => r.avg_cost || r.product_cost || 0 },
+                    {
+                      title: 'Stock Valuation',
+                      exportValue: (r) =>
+                        (Number(r.quantity || r.product_warehouse_quantity) || 0) *
+                        (Number(r.avg_cost || r.product_cost) || 0),
+                    },
+                    { title: 'Alert Qty', dataIndex: 'alert_quantity' },
+                  ],
+                  fileName: 'aura_warehouse_stock',
+                })
+              }
+              onClear={warehouseStockSelection.clearSelection}
+            />
             <Table
               rowKey={(r) => r.unique_row_key || `${r.warehouse_id}_${r.product_id}_${r.variant_id || r.option_id || 0}_${r.wp_id || r.id || 'wh_p'}`}
+              rowSelection={warehouseStockSelection.rowSelection}
               loading={isWarehouseStockLoading}
               dataSource={warehouseStockData}
+              onRow={buildDetailRowProps((record) => {
+                const pid = record.product_id || record.id;
+                if (!pid) return;
+                setDetailProduct({
+                  id: pid,
+                  name: record.product_name,
+                  code: record.product_code || record.variant_sku,
+                  cost: record.avg_cost || record.product_cost || 0,
+                  price: record.price || 0,
+                  quantity: record.quantity || 0,
+                });
+                setIsDetailModalOpen(true);
+              })}
               columns={[
                 {
                   title: 'Warehouse',
@@ -1936,92 +2366,330 @@ export default function BpasInventoryWorkspace() {
         {/* TAB 4: Stock Movement Audit Ledger */}
         {activeTab === 'movements' && (
           <div>
-            <Flex justify="space-between" align="center" style={{ marginBottom: 14 }}>
+            <Flex justify="space-between" align="center" wrap="wrap" gap={12} style={{ marginBottom: 14 }}>
               <span style={{ fontSize: 13, color: adminTheme.subtext }}>
-                Complete immutable ledger trail of stock changes (receipts, issues, adjustments, transfers, sales)
+                Complete immutable ledger trail of stock changes (Purchase Receives, GRN Stock Control, Issues, Adjustments, Transfers, Sales)
               </span>
-              <Button icon={<SyncOutlined spin={isMovementsLoading} />} onClick={fetchMovements}>
-                Refresh Ledger
-              </Button>
+              <Space wrap>
+                <Input.Search
+                  allowClear
+                  placeholder="Search ref, PO, product, batch, rack..."
+                  style={{ width: 230 }}
+                  value={movementSearch}
+                  onChange={(e) => setMovementSearch(e.target.value)}
+                  onSearch={(val) => fetchMovements(val, movementTransactionFilter, movementBatchFilter, movementExpiryFilter)}
+                />
+                <Input
+                  allowClear
+                  placeholder="Batch / Lot No"
+                  style={{ width: 135 }}
+                  value={movementBatchFilter}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setMovementBatchFilter(v);
+                    if (!v) fetchMovements(movementSearch, movementTransactionFilter, '', movementExpiryFilter);
+                  }}
+                  onPressEnter={() => fetchMovements(movementSearch, movementTransactionFilter, movementBatchFilter, movementExpiryFilter)}
+                />
+                <Select
+                  style={{ width: 145 }}
+                  value={movementExpiryFilter}
+                  onChange={(val) => {
+                    setMovementExpiryFilter(val);
+                    fetchMovements(movementSearch, movementTransactionFilter, movementBatchFilter, val);
+                  }}
+                >
+                  <Select.Option value="all">All Expiry</Select.Option>
+                  <Select.Option value="has_expiry">Has Expiry Date</Select.Option>
+                  <Select.Option value="expiring_soon">Expiring (30d)</Select.Option>
+                  <Select.Option value="expired">Expired</Select.Option>
+                </Select>
+                <Select
+                  style={{ width: 190 }}
+                  value={movementTransactionFilter}
+                  onChange={(val) => {
+                    setMovementTransactionFilter(val);
+                    fetchMovements(movementSearch, val, movementBatchFilter, movementExpiryFilter);
+                  }}
+                >
+                  <Select.Option value="all">All Transactions</Select.Option>
+                  <Select.Option value="Opening">Opening Stock</Select.Option>
+                  <Select.Option value="Receives">Receives (From Purchase GRN)</Select.Option>
+                  <Select.Option value="Purchases">Purchases (Direct)</Select.Option>
+                  <Select.Option value="stock_received">Stock Received (Direct)</Select.Option>
+                  <Select.Option value="Purchase Reversal">Purchase Reversal</Select.Option>
+                  <Select.Option value="Sale">Sale</Select.Option>
+                  <Select.Option value="POS">POS</Select.Option>
+                  <Select.Option value="Sale Reversal">Sale Reversal</Select.Option>
+                  <Select.Option value="transfer_in">Transfer In</Select.Option>
+                  <Select.Option value="transfer_out">Transfer Out</Select.Option>
+                  <Select.Option value="QuantityAdjustment">Quantity Adjustment</Select.Option>
+                  <Select.Option value="using_stock">Using Stock</Select.Option>
+                  <Select.Option value="Consignment">Consignment</Select.Option>
+                  <Select.Option value="Reward">Reward Exchange</Select.Option>
+                </Select>
+                <Button
+                  icon={stockHealthStatus?.healthy ? <CheckCircleOutlined style={{ color: '#16a34a' }} /> : <WarningOutlined />}
+                  loading={isCheckingHealth}
+                  onClick={checkStockHealth}
+                >
+                  Ledger Audit
+                </Button>
+                {stockHealthStatus && !stockHealthStatus.healthy && (
+                  <Popconfirm
+                    title="Rebuild all summary stock tables from aura_stock_movement?"
+                    onConfirm={rebuildStockBalances}
+                    okText="Rebuild Now"
+                  >
+                    <Button danger loading={isCheckingHealth}>
+                      Fix Drift ({(stockHealthStatus.products?.drifted_products || 0) + (stockHealthStatus.warehouses_products?.drifted_warehouse_rows || 0) + (stockHealthStatus.variants?.drifted_variants || 0)})
+                    </Button>
+                  </Popconfirm>
+                )}
+                <Button onClick={() => setActiveTab('stock-received')}>
+                  Stock Received (GRN)
+                </Button>
+                <Button icon={<SyncOutlined spin={isMovementsLoading} />} onClick={() => fetchMovements()}>
+                  Refresh Ledger
+                </Button>
+              </Space>
             </Flex>
+            <ListBulkActionsBar
+              selectedCount={movementsSelection.selectedCount}
+              totalCount={movementsData.length}
+              itemLabel="stock movements"
+              onExportSelected={() =>
+                movementsSelection.exportSelected({
+                  columns: [
+                    { title: 'Date & Time', dataIndex: 'date' },
+                    { title: 'Reference No', dataIndex: 'reference_no' },
+                    { title: 'Movement Type', dataIndex: 'transaction' },
+                    { title: 'Source Purchase', dataIndex: 'purchase_reference_no' },
+                    { title: 'Warehouse', dataIndex: 'warehouse_name' },
+                    { title: 'Rack', dataIndex: 'rack_code' },
+                    { title: 'Product', dataIndex: 'product_name' },
+                    { title: 'Variant', dataIndex: 'variant_name' },
+                    { title: 'Batch No', dataIndex: 'batch_no' },
+                    { title: 'Expiry', dataIndex: 'expiry' },
+                    { title: 'Serial No', dataIndex: 'serial_no' },
+                    { title: 'Quantity Change', dataIndex: 'quantity' },
+                    { title: 'Balance After', dataIndex: 'balance_after' },
+                    { title: 'Unit Cost', dataIndex: 'real_unit_cost' },
+                  ],
+                  fileName: 'aura_stock_movements',
+                })
+              }
+              onClear={movementsSelection.clearSelection}
+            />
             <Table
               rowKey="id"
+              rowSelection={movementsSelection.rowSelection}
               loading={isMovementsLoading}
               dataSource={movementsData}
+              scroll={{ x: 1380 }}
               columns={[
                 {
                   title: 'Date & Time',
-                  dataIndex: 'created_at',
-                  key: 'created_at',
-                  width: 160,
-                  render: (dt) => <span style={{ fontSize: 12 }}>{dt ? new Date(dt).toLocaleString() : '—'}</span>,
+                  dataIndex: 'date',
+                  key: 'date',
+                  width: 155,
+                  render: (dt, r) => {
+                    const rawDate = dt || r.created_at || r.actual_date;
+                    return <span style={{ fontSize: 12 }}>{rawDate ? new Date(rawDate).toLocaleString() : '—'}</span>;
+                  },
                 },
                 {
                   title: 'Reference No',
                   dataIndex: 'reference_no',
                   key: 'reference_no',
-                  width: 150,
+                  width: 145,
                   render: (ref) => <strong style={{ color: '#2563eb', fontFamily: 'monospace' }}>{ref || '—'}</strong>,
                 },
                 {
                   title: 'Movement Type',
-                  dataIndex: 'type',
-                  key: 'type',
-                  width: 160,
-                  render: (type) => {
-                    const tStr = (type || '').toLowerCase();
-                    if (tStr.includes('receive') || tStr.includes('purchase')) {
-                      return <Tag color="green" icon={<ArrowDownOutlined />}>{type}</Tag>;
+                  dataIndex: 'transaction',
+                  key: 'transaction',
+                  width: 145,
+                  render: (tx, r) => {
+                    const label = tx || r.type || 'Unknown';
+                    const tStr = label.toLowerCase();
+                    if (tStr.includes('reversal')) {
+                      return <Tag color="red" icon={<ArrowUpOutlined />}>{label}</Tag>;
                     }
-                    if (tStr.includes('issue') || tStr.includes('sale')) {
-                      return <Tag color="red" icon={<ArrowUpOutlined />}>{type}</Tag>;
+                    if (tStr.includes('receive') || tStr.includes('purchase') || tStr === 'transfer_in' || tStr === 'opening' || tStr === 'initial_stock' || tStr.includes('return')) {
+                      return <Tag color="green" icon={<ArrowDownOutlined />}>{label}</Tag>;
+                    }
+                    if (tStr.includes('issue') || tStr.includes('sale') || tStr === 'pos' || tStr === 'transfer_out' || tStr === 'adjustment_sub' || tStr === 'using_stock' || tStr === 'consignment' || tStr === 'reward') {
+                      return <Tag color="red" icon={<ArrowUpOutlined />}>{label}</Tag>;
                     }
                     if (tStr.includes('transfer')) {
-                      return <Tag color="purple" icon={<SwapOutlined />}>{type}</Tag>;
+                      return <Tag color="purple" icon={<SwapOutlined />}>{label}</Tag>;
                     }
-                    return <Tag color="orange" icon={<ToolOutlined />}>{type}</Tag>;
+                    return <Tag color="orange" icon={<ToolOutlined />}>{label}</Tag>;
                   },
                 },
                 {
-                  title: 'Warehouse',
+                  title: 'Source / Lineage',
+                  key: 'source',
+                  width: 150,
+                  render: (_, r) => {
+                    if (r.purchase_reference_no) {
+                      return (
+                        <Tag
+                          color="cyan"
+                          style={{ cursor: 'pointer', fontSize: 11 }}
+                          onClick={() => navigate(r.stock_received_id ? '/admins/stock-received' : '/admins/purchases')}
+                        >
+                          From Purchase: {r.purchase_reference_no}
+                        </Tag>
+                      );
+                    }
+                    if (r.stock_received_id) {
+                      return (
+                        <Tag
+                          color="blue"
+                          style={{ cursor: 'pointer', fontSize: 11 }}
+                          onClick={() => navigate('/admins/stock-received')}
+                        >
+                          GRN #{r.stock_received_id}
+                        </Tag>
+                      );
+                    }
+                    return <span style={{ color: '#94a3b8', fontSize: 12 }}>—</span>;
+                  },
+                },
+                {
+                  title: 'Warehouse / Rack',
                   dataIndex: 'warehouse_name',
                   key: 'warehouse_name',
-                  width: 160,
-                  render: (w) => <span>{w || 'Default Storage'}</span>,
+                  width: 165,
+                  render: (w, r) => (
+                    <div>
+                      <div style={{ fontWeight: 500 }}>{w || 'Default Storage'}</div>
+                      {(r.rack_code || r.rack_name) && (
+                        <Tag color="geekblue" style={{ fontSize: 10.5, marginTop: 2 }}>
+                          Rack: {r.rack_code || r.rack_name}
+                        </Tag>
+                      )}
+                    </div>
+                  ),
                 },
                 {
                   title: 'Product',
                   dataIndex: 'product_name',
                   key: 'product_name',
-                  render: (p) => <span style={{ fontWeight: 600 }}>{p}</span>,
+                  width: 210,
+                  render: (p, r) => (
+                    <div>
+                      <span style={{ fontWeight: 600 }}>{p}</span>
+                      {r.product_code && <div style={{ fontSize: 11, color: '#94a3b8' }}>SKU: {r.product_code}</div>}
+                    </div>
+                  ),
                 },
                 {
                   title: 'Variant',
                   dataIndex: 'variant_name',
                   key: 'variant_name',
+                  width: 110,
                   render: (v) => (v ? <Tag color="purple">{v}</Tag> : <span style={{ color: '#94a3b8' }}>—</span>),
+                },
+                {
+                  title: 'Batch / Expiry / Serial',
+                  key: 'dimensions',
+                  width: 165,
+                  render: (_, r) => {
+                    const hasAny = r.batch_no || r.expiry || r.serial_no;
+                    if (!hasAny) return <span style={{ color: '#94a3b8', fontSize: 12 }}>—</span>;
+                    let expColor = 'blue';
+                    if (r.expiry) {
+                      const days = Math.ceil((new Date(`${r.expiry}T00:00:00`).getTime() - Date.now()) / 86400000);
+                      if (days < 0) expColor = 'red';
+                      else if (days <= 30) expColor = 'orange';
+                      else expColor = 'green';
+                    }
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        {r.batch_no && (
+                          <Tag color="cyan" style={{ fontSize: 10.5, margin: 0, width: 'fit-content' }}>
+                            Batch: {r.batch_no}
+                          </Tag>
+                        )}
+                        {r.expiry && (
+                          <Tag color={expColor} style={{ fontSize: 10.5, margin: 0, width: 'fit-content' }}>
+                            Exp: {r.expiry}
+                          </Tag>
+                        )}
+                        {r.serial_no && (
+                          <Tag color="default" style={{ fontSize: 10.5, margin: 0, width: 'fit-content', fontFamily: 'monospace' }}>
+                            SN: {r.serial_no}
+                          </Tag>
+                        )}
+                      </div>
+                    );
+                  },
                 },
                 {
                   title: 'Quantity Change',
                   dataIndex: 'quantity',
                   key: 'quantity',
                   align: 'right',
+                  width: 130,
                   render: (qty, r) => {
                     const q = Number(qty) || 0;
-                    const isNeg = r.type === 'stock_issued' || r.type === 'transfer_out' || r.type === 'adjustment_sub' || r.type === 'sale';
+                    const uQty = Number(r.unit_quantity) || 0;
+                    const tStr = String(r.transaction || r.type || '').toLowerCase();
+                    const isNeg = q < 0 || (q > 0 && (tStr === 'stock_issued' || tStr === 'transfer_out' || tStr === 'adjustment_sub'));
+                    const absQ = Math.abs(q);
                     return (
-                      <strong style={{ color: isNeg ? '#dc2626' : '#16a34a', fontSize: 13 }}>
-                        {isNeg ? `-${q}` : `+${q}`}
+                      <div>
+                        <strong style={{ color: isNeg ? '#dc2626' : '#16a34a', fontSize: 13 }}>
+                          {isNeg ? `-${absQ}` : `+${absQ}`}
+                        </strong>
+                        {r.unit_code && Math.abs(uQty) > 0 && Math.abs(uQty) !== absQ && (
+                          <div style={{ fontSize: 11, color: '#64748b' }}>
+                            ({Math.abs(uQty)} {r.unit_code})
+                          </div>
+                        )}
+                      </div>
+                    );
+                  },
+                },
+                {
+                  title: 'Balance After',
+                  dataIndex: 'balance_after',
+                  key: 'balance_after',
+                  align: 'right',
+                  width: 115,
+                  render: (bal) => {
+                    if (bal === null || bal === undefined) {
+                      return <span style={{ color: '#94a3b8', fontSize: 12 }}>—</span>;
+                    }
+                    const b = Number(bal);
+                    return (
+                      <strong
+                        style={{
+                          color: b < 0 ? '#dc2626' : b === 0 ? '#64748b' : '#0f172a',
+                          background: b < 0 ? '#fee2e2' : 'transparent',
+                          padding: b < 0 ? '1px 6px' : 0,
+                          borderRadius: 4,
+                          fontSize: 12.5,
+                        }}
+                      >
+                        {b}
                       </strong>
                     );
                   },
                 },
                 {
                   title: 'Unit Cost',
-                  dataIndex: 'unit_cost',
-                  key: 'unit_cost',
+                  dataIndex: 'real_unit_cost',
+                  key: 'real_unit_cost',
                   align: 'right',
-                  render: (c) => (c ? formatCurrency(c) : '—'),
+                  width: 105,
+                  render: (c, r) => {
+                    const val = c ?? r.unit_cost;
+                    return val !== undefined && val !== null && Number(val) > 0 ? formatCurrency(val) : '—';
+                  },
                 },
               ]}
               pagination={{ pageSize: 25 }}
@@ -2128,8 +2796,8 @@ export default function BpasInventoryWorkspace() {
                 receiveForm.setFieldsValue({ option_id: null });
               }}
             >
-              {productsList.map((p) => (
-                <Option key={p.id} value={p.id}>{p.name} ({p.code})</Option>
+              {productsList.map((p, idx) => (
+                <Option key={`${p.id}-${idx}`} value={p.id}>{p.name} ({p.code})</Option>
               ))}
             </Select>
           </Form.Item>
@@ -2205,8 +2873,8 @@ export default function BpasInventoryWorkspace() {
                 issueForm.setFieldsValue({ option_id: null });
               }}
             >
-              {productsList.map((p) => (
-                <Option key={p.id} value={p.id}>{p.name} ({p.code})</Option>
+              {productsList.map((p, idx) => (
+                <Option key={`${p.id}-${idx}`} value={p.id}>{p.name} ({p.code})</Option>
               ))}
             </Select>
           </Form.Item>
@@ -2295,8 +2963,8 @@ export default function BpasInventoryWorkspace() {
                 adjustmentForm.setFieldsValue({ option_id: null });
               }}
             >
-              {productsList.map((p) => (
-                <Option key={p.id} value={p.id}>{p.name} ({p.code})</Option>
+              {productsList.map((p, idx) => (
+                <Option key={`${p.id}-${idx}`} value={p.id}>{p.name} ({p.code})</Option>
               ))}
             </Select>
           </Form.Item>
@@ -2380,8 +3048,8 @@ export default function BpasInventoryWorkspace() {
                 transferForm.setFieldsValue({ option_id: null });
               }}
             >
-              {productsList.map((p) => (
-                <Option key={p.id} value={p.id}>{p.name} ({p.code})</Option>
+              {productsList.map((p, idx) => (
+                <Option key={`${p.id}-${idx}`} value={p.id}>{p.name} ({p.code})</Option>
               ))}
             </Select>
           </Form.Item>
@@ -2421,6 +3089,11 @@ export default function BpasInventoryWorkspace() {
               fetchAttributes();
             }
           } catch (err) {
+            if (err.errorFields && err.errorFields.length > 0) {
+              const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+              message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់៖ ${missing.join(', ')}`);
+              return;
+            }
             message.error('Failed to create attribute');
           }
         }}
@@ -2450,6 +3123,11 @@ export default function BpasInventoryWorkspace() {
               fetchAttributeValues(selectedAttribute.id);
             }
           } catch (err) {
+            if (err.errorFields && err.errorFields.length > 0) {
+              const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+              message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់៖ ${missing.join(', ')}`);
+              return;
+            }
             message.error('Failed to add attribute value');
           }
         }}
@@ -2467,97 +3145,15 @@ export default function BpasInventoryWorkspace() {
         </Form>
       </Modal>
 
-      {/* MODAL: Product Details */}
-      <Modal
-        title={detailProduct ? `${detailProduct.name} (${detailProduct.code})` : 'Product Details'}
+      {/* MODAL: Full AURA_v1-Parity Product Details Popup */}
+      <ProductDetailModal
         open={isDetailModalOpen}
-        onCancel={() => setIsDetailModalOpen(false)}
-        footer={[
-          <Button key="print" icon={<PrinterOutlined />} onClick={() => window.print()}>
-            Print Details
-          </Button>,
-          <Button key="edit" type="primary" icon={<EditOutlined />} onClick={() => {
-            setIsDetailModalOpen(false);
-            handleEditProduct(detailProduct);
-          }}>
-            Edit Product
-          </Button>,
-          <Button key="close" onClick={() => setIsDetailModalOpen(false)}>
-            Close
-          </Button>,
-        ]}
-        width={760}
-      >
-        {detailProduct && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <Row gutter={24} align="middle">
-              <Col span={8}>
-                <div style={{ width: '100%', height: 180, borderRadius: 10, overflow: 'hidden', border: `1px solid ${adminTheme.border}` }}>
-                  <img
-                    src={detailProduct.image || '/assets/uploads/no_image.png'}
-                    alt={detailProduct.name}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                    onError={(e) => {
-                      e.currentTarget.onerror = null;
-                      e.currentTarget.src = '/assets/uploads/no_image.png';
-                    }}
-                  />
-                </div>
-              </Col>
-              <Col span={16}>
-                <Title level={4} style={{ margin: 0, color: '#2563eb' }}>{detailProduct.name}</Title>
-                <div style={{ fontSize: 13, color: adminTheme.subtext, marginTop: 4 }}>
-                  Barcode / Code: <strong>{detailProduct.code}</strong>
-                </div>
-                <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
-                  <Tag color="blue">{detailProduct.type || 'Standard'}</Tag>
-                  <Tag color="cyan">{detailProduct.category_name || detailProduct.category || 'General'}</Tag>
-                  <Tag color={(detailProduct.quantity ?? detailProduct.stockCount ?? 0) > 0 ? 'green' : 'red'}>
-                    {(detailProduct.quantity ?? detailProduct.stockCount ?? 0) > 0 ? 'In Stock' : 'Out of Stock'}
-                  </Tag>
-                </div>
-                <div style={{ display: 'flex', gap: 24, marginTop: 14 }}>
-                  <div>
-                    <div style={{ fontSize: 11, color: adminTheme.subtext }}>COST PRICE</div>
-                    <div style={{ fontSize: 16, fontWeight: 700 }}>{formatCurrency(detailProduct.cost || detailProduct.price * 0.6)}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 11, color: adminTheme.subtext }}>RETAIL SELLING PRICE</div>
-                    <div style={{ fontSize: 18, fontWeight: 900, color: '#16a34a' }}>{formatCurrency(detailProduct.price)}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 11, color: adminTheme.subtext }}>TOTAL QUANTITY</div>
-                    <div style={{ fontSize: 18, fontWeight: 900, color: '#2563eb' }}>
-                      {detailProduct.quantity ?? detailProduct.stockCount ?? 0} {detailProduct.unit_name || detailProduct.unit || 'Pcs'}
-                    </div>
-                  </div>
-                </div>
-              </Col>
-            </Row>
-
-            {detailProduct.variants && detailProduct.variants.length > 0 && (
-              <div>
-                <Divider style={{ margin: '12px 0' }} />
-                <Text strong>Product Variants ({detailProduct.variants.length}):</Text>
-                <Table
-                  size="small"
-                  style={{ marginTop: 8 }}
-                  pagination={false}
-                  dataSource={detailProduct.variants}
-                  columns={[
-                    { title: 'Variant', dataIndex: 'name', key: 'name' },
-                    { title: 'SKU', dataIndex: 'sku', key: 'sku', render: (s) => <Tag color="geekblue">{s}</Tag> },
-                    { title: 'Barcode', dataIndex: 'barcode', key: 'barcode' },
-                    { title: 'Cost', dataIndex: 'cost', key: 'cost', align: 'right', render: (c) => formatCurrency(c || 0) },
-                    { title: 'Price', dataIndex: 'price', key: 'price', align: 'right', render: (p) => <strong style={{ color: '#16a34a' }}>{formatCurrency(p || 0)}</strong> },
-                    { title: 'Stock', dataIndex: 'quantity', key: 'quantity', align: 'right', render: (q) => <strong>{q}</strong> },
-                  ]}
-                />
-              </div>
-            )}
-          </div>
-        )}
-      </Modal>
+        productId={detailProduct?.id}
+        initialProduct={detailProduct}
+        onClose={() => setIsDetailModalOpen(false)}
+        onEdit={(prod) => handleEditProduct(prod)}
+        onPrintBarcode={(prod) => handleOpenBarcodePrint([prod])}
+      />
 
       {/* MODAL: Bulk Price Update */}
       <Modal

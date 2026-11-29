@@ -50,7 +50,13 @@ if (typeof window !== 'undefined' && console) {
       combined.includes('`defaultValue` will not work on controlled Field') ||
       combined.includes('An empty string ("") was passed to the src attribute') ||
       combined.includes('Instance created by `useForm` is not connected to any Form element') ||
-      combined.includes('triggering nested component updates from render is not allowed')
+      combined.includes('triggering nested component updates from render is not allowed') ||
+      combined.includes('Accessing element.ref was removed in React 19') ||
+      combined.includes('element.ref was removed in React 19') ||
+      combined.includes('ref is now a regular prop') ||
+      combined.includes('`popupClassName` is deprecated') ||
+      (combined.includes('popupClassName') && combined.includes('deprecated')) ||
+      combined.includes('findDOMNode is deprecated')
     );
   };
 

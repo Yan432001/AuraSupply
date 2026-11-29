@@ -7,7 +7,11 @@ const { sendSuccess, sendError, sendPaginated } = require('../../config/utill/re
  */
 exports.receiveStock = async (req, res) => {
   try {
-    const { product_id, option_id, warehouse_id, quantity, unit_cost, reference_no, note } = req.body;
+    const {
+      product_id, option_id, warehouse_id, quantity, unit_cost,
+      unit_id, unit_code, rack_id, rack_code, batch_no, mfg_date, expiry, serial_no,
+      reference_no, note
+    } = req.body;
     const userId = req.user_id || req.user?.id || 1;
 
     if (!product_id) return sendError(res, 'Product ID is required', 400);
@@ -19,6 +23,14 @@ exports.receiveStock = async (req, res) => {
       warehouse_id: parseInt(warehouse_id) || 1,
       quantity: parseFloat(quantity),
       unit_cost: parseFloat(unit_cost) || 0,
+      unit_id: unit_id ? parseInt(unit_id) : null,
+      unit_code: unit_code || null,
+      rack_id: rack_id ? parseInt(rack_id) : null,
+      rack_code: rack_code || null,
+      batch_no: batch_no || null,
+      mfg_date: mfg_date || null,
+      expiry: expiry || null,
+      serial_no: serial_no || null,
       reference_no,
       note,
       user_id: userId
@@ -26,17 +38,21 @@ exports.receiveStock = async (req, res) => {
 
     return sendSuccess(res, result, 'Stock received successfully', null, 201);
   } catch (err) {
-    return sendError(res, err.message || 'Failed to receive stock', 400);
+    return sendError(res, err.message || 'Failed to receive stock', err.statusCode || 400);
   }
 };
 
 /**
  * POST /api/admin/inventory/issue
- * Issue / consume stock out of warehouse (Prevents negative stock)
+ * Issue / consume stock out of warehouse
  */
 exports.issueStock = async (req, res) => {
   try {
-    const { product_id, option_id, warehouse_id, quantity, reason, reference_no } = req.body;
+    const {
+      product_id, option_id, warehouse_id, quantity,
+      unit_id, unit_code, rack_id, rack_code, batch_no, expiry, serial_no,
+      reason, reference_no
+    } = req.body;
     const userId = req.user_id || req.user?.id || 1;
 
     if (!product_id) return sendError(res, 'Product ID is required', 400);
@@ -47,6 +63,13 @@ exports.issueStock = async (req, res) => {
       option_id: option_id ? parseInt(option_id) : null,
       warehouse_id: parseInt(warehouse_id) || 1,
       quantity: parseFloat(quantity),
+      unit_id: unit_id ? parseInt(unit_id) : null,
+      unit_code: unit_code || null,
+      rack_id: rack_id ? parseInt(rack_id) : null,
+      rack_code: rack_code || null,
+      batch_no: batch_no || null,
+      expiry: expiry || null,
+      serial_no: serial_no || null,
       reason,
       reference_no,
       user_id: userId
@@ -54,7 +77,7 @@ exports.issueStock = async (req, res) => {
 
     return sendSuccess(res, result, 'Stock issued successfully');
   } catch (err) {
-    return sendError(res, err.message || 'Failed to issue stock', 400);
+    return sendError(res, err.message || 'Failed to issue stock', err.statusCode || 400);
   }
 };
 
@@ -64,7 +87,11 @@ exports.issueStock = async (req, res) => {
  */
 exports.adjustStock = async (req, res) => {
   try {
-    const { product_id, option_id, warehouse_id, type = 'addition', quantity, reason, reference_no } = req.body;
+    const {
+      product_id, option_id, warehouse_id, type = 'addition', quantity,
+      unit_id, unit_code, rack_id, rack_code, batch_no, expiry, serial_no,
+      reason, reference_no
+    } = req.body;
     const userId = req.user_id || req.user?.id || 1;
 
     if (!product_id) return sendError(res, 'Product ID is required', 400);
@@ -76,6 +103,13 @@ exports.adjustStock = async (req, res) => {
       warehouse_id: parseInt(warehouse_id) || 1,
       type: type === 'subtraction' ? 'subtraction' : 'addition',
       quantity: parseFloat(quantity),
+      unit_id: unit_id ? parseInt(unit_id) : null,
+      unit_code: unit_code || null,
+      rack_id: rack_id ? parseInt(rack_id) : null,
+      rack_code: rack_code || null,
+      batch_no: batch_no || null,
+      expiry: expiry || null,
+      serial_no: serial_no || null,
       reason: reason || 'Inventory audit adjustment',
       reference_no,
       user_id: userId
@@ -83,7 +117,7 @@ exports.adjustStock = async (req, res) => {
 
     return sendSuccess(res, result, 'Stock adjusted successfully');
   } catch (err) {
-    return sendError(res, err.message || 'Failed to adjust stock', 400);
+    return sendError(res, err.message || 'Failed to adjust stock', err.statusCode || 400);
   }
 };
 
@@ -137,13 +171,33 @@ exports.getWarehouseStock = async (req, res) => {
  */
 exports.getStockMovements = async (req, res) => {
   try {
-    const { product_id, warehouse_id, transaction, page = 1, limit = 50 } = req.query;
+    const {
+      product_id,
+      warehouse_id,
+      transaction,
+      batch_no = null,
+      rack_id = null,
+      serial_no = null,
+      expiry_status = null,
+      search = '',
+      start_date = null,
+      end_date = null,
+      page = 1,
+      limit = 50
+    } = req.query;
     const data = await InventoryModel.getStockMovements({
-      product_id: product_id ? parseInt(product_id) : null,
+      product_id: product_id ? parseInt(product_id, 10) : null,
       warehouse_id: warehouse_id || null,
       transaction: transaction || null,
-      page: parseInt(page) || 1,
-      limit: parseInt(limit) || 50
+      batch_no: batch_no || null,
+      rack_id: rack_id || null,
+      serial_no: serial_no || null,
+      expiry_status: expiry_status || null,
+      search: search || '',
+      start_date: start_date || null,
+      end_date: end_date || null,
+      page: parseInt(page, 10) || 1,
+      limit: parseInt(limit, 10) || 50
     });
 
     return sendPaginated(res, data.movements, data.total, data.page, data.limit, 'Stock movements retrieved');
@@ -269,5 +323,70 @@ exports.checkStockAvailability = async (req, res) => {
     }, 'Stock availability calculated');
   } catch (err) {
     return sendError(res, err.message || 'Failed to check stock availability', 500);
+  }
+};
+
+/**
+ * GET /api/admin/inventory/balances
+ * Multi-dimensional stock balances (Warehouse, Variant, Rack, Batch, Expiry, Serial)
+ */
+exports.getDimensionalBalances = async (req, res) => {
+  try {
+    const StockLedger = require('../../services/stockLedger.service');
+    const {
+      product_id = null,
+      warehouse_id = null,
+      option_id = null,
+      rack_id = null,
+      batch_no = null,
+      expiry_status = 'all',
+      include_zero = 'false',
+      page = 1,
+      limit = 100
+    } = req.query;
+
+    const data = await StockLedger.getDimensionalBalances({
+      productId: product_id,
+      warehouseId: warehouse_id,
+      optionId: option_id,
+      rackId: rack_id,
+      batchNo: batch_no,
+      expiryStatus: expiry_status,
+      includeZero: include_zero === 'true' || include_zero === '1',
+      page,
+      limit
+    });
+
+    return sendPaginated(res, data.balances, data.total, data.page, data.limit, 'Dimensional stock balances retrieved');
+  } catch (err) {
+    return sendError(res, err.message || 'Failed to fetch dimensional stock balances', 500);
+  }
+};
+
+/**
+ * GET /api/admin/inventory/health
+ * Verify zero drift across aura_stock_movement, aura_stock_balances, aura_warehouses_products, aura_products
+ */
+exports.getStockHealth = async (req, res) => {
+  try {
+    const StockLedger = require('../../services/stockLedger.service');
+    const audit = await StockLedger.getStockHealthAudit();
+    return sendSuccess(res, audit, audit.healthy ? 'Stock ledger is 100% synchronized' : 'Stock drift detected');
+  } catch (err) {
+    return sendError(res, err.message || 'Failed to run stock health audit', 500);
+  }
+};
+
+/**
+ * POST /api/admin/inventory/rebuild-balances
+ * Deterministically rebuild all summary tables from aura_stock_movement
+ */
+exports.rebuildStockBalances = async (req, res) => {
+  try {
+    const StockLedger = require('../../services/stockLedger.service');
+    const audit = await StockLedger.rebuildAllBalancesFromLedger();
+    return sendSuccess(res, audit, 'All stock balances rebuilt deterministically from aura_stock_movement');
+  } catch (err) {
+    return sendError(res, err.message || 'Failed to rebuild stock balances', 500);
   }
 };

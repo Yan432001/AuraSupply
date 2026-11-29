@@ -44,6 +44,7 @@ import OfflineWarningBanner from '../../components/common/OfflineWarningBanner';
 import { exportSingleOrderPdf } from '../../utils/orderPdfExporter';
 import OftenOrderedTogetherWidget from '../../components/web/cart/OftenOrderedTogetherWidget';
 import { submitOrder } from '../../utils/apiconfig';
+import { normalizeImageUrl } from '../../utils/dataMappers';
 
 const { Title, Paragraph, Text } = Typography;
 
@@ -366,12 +367,14 @@ export default function Cart() {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              {cart.map((item) => {
+              {cart.map((item, idx) => {
+                const itemKey = item.cartItemId ? `${item.cartItemId}-${idx}` : `${item.id}-${idx}`;
+                const itemIdentifier = item.cartItemId || item.id;
                 const itemPrice = Number(item.price || 0);
                 const itemTotal = Number((itemPrice * (item.quantity || 1)).toFixed(2));
                 return (
                   <div
-                    key={item.id}
+                    key={itemKey}
                     style={{
                       display: 'flex',
                       flexWrap: 'wrap',
@@ -386,11 +389,12 @@ export default function Cart() {
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 220 }}>
                       <Image
-                        src={item.image}
+                        src={normalizeImageUrl(item.image) || '/assets/uploads/no_image.png'}
                         alt={item.name}
                         width={64}
                         height={64}
                         preview={false}
+                        fallback="/assets/uploads/no_image.png"
                         style={{ borderRadius: 12, objectFit: 'cover' }}
                       />
                       <div>
@@ -399,6 +403,11 @@ export default function Cart() {
                         </div>
                         <div style={{ fontSize: 11.5, color: publicTheme.subtext, marginTop: 2 }}>
                           {t('unit_price', 'Unit Price:')} <strong style={{ color: publicTheme.primary }}>{formatCurrency(itemPrice)}</strong>
+                          {item.selectedUnit?.name && (
+                            <Tag color="blue" style={{ marginLeft: 8, fontSize: 11, borderRadius: 6 }}>
+                              {item.selectedUnit.name}
+                            </Tag>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -410,7 +419,7 @@ export default function Cart() {
                           size="small"
                           type="text"
                           icon={<MinusOutlined style={{ fontSize: 11 }} />}
-                          onClick={() => updateQuantity(item.id, Math.max(1, (item.quantity || 1) - 1))}
+                          onClick={() => updateQuantity(itemIdentifier, Math.max(1, (item.quantity || 1) - 1))}
                         />
                         <span style={{ fontWeight: 800, minWidth: 24, textAlign: 'center', fontSize: 13 }}>
                           {item.quantity || 1}
@@ -419,7 +428,7 @@ export default function Cart() {
                           size="small"
                           type="text"
                           icon={<PlusOutlined style={{ fontSize: 11 }} />}
-                          onClick={() => updateQuantity(item.id, (item.quantity || 1) + 1)}
+                          onClick={() => updateQuantity(itemIdentifier, (item.quantity || 1) + 1)}
                         />
                       </div>
 
@@ -433,7 +442,7 @@ export default function Cart() {
                         type="text"
                         danger
                         icon={<DeleteOutlined />}
-                        onClick={() => removeFromCart(item.id)}
+                        onClick={() => removeFromCart(itemIdentifier)}
                       />
                     </div>
                   </div>

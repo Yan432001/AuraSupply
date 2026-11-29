@@ -281,7 +281,7 @@ const AssetDashboard = ({ onNavigateTab }) => {
           >
             <Table
               dataSource={byLocation}
-              rowKey="location_name"
+              rowKey={(r, index) => r.location_name || `loc_${index}`}
               pagination={false}
               size="small"
               columns={[
@@ -357,7 +357,7 @@ const AssetDashboard = ({ onNavigateTab }) => {
                   align: 'center',
                   render: (p) => {
                     const colorMap = { urgent: 'error', high: 'warning', medium: 'processing', low: 'default' };
-                    return <Tag color={colorMap[p] || 'default'}>{p?.toUpperCase()}</Tag>;
+                    return <Tag color={colorMap[p] || 'default'}>{String(p || '').toUpperCase()}</Tag>;
                   }
                 },
                 {

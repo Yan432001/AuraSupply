@@ -1,9 +1,9 @@
 import React, { createContext, useState, useContext, useEffect, useMemo } from 'react';
 import { theme as antdTheme } from 'antd';
 
-import { isColorLight, hexToRgba, getWallpaperBackground } from '../utils/uiTheme';
+import { isColorLight, hexToRgba, getWallpaperBackground, resolveSystemTextColors } from '../utils/uiTheme';
 
-const ThemeContext = createContext();
+export const ThemeContext = createContext();
 
 export const DEFAULT_THEME_SETTINGS = {
   fontSize: 13,
@@ -19,6 +19,12 @@ export const DEFAULT_THEME_SETTINGS = {
   sidebarBg: null,
   cardBg: null,
   hoverBg: null,
+  textColor: null,
+  lightTextColor: null,
+  darkTextColor: null,
+  subtextColor: null,
+  lightSubtextColor: null,
+  darkSubtextColor: null,
   density: 'comfortable', // 'compact' | 'comfortable' | 'spacious'
   elevation: 'medium', // 'flat' | 'subtle' | 'medium' | 'glow'
   glassmorphism: true,
@@ -112,7 +118,9 @@ export const ThemeProvider = ({ children }) => {
       const cardBg = isDark
         ? resolveDarkColor(customSettings.cardBg, customSettings.darkCardBg, defaultCardBg)
         : resolveLightColor(customSettings.cardBg, customSettings.lightCardBg, defaultCardBg);
-      const textBase = isDark ? '#f8fafc' : '#0f172a';
+      const textColors = resolveSystemTextColors(themeMode, customSettings);
+      const textBase = textColors.text;
+      const subtextBase = textColors.subtext;
       const border = isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(226, 232, 240, 0.85)';
       const bodyBg = isDark ? '#080c14' : '#f8fafc';
       const siderBg = isDark
@@ -135,13 +143,17 @@ export const ThemeProvider = ({ children }) => {
           colorInfo: info,
           colorBgBase: bgBase,
           colorTextBase: textBase,
+          colorText: textBase,
+          colorTextHeading: textBase,
+          colorTextLabel: textBase,
           colorBgContainer: cardBg,
           colorBgLayout: bodyBg,
           colorBorder: border,
           colorBorderSecondary: border,
           colorBgElevated: isDark ? '#1e293b' : '#ffffff',
-          colorTextSecondary: isDark ? '#94a3b8' : '#64748b',
-          colorTextDescription: isDark ? '#94a3b8' : '#64748b',
+          colorTextSecondary: subtextBase,
+          colorTextDescription: subtextBase,
+          colorTextTertiary: subtextBase,
           borderRadius: densityMetrics.borderRadius,
           fontSize: densityMetrics.fontSize,
           fontFamily: customSettings.fontFamily,
@@ -160,7 +172,7 @@ export const ThemeProvider = ({ children }) => {
           Button: {
             defaultBg: buttonBg,
             defaultBorderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(226,232,240,0.9)',
-            defaultColor: isDark ? '#f8fafc' : '#0f172a',
+            defaultColor: textBase,
             colorPrimary: primary,
             borderRadius: densityMetrics.borderRadius,
             controlHeight: densityMetrics.controlHeight,
@@ -168,20 +180,25 @@ export const ThemeProvider = ({ children }) => {
           Card: {
             colorBgContainer: cardBg,
             colorBorderSecondary: border,
+            colorTextHeading: textBase,
+            colorText: textBase,
             borderRadiusLG: Math.min(densityMetrics.borderRadius + 4, 20),
           },
           Table: {
             colorBgContainer: cardBg,
             headerBg: isDark ? 'rgba(255,255,255,0.04)' : '#f8fafc',
-            headerColor: isDark ? '#94a3b8' : '#475569',
+            headerColor: subtextBase,
+            colorText: textBase,
             rowHoverBg: isDark ? 'rgba(255,255,255,0.05)' : 'rgba(47,111,237,0.03)',
             borderColor: border,
           },
           Menu: {
             itemBg: 'transparent',
+            itemColor: subtextBase,
             itemSelectedBg: isDark ? 'rgba(47, 111, 237, 0.25)' : 'rgba(47, 111, 237, 0.08)',
             itemSelectedColor: primary,
             itemHoverBg: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(47, 111, 237, 0.04)',
+            itemHoverColor: textBase,
             itemBorderRadius: densityMetrics.borderRadius - 2,
           },
           Modal: {
@@ -307,7 +324,9 @@ export const ThemeProvider = ({ children }) => {
       localStorage.setItem('theme-mode', newMode);
     } catch (_) {}
 
-    if (typeof document !== 'undefined') {
+    // Only apply theme mode to document/body if NOT inside /admins/pos
+    const isPos = typeof window !== 'undefined' && window.location.pathname.startsWith('/admins/pos');
+    if (typeof document !== 'undefined' && !isPos) {
       const doc = document.documentElement;
       const body = document.body;
       doc.setAttribute('data-mode', newMode);
@@ -339,7 +358,9 @@ export const ThemeProvider = ({ children }) => {
       localStorage.setItem('theme-mode', mode);
     } catch (_) {}
 
-    if (typeof document !== 'undefined') {
+    // Only apply theme mode to document/body if NOT inside /admins/pos
+    const isPos = typeof window !== 'undefined' && window.location.pathname.startsWith('/admins/pos');
+    if (typeof document !== 'undefined' && !isPos) {
       const doc = document.documentElement;
       const body = document.body;
       doc.setAttribute('data-mode', mode);
@@ -575,8 +596,21 @@ export const ThemeProvider = ({ children }) => {
     const borderVal = isGlass
       ? (isDark ? (glow ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.08)') : (glow ? 'rgba(255, 255, 255, 0.75)' : 'rgba(226, 232, 240, 0.7)'))
       : (isDark ? 'rgba(255, 255, 255, 0.1)' : 'rgba(226, 232, 240, 0.85)');
-    const textVal = isDark ? '#f8fafc' : '#0f172a';
-    const subtextVal = isDark ? '#94a3b8' : '#64748b';
+    const {
+      text: textVal,
+      subtext: subtextVal,
+      isCustomText: hasCustomSystemText,
+      isCustomSubtext: hasCustomSystemSubtext,
+    } = resolveSystemTextColors(themeMode, customSettings);
+    const inputBgVal = isDark
+      ? (isGlass ? 'rgba(15, 23, 42, 0.78)' : '#0f172a')
+      : '#ffffff';
+    const inputBorderVal = isDark
+      ? 'rgba(148, 163, 184, 0.24)'
+      : borderVal;
+    const subtleSurfaceVal = isDark
+      ? 'rgba(15, 23, 42, 0.55)'
+      : '#f8fafc';
 
     style.textContent = `
       :root, html, body.admin-active, .admin-layout, .ant-layout.admin-layout, [data-admin-theme], [data-theme] {
@@ -604,30 +638,32 @@ export const ThemeProvider = ({ children }) => {
         --admin-card-backdrop: ${isGlass && transparentConfig.transparentCards !== false ? `blur(${blurRadius}px) saturate(${saturation}%)` : 'none'};
         --admin-sidebar-backdrop: ${isGlass && transparentConfig.transparentSidebar !== false ? `blur(${blurRadius}px)` : 'none'};
         --admin-header-backdrop: ${isGlass && transparentConfig.transparentHeader !== false ? `blur(${blurRadius}px)` : 'blur(16px)'};
-        --admin-input-bg: ${isDark ? 'rgba(255, 255, 255, 0.05)' : '#ffffff'};
+        --admin-input-bg: ${inputBgVal};
+        --admin-surface-subtle: ${subtleSurfaceVal};
         --admin-dropdown-bg: ${isDark ? '#1e293b' : '#ffffff'};
         --admin-table-header-bg: ${isGlass ? hexToRgba(rawCardBg, Math.min(1, opacityFraction + 0.12)) : (isDark ? 'rgba(255, 255, 255, 0.05)' : '#f8fafc')};
         font-family: ${customSettings.fontFamily};
         color-scheme: ${isDark ? 'dark' : 'light'};
       }
 
-      html.admin-active body, body.admin-active, .admin-layout, .ant-layout.admin-layout {
+      html.admin-active body:not(.pos-active), body.admin-active:not(.pos-active), .admin-layout:not(.pos-standalone-viewport), .ant-layout.admin-layout:not(.pos-standalone-viewport) {
         background: ${pageBgVal} !important;
         background-attachment: fixed !important;
         background-size: cover !important;
       }
 
       /* Admin Panel UI Controls Override - Strictly Scoped to .admin-layout and admin-active */
-      html.admin-active .ant-btn-primary, .admin-layout .ant-btn-primary {
+      html.admin-active .ant-btn-primary:not(.ant-btn-background-ghost), .admin-layout .ant-btn-primary:not(.ant-btn-background-ghost) {
         box-shadow: 0 4px 14px -2px ${primary}55 !important;
         font-weight: 600 !important;
         background-color: ${primary} !important;
         border-color: ${primary} !important;
+        color: #ffffff !important;
       }
 
       html.admin-active .ant-btn-default:not(.ant-btn-primary), .admin-layout .ant-btn-default:not(.ant-btn-primary) {
         background: ${isDark ? 'rgba(255, 255, 255, 0.07)' : '#ffffff'} !important;
-        color: ${isDark ? '#f8fafc' : '#0f172a'} !important;
+        color: ${textVal} !important;
         border-color: ${borderVal} !important;
       }
 
@@ -655,6 +691,37 @@ export const ThemeProvider = ({ children }) => {
         color: ${textVal} !important;
         font-weight: 700 !important;
       }
+
+      ${hasCustomSystemText ? `
+      html.admin-active:not(.pos-active) .admin-layout,
+      html.admin-active:not(.pos-active) .admin-layout .ant-typography:not(.ant-typography-secondary),
+      html.admin-active:not(.pos-active) .admin-layout .ant-form-item-label > label,
+      html.admin-active:not(.pos-active) .admin-layout .ant-table-wrapper .ant-table-tbody > tr > td,
+      html.admin-active:not(.pos-active) .admin-layout .ant-descriptions-item-content,
+      html.admin-active:not(.pos-active) .admin-layout .ant-statistic-content,
+      html.admin-active:not(.pos-active) .admin-layout .ant-statistic-content-value,
+      html.admin-active:not(.pos-active) .admin-layout .ant-tabs-tab:not(.ant-tabs-tab-active) .ant-tabs-tab-btn,
+      html.admin-active:not(.pos-active) .admin-layout .ant-select-selection-item,
+      html.admin-active:not(.pos-active) .admin-layout .ant-input,
+      html.admin-active:not(.pos-active) .admin-layout .ant-modal-title,
+      html.admin-active:not(.pos-active) .ant-drawer .ant-drawer-title,
+      html.admin-active:not(.pos-active) .ant-drawer .ant-typography:not(.ant-typography-secondary),
+      html.admin-active:not(.pos-active) .ant-drawer .ant-form-item-label > label,
+      html.admin-active:not(.pos-active) .ant-menu-light .ant-menu-item:not(.ant-menu-item-selected),
+      html.admin-active:not(.pos-active) .ant-menu-dark .ant-menu-item:not(.ant-menu-item-selected) {
+        color: ${textVal} !important;
+      }
+      ` : ''}
+
+      ${(hasCustomSystemText || hasCustomSystemSubtext) ? `
+      html.admin-active:not(.pos-active) .admin-layout .ant-typography.ant-typography-secondary,
+      html.admin-active:not(.pos-active) .admin-layout .ant-table-wrapper .ant-table-thead > tr > th,
+      html.admin-active:not(.pos-active) .admin-layout .ant-statistic-title,
+      html.admin-active:not(.pos-active) .admin-layout .ant-descriptions-item-label,
+      html.admin-active:not(.pos-active) .ant-drawer .ant-typography.ant-typography-secondary {
+        color: ${subtextVal} !important;
+      }
+      ` : ''}
 
       html.admin-active .ant-table, body.admin-active .ant-table, .admin-layout .ant-table {
         background: ${cardBgVal} !important;
@@ -688,64 +755,106 @@ export const ThemeProvider = ({ children }) => {
         background: ${isDark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(47, 111, 237, 0.03)'} !important;
       }
 
-      .admin-layout .ant-modal-content, .admin-layout .ant-modal-header {
+      html.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-modal-content,
+      body.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-modal-content,
+      html.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-modal-header,
+      body.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-modal-header,
+      html.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-modal-body,
+      body.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-modal-body,
+      html.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-modal-footer,
+      body.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-modal-footer,
+      .admin-layout .ant-modal:not(.aura-explore-modal) .ant-modal-content,
+      .admin-layout .ant-modal:not(.aura-explore-modal) .ant-modal-header,
+      .admin-layout .ant-modal:not(.aura-explore-modal) .ant-modal-body,
+      .admin-layout .ant-modal:not(.aura-explore-modal) .ant-modal-footer {
         background: ${cardBgVal} !important;
         color: ${textVal} !important;
         border-color: ${borderVal} !important;
       }
 
-      .admin-layout .ant-modal-title {
+      html.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-modal-title,
+      body.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-modal-title,
+      .admin-layout .ant-modal:not(.aura-explore-modal) .ant-modal-title {
         color: ${textVal} !important;
       }
 
+      html.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-modal-close,
+      body.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-modal-close,
+      .admin-layout .ant-modal:not(.aura-explore-modal) .ant-modal-close {
+        color: ${subtextVal} !important;
+      }
+
+      html.admin-active:not(.pos-active) .ant-drawer-content,
+      body.admin-active:not(.pos-active) .ant-drawer-content,
       .admin-layout .ant-drawer-content {
         background: ${cardBgVal} !important;
         color: ${textVal} !important;
       }
 
+      html.admin-active:not(.pos-active) .ant-drawer-header,
+      body.admin-active:not(.pos-active) .ant-drawer-header,
       .admin-layout .ant-drawer-header {
         background: ${cardBgVal} !important;
         border-bottom-color: ${borderVal} !important;
       }
 
+      html.admin-active:not(.pos-active) .ant-drawer-title,
+      body.admin-active:not(.pos-active) .ant-drawer-title,
       .admin-layout .ant-drawer-title {
         color: ${textVal} !important;
       }
 
-      .admin-layout .ant-dropdown-menu, .admin-layout .ant-select-dropdown, .admin-layout .ant-popover-inner {
-        background: ${isDark ? '#1e293b' : '#ffffff'} !important;
-        color: ${textVal} !important;
-        border: 1px solid ${borderVal} !important;
-        box-shadow: ${isDark ? '0 10px 30px rgba(0,0,0,0.45)' : '0 10px 30px rgba(15,23,42,0.08)'} !important;
-      }
-
-      .admin-layout .ant-input, .admin-layout .ant-input-affix-wrapper, .admin-layout .ant-input-number {
-        background: ${isDark ? 'rgba(255, 255, 255, 0.05)' : '#ffffff'} !important;
-        border-color: ${borderVal} !important;
+      html.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-form-item-label > label,
+      body.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-form-item-label > label,
+      .admin-layout .ant-form-item-label > label {
         color: ${textVal} !important;
       }
 
-      .admin-layout .ant-input::placeholder, .admin-layout .ant-input-affix-wrapper input::placeholder {
+      html.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-input,
+      body.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-input,
+      html.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-input-affix-wrapper,
+      body.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-input-affix-wrapper,
+      html.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-input-number,
+      body.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-input-number,
+      html.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-picker,
+      body.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-picker,
+      .admin-layout .ant-input,
+      .admin-layout .ant-input-affix-wrapper,
+      .admin-layout .ant-input-number,
+      .admin-layout .ant-picker {
+        background: ${inputBgVal} !important;
+        border-color: ${inputBorderVal} !important;
+        color: ${textVal} !important;
+      }
+
+      html.admin-active:not(.pos-active) .ant-input-affix-wrapper > input.ant-input,
+      .admin-layout .ant-input-affix-wrapper > input.ant-input,
+      .admin-layout .ant-picker .ant-picker-input > input {
+        background: transparent !important;
+        border: none !important;
+        color: ${textVal} !important;
+      }
+
+      html.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-select-selector,
+      body.admin-active:not(.pos-active) .ant-modal:not(.aura-explore-modal) .ant-select-selector,
+      .admin-layout .ant-select-selector {
+        background: ${inputBgVal} !important;
+        border-color: ${inputBorderVal} !important;
+        color: ${textVal} !important;
+      }
+
+      .admin-layout .ant-input::placeholder,
+      .admin-layout .ant-picker input::placeholder,
+      .admin-layout .ant-select-selection-placeholder {
         color: ${subtextVal} !important;
       }
 
-      .admin-layout .ant-select-selector {
-        background: ${isDark ? 'rgba(255, 255, 255, 0.05)' : '#ffffff'} !important;
-        border-color: ${borderVal} !important;
-        color: ${textVal} !important;
-      }
-
-      .admin-layout .ant-segmented {
-        background: ${isDark ? 'rgba(255, 255, 255, 0.08)' : '#f1f5f9'} !important;
-      }
-
-      .admin-layout .ant-segmented-item-selected {
-        background: ${isDark ? '#1e293b' : '#ffffff'} !important;
-        color: ${textVal} !important;
-      }
-
-      .admin-layout .ant-form-item-label > label {
-        color: ${textVal} !important;
+      .admin-layout .ant-select-arrow,
+      .admin-layout .ant-picker-suffix,
+      .admin-layout .ant-picker-separator,
+      .admin-layout .ant-input-clear-icon,
+      .admin-layout .ant-select-clear {
+        color: ${subtextVal} !important;
       }
 
       .admin-layout .ant-descriptions-bordered .ant-descriptions-view {
@@ -836,6 +945,115 @@ export const ThemeProvider = ({ children }) => {
       .admin-layout .ant-badge .ant-badge-count {
         background: ${primary} !important;
       }
+
+      ${isDark ? `
+      /* Strict Dark Mode Display Engine: eliminate any stray white/light panels across all Admin modules */
+      @media screen {
+        html.admin-active.dark:not(.pos-active) .admin-layout .bg-white,
+        html.admin-active.dark:not(.pos-active) .ant-modal-wrap .bg-white,
+        html.admin-active.dark:not(.pos-active) .ant-drawer .bg-white,
+        .admin-layout[data-theme="dark"] .bg-white {
+          background-color: ${cardBgVal} !important;
+          color: ${textVal} !important;
+          border-color: ${borderVal} !important;
+        }
+
+        html.admin-active.dark:not(.pos-active) .admin-layout .bg-slate-50,
+        html.admin-active.dark:not(.pos-active) .admin-layout .bg-slate-50\\/50,
+        html.admin-active.dark:not(.pos-active) .admin-layout .bg-gray-50,
+        html.admin-active.dark:not(.pos-active) .admin-layout .bg-gray-50\\/50,
+        html.admin-active.dark:not(.pos-active) .admin-layout .bg-neutral-50,
+        html.admin-active.dark:not(.pos-active) .admin-layout .bg-zinc-50,
+        html.admin-active.dark:not(.pos-active) .ant-modal-wrap .bg-slate-50,
+        html.admin-active.dark:not(.pos-active) .ant-modal-wrap .bg-gray-50,
+        html.admin-active.dark:not(.pos-active) .ant-drawer .bg-slate-50,
+        .admin-layout[data-theme="dark"] .bg-slate-50,
+        .admin-layout[data-theme="dark"] .bg-gray-50 {
+          background-color: rgba(15, 23, 42, 0.72) !important;
+          color: ${textVal} !important;
+          border-color: ${borderVal} !important;
+        }
+
+        html.admin-active.dark:not(.pos-active) .admin-layout .border-slate-200,
+        html.admin-active.dark:not(.pos-active) .admin-layout .border-slate-200\\/80,
+        html.admin-active.dark:not(.pos-active) .admin-layout .border-slate-200\\/70,
+        html.admin-active.dark:not(.pos-active) .admin-layout .border-slate-200\\/60,
+        html.admin-active.dark:not(.pos-active) .admin-layout .border-slate-300,
+        html.admin-active.dark:not(.pos-active) .ant-modal-wrap .border-slate-200,
+        .admin-layout[data-theme="dark"] .border-slate-200 {
+          border-color: ${borderVal} !important;
+        }
+
+        html.admin-active.dark:not(.pos-active) .admin-layout .text-slate-900,
+        html.admin-active.dark:not(.pos-active) .admin-layout .text-slate-800,
+        html.admin-active.dark:not(.pos-active) .admin-layout .text-slate-700,
+        html.admin-active.dark:not(.pos-active) .ant-modal-wrap .text-slate-900,
+        html.admin-active.dark:not(.pos-active) .ant-modal-wrap .text-slate-800,
+        html.admin-active.dark:not(.pos-active) .ant-modal-wrap .text-slate-700 {
+          color: ${textVal} !important;
+        }
+
+        html.admin-active.dark:not(.pos-active) .ant-table-summary,
+        html.admin-active.dark:not(.pos-active) .ant-table-summary > tr > td,
+        html.admin-active.dark:not(.pos-active) .ant-table-footer,
+        html.admin-active.dark:not(.pos-active) .ant-table-title,
+        .admin-layout[data-theme="dark"] .ant-table-summary,
+        .admin-layout[data-theme="dark"] .ant-table-summary > tr > td,
+        .admin-layout[data-theme="dark"] .ant-table-footer,
+        .admin-layout[data-theme="dark"] .ant-table-title {
+          background: rgba(15, 23, 42, 0.72) !important;
+          color: ${textVal} !important;
+          border-color: ${borderVal} !important;
+        }
+
+        html.admin-active.dark:not(.pos-active) .ant-upload-wrapper .ant-upload-drag,
+        .admin-layout[data-theme="dark"] .ant-upload-wrapper .ant-upload-drag {
+          background: rgba(15, 23, 42, 0.55) !important;
+          border-color: ${borderVal} !important;
+          color: ${textVal} !important;
+        }
+
+        html.admin-active.dark:not(.pos-active) .ant-collapse,
+        html.admin-active.dark:not(.pos-active) .ant-collapse-content,
+        html.admin-active.dark:not(.pos-active) .ant-collapse > .ant-collapse-item > .ant-collapse-header,
+        .admin-layout[data-theme="dark"] .ant-collapse,
+        .admin-layout[data-theme="dark"] .ant-collapse-content {
+          background: ${cardBgVal} !important;
+          border-color: ${borderVal} !important;
+          color: ${textVal} !important;
+        }
+
+        html.admin-active.dark:not(.pos-active) .ant-input-number-handler-wrap,
+        .admin-layout[data-theme="dark"] .ant-input-number-handler-wrap {
+          background: rgba(30, 41, 59, 0.9) !important;
+          border-left-color: ${borderVal} !important;
+        }
+
+        html.admin-active.dark:not(.pos-active) .ant-input-group-addon,
+        .admin-layout[data-theme="dark"] .ant-input-group-addon {
+          background: rgba(30, 41, 59, 0.85) !important;
+          border-color: ${borderVal} !important;
+          color: ${subtextVal} !important;
+        }
+
+        html.admin-active.dark:not(.pos-active) .ant-table-placeholder,
+        html.admin-active.dark:not(.pos-active) .ant-table-placeholder > td,
+        .admin-layout[data-theme="dark"] .ant-table-placeholder,
+        .admin-layout[data-theme="dark"] .ant-table-placeholder > td {
+          background: transparent !important;
+          color: ${subtextVal} !important;
+        }
+
+        html.admin-active.dark:not(.pos-active) .ant-popover-inner,
+        html.admin-active.dark:not(.pos-active) .ant-dropdown-menu,
+        html.admin-active.dark:not(.pos-active) .ant-select-dropdown,
+        html.admin-active.dark:not(.pos-active) .ant-picker-panel-container {
+          background: #161f30 !important;
+          color: ${textVal} !important;
+          border: 1px solid ${borderVal} !important;
+        }
+      }
+      ` : ''}
     `;
 
     return () => {

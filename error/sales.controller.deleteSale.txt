@@ -1,0 +1,8 @@
+[23/11/2026 14:33:38]Error: Cannot delete sale #SALE-202611-0122 because it has already deducted inventory from the warehouse. Please cancel the sale instead to safely reverse warehouse stock.
+    at Object.deleteSale (C:\AuraSupply\API\app\models\admins\sales.model.js:1263:13)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async exports.deleteSale (C:\AuraSupply\API\app\controller\admin\sales.controller.js:296:20)
+[23/11/2026 14:33:38]Error: Cannot delete sale #SALE-202611-0121 because it has already deducted inventory from the warehouse. Please cancel the sale instead to safely reverse warehouse stock.
+    at Object.deleteSale (C:\AuraSupply\API\app\models\admins\sales.model.js:1263:13)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async exports.deleteSale (C:\AuraSupply\API\app\controller\admin\sales.controller.js:296:20)

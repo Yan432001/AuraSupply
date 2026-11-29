@@ -29,14 +29,19 @@ import {
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import { useAdminTheme } from '../../../hooks/useAdminTheme';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
 
 const AssetDepreciationPage = () => {
+  const adminTheme = useAdminTheme();
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState({ schedule: [], totals: {} });
+  const depSelection = useTableBulkSelection({ dataSource: data?.schedule || [], rowKey: 'asset_id' });
   const [categories, setCategories] = useState([]);
 
   // Filters
@@ -226,22 +231,22 @@ const AssetDepreciationPage = () => {
       {/* 2. KPI Summary Cards */}
       <Row gutter={[16, 16]} style={{ marginBottom: 20 }}>
         <Col xs={24} sm={12} lg={6}>
-          <Card size="small" style={{ borderRadius: 6, background: '#f8fafc', borderLeft: '3px solid #2563eb' }}>
+          <Card size="small" style={{ borderRadius: 6, background: adminTheme.cardMuted, borderColor: adminTheme.border, borderLeft: '3px solid #2563eb' }}>
             <Statistic
               title={t('portfolio_acquisition_cost', 'Total Portfolio Cost')}
               value={totals.total_cost || 0}
               precision={2}
               prefix="$"
-              valueStyle={{ color: '#0f172a', fontWeight: 700 }}
+              valueStyle={{ color: adminTheme.text, fontWeight: 700 }}
             />
-            <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+            <div style={{ fontSize: 12, color: adminTheme.subtext, marginTop: 4 }}>
               Active Capital Equipment: <strong>{totals.total_assets || 0} units</strong>
             </div>
           </Card>
         </Col>
 
         <Col xs={24} sm={12} lg={6}>
-          <Card size="small" style={{ borderRadius: 6, background: '#f8fafc', borderLeft: '3px solid #16a34a' }}>
+          <Card size="small" style={{ borderRadius: 6, background: adminTheme.cardMuted, borderColor: adminTheme.border, borderLeft: '3px solid #16a34a' }}>
             <Statistic
               title={t('total_net_book_value', 'Total Net Book Value')}
               value={totals.total_net_book_value || 0}
@@ -249,14 +254,14 @@ const AssetDepreciationPage = () => {
               prefix="$"
               valueStyle={{ color: '#16a34a', fontWeight: 700 }}
             />
-            <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+            <div style={{ fontSize: 12, color: adminTheme.subtext, marginTop: 4 }}>
               Remaining balance on balance sheet
             </div>
           </Card>
         </Col>
 
         <Col xs={24} sm={12} lg={6}>
-          <Card size="small" style={{ borderRadius: 6, background: '#f8fafc', borderLeft: '3px solid #d97706' }}>
+          <Card size="small" style={{ borderRadius: 6, background: adminTheme.cardMuted, borderColor: adminTheme.border, borderLeft: '3px solid #d97706' }}>
             <Statistic
               title={t('total_amortized_depreciation', 'Total Amortized Depreciation')}
               value={totals.total_accumulated_depreciation || 0}
@@ -264,22 +269,22 @@ const AssetDepreciationPage = () => {
               prefix="$"
               valueStyle={{ color: '#d97706', fontWeight: 700 }}
             />
-            <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+            <div style={{ fontSize: 12, color: adminTheme.subtext, marginTop: 4 }}>
               Accumulated write-off to date
             </div>
           </Card>
         </Col>
 
         <Col xs={24} sm={12} lg={6}>
-          <Card size="small" style={{ borderRadius: 6, background: '#f8fafc', borderLeft: '3px solid #7c3aed' }}>
+          <Card size="small" style={{ borderRadius: 6, background: adminTheme.cardMuted, borderColor: adminTheme.border, borderLeft: '3px solid #7c3aed' }}>
             <Statistic
               title={t('monthly_depreciation_run_rate', 'Monthly Amortization Run-Rate')}
               value={totals.total_monthly_depreciation || 0}
               precision={2}
               prefix="$"
-              valueStyle={{ color: '#7c3aed', fontWeight: 700 }}
+              valueStyle={{ color: adminTheme.isDark ? '#a78bfa' : '#7c3aed', fontWeight: 700 }}
             />
-            <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+            <div style={{ fontSize: 12, color: adminTheme.subtext, marginTop: 4 }}>
               Monthly P&L depreciation expense
             </div>
           </Card>
@@ -287,7 +292,7 @@ const AssetDepreciationPage = () => {
       </Row>
 
       {/* 3. Filter Bar */}
-      <Card size="small" style={{ marginBottom: 16, background: '#f8fafc', borderColor: '#e2e8f0' }}>
+      <Card size="small" style={{ marginBottom: 16, background: adminTheme.cardMuted, borderColor: adminTheme.border }}>
         <Row gutter={[12, 12]} align="middle">
           <Col xs={24} sm={12} md={8}>
             <Input
@@ -330,11 +335,20 @@ const AssetDepreciationPage = () => {
         </Row>
       </Card>
 
+      <ListBulkActionsBar
+        selectedCount={depSelection.selectedCount}
+        totalCount={schedule.length}
+        itemLabel="depreciation entries"
+        onExportSelected={() => depSelection.exportSelected({ columns, fileName: 'aura_asset_depreciation' })}
+        onClear={depSelection.clearSelection}
+      />
+
       {/* 4. Schedule Table */}
       <Table
         dataSource={schedule}
         columns={columns}
         rowKey="asset_id"
+        rowSelection={depSelection.rowSelection}
         loading={loading}
         size="middle"
         pagination={false}

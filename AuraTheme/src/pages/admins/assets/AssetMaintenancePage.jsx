@@ -29,6 +29,8 @@ import axios from 'axios';
 import dayjs from 'dayjs';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import TableActionDropdown from '../../../components/common/TableActionDropdown';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -38,6 +40,7 @@ const AssetMaintenancePage = () => {
   const [loading, setLoading] = useState(false);
   const [maintenances, setMaintenances] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0 });
+  const maintenanceSelection = useTableBulkSelection({ dataSource: maintenances, rowKey: 'id' });
 
   // Filters
   const [selectedStatus, setSelectedStatus] = useState('all');
@@ -158,7 +161,7 @@ const AssetMaintenancePage = () => {
 
   const renderPriority = (p) => {
     const map = { urgent: 'error', high: 'warning', medium: 'processing', low: 'default' };
-    return <Tag color={map[p] || 'default'}>{p?.toUpperCase()}</Tag>;
+    return <Tag color={map[p] || 'default'}>{String(p || '').toUpperCase()}</Tag>;
   };
 
   const renderStatus = (st) => {
@@ -197,7 +200,7 @@ const AssetMaintenancePage = () => {
         <div>
           <Text strong>{r.title}</Text>
           <div>
-            <Tag color="purple">{r.maintenance_type?.toUpperCase()}</Tag>
+            <Tag color="purple">{String(r.maintenance_type || '').toUpperCase()}</Tag>
             {renderPriority(r.priority)}
           </div>
         </div>
@@ -324,10 +327,19 @@ const AssetMaintenancePage = () => {
         </Select>
       </div>
 
+      <ListBulkActionsBar
+        selectedCount={maintenanceSelection.selectedCount}
+        totalCount={pagination.total || maintenances.length}
+        itemLabel="maintenance tickets"
+        onExportSelected={() => maintenanceSelection.exportSelected({ columns, fileName: 'aura_asset_maintenance' })}
+        onClear={maintenanceSelection.clearSelection}
+      />
+
       <Table
         dataSource={maintenances}
         columns={columns}
         rowKey="id"
+        rowSelection={maintenanceSelection.rowSelection}
         loading={loading}
         size="middle"
         pagination={{

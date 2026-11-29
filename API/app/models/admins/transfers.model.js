@@ -1,4 +1,5 @@
 const db = require('../../config/dbPool');
+const StockLedger = require('../../services/stockLedger.service');
 
 function logError(context, err) {
   console.error(`[TransfersModel Error] [${context}]:`, err?.message || err);
@@ -523,21 +524,7 @@ class TransfersModel {
           throw new Error(`Quantity for product "${item.product_name || item.product_code}" must be greater than 0`);
         }
 
-        // Verify stock in source warehouse if immediate dispatch or direct completion
-        const [stockRow] = await conn.query(`
-          SELECT quantity FROM aura_warehouses_products 
-          WHERE product_id = ? AND warehouse_id = ? 
-          FOR UPDATE
-        `, [item.product_id, from_warehouse_id]);
-
-        const currentStock = parseFloat(stockRow[0]?.quantity || 0);
-
-        if ((status === 'in_transit' || status === 'sent' || status === 'completed') && currentStock < qty) {
-          throw new Error(
-            `Insufficient stock for product "${item.product_name || item.product_code}". Available: ${currentStock}, Requested: ${qty}`
-          );
-        }
-
+        // Overselling & stock availability will be atomically validated by StockLedger.postStockOut when dispatched
         const unitCost = parseFloat(item.unit_cost || item.net_unit_cost || 0);
         const itemTax = parseFloat(item.item_tax || 0);
         const subtotal = parseFloat(item.subtotal || unitCost * qty + itemTax);
@@ -551,6 +538,10 @@ class TransfersModel {
           product_code: item.product_code || '',
           product_name: item.product_name || '',
           option_id: item.option_id ? parseInt(item.option_id, 10) : null,
+          rack_id: item.rack_id ? parseInt(item.rack_id, 10) : null,
+          to_rack_id: item.to_rack_id ? parseInt(item.to_rack_id, 10) : null,
+          batch_no: item.batch_no || null,
+          expiry: item.expiry || null,
           quantity: qty,
           quantity_balance: qty,
           received_quantity: status === 'completed' ? qty : 0,
@@ -620,16 +611,21 @@ class TransfersModel {
         await conn.query(`
           INSERT INTO aura_transfer_items (
             transfer_id, product_id, product_code, product_name, option_id,
+            batch_no, rack_id, to_rack_id, expiry,
             quantity, quantity_balance, received_quantity, damaged_quantity, shortage_quantity,
             unit_cost, net_unit_cost, real_unit_cost, tax_rate_id, tax, item_tax,
             subtotal, warehouse_id, product_unit_id, product_unit_code, unit_quantity, date
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [
           transferId,
           item.product_id,
           item.product_code,
           item.product_name,
           item.option_id,
+          item.batch_no,
+          item.rack_id,
+          item.to_rack_id,
+          item.expiry,
           item.quantity,
           item.quantity_balance,
           item.received_quantity,
@@ -649,87 +645,51 @@ class TransfersModel {
           item.date,
         ]);
 
-        // Physical Stock Movements & Deductions
+        // Physical Stock Movements strictly via StockLedgerService (triggers update all 6 balance tables!)
         if (isDispatched) {
-          // 1. Deduct from Source Warehouse
-          await conn.query(`
-            UPDATE aura_warehouses_products 
-            SET quantity = quantity - ? 
-            WHERE product_id = ? AND warehouse_id = ?
-          `, [item.quantity, item.product_id, from_warehouse_id]);
-
-          if (item.option_id) {
-            await conn.query(`
-              UPDATE aura_warehouses_products_variants 
-              SET quantity = quantity - ? 
-              WHERE option_id = ? AND warehouse_id = ?
-            `, [item.quantity, item.option_id, from_warehouse_id]);
-          }
-
-          // Record stock movement (transfer_out)
-          await conn.query(`
-            INSERT INTO aura_stock_movement (
-              date, reference_no, transaction, transaction_id, warehouse_id,
-              product_id, product_code, product_name, option_id,
-              real_unit_cost, quantity, unit_quantity, unit_code, unit_id, user_id
-            ) VALUES (?, ?, 'transfer_out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `, [
-            new Date(),
-            finalTransferNo,
-            transferId,
-            from_warehouse_id,
-            item.product_id,
-            item.product_code,
-            item.product_name,
-            item.option_id,
-            item.real_unit_cost,
-            -item.quantity,
-            item.unit_quantity,
-            item.product_unit_code,
-            item.product_unit_id,
-            user.id || 1,
-          ]);
+          await StockLedger.postStockOut(conn, {
+            date: new Date(),
+            reference_no: finalTransferNo,
+            transaction: StockLedger.TX.TRANSFER_OUT,
+            transaction_id: transferId,
+            warehouse_id: from_warehouse_id,
+            biller_id: from_biller || null,
+            product_id: item.product_id,
+            product_code: item.product_code,
+            product_name: item.product_name,
+            option_id: item.option_id,
+            rack_id: item.rack_id || null,
+            batch_no: item.batch_no || null,
+            expiry: item.expiry || null,
+            base_unit_cost: item.real_unit_cost,
+            quantity: item.quantity,
+            unit_code: item.product_unit_code,
+            unit_id: item.product_unit_id,
+            user_id: user.id || 1,
+          });
         }
 
         if (isCompleted) {
-          // 2. Add to Destination Warehouse (Upsert)
-          await conn.query(`
-            INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost)
-            VALUES (?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)
-          `, [item.product_id, to_warehouse_id, item.quantity, item.real_unit_cost]);
-
-          if (item.option_id) {
-            await conn.query(`
-              INSERT INTO aura_warehouses_products_variants (option_id, product_id, warehouse_id, quantity)
-              VALUES (?, ?, ?, ?)
-              ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)
-            `, [item.option_id, item.product_id, to_warehouse_id, item.quantity]);
-          }
-
-          // Record stock movement (transfer_in)
-          await conn.query(`
-            INSERT INTO aura_stock_movement (
-              date, reference_no, transaction, transaction_id, warehouse_id,
-              product_id, product_code, product_name, option_id,
-              real_unit_cost, quantity, unit_quantity, unit_code, unit_id, user_id
-            ) VALUES (?, ?, 'transfer_in', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `, [
-            new Date(),
-            finalTransferNo,
-            transferId,
-            to_warehouse_id,
-            item.product_id,
-            item.product_code,
-            item.product_name,
-            item.option_id,
-            item.real_unit_cost,
-            item.quantity,
-            item.unit_quantity,
-            item.product_unit_code,
-            item.product_unit_id,
-            user.id || 1,
-          ]);
+          await StockLedger.postStockIn(conn, {
+            date: new Date(),
+            reference_no: finalTransferNo,
+            transaction: StockLedger.TX.TRANSFER_IN,
+            transaction_id: transferId,
+            warehouse_id: to_warehouse_id,
+            biller_id: to_biller || null,
+            product_id: item.product_id,
+            product_code: item.product_code,
+            product_name: item.product_name,
+            option_id: item.option_id,
+            rack_id: item.to_rack_id || null,
+            batch_no: item.batch_no || null,
+            expiry: item.expiry || null,
+            base_unit_cost: item.real_unit_cost,
+            quantity: item.quantity,
+            unit_code: item.product_unit_code,
+            unit_id: item.product_unit_id,
+            user_id: user.id || 1,
+          });
         }
       }
 
@@ -1063,58 +1023,28 @@ class TransfersModel {
       for (const item of items) {
         const qty = parseFloat(item.quantity || 0);
 
-        // Check and deduct stock from source warehouse
-        const [stock] = await conn.query(`
-          SELECT quantity FROM aura_warehouses_products 
-          WHERE product_id = ? AND warehouse_id = ? 
-          FOR UPDATE
-        `, [item.product_id, transfer.from_warehouse_id]);
-
-        const avail = parseFloat(stock[0]?.quantity || 0);
-        if (avail < qty) {
-          throw new Error(
-            `Insufficient stock for product "${item.product_name}". Available: ${avail}, Dispatched: ${qty}`
-          );
-        }
-
-        // Deduct from source warehouse
-        await conn.query(`
-          UPDATE aura_warehouses_products 
-          SET quantity = quantity - ? 
-          WHERE product_id = ? AND warehouse_id = ?
-        `, [qty, item.product_id, transfer.from_warehouse_id]);
-
-        if (item.option_id) {
-          await conn.query(`
-            UPDATE aura_warehouses_products_variants 
-            SET quantity = quantity - ? 
-            WHERE option_id = ? AND warehouse_id = ?
-          `, [qty, item.option_id, transfer.from_warehouse_id]);
-        }
-
-        // Record stock movement (transfer_out)
-        await conn.query(`
-          INSERT INTO aura_stock_movement (
-            date, reference_no, transaction, transaction_id, warehouse_id,
-            product_id, product_code, product_name, option_id,
-            real_unit_cost, quantity, unit_quantity, unit_code, unit_id, user_id
-          ) VALUES (?, ?, 'transfer_out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `, [
-          new Date(),
-          transfer.transfer_no,
-          id,
-          transfer.from_warehouse_id,
-          item.product_id,
-          item.product_code,
-          item.product_name,
-          item.option_id,
-          item.real_unit_cost,
-          -qty,
-          item.unit_quantity,
-          item.product_unit_code,
-          item.product_unit_id,
-          user.id || 1,
-        ]);
+        // Deduct from source warehouse strictly via StockLedgerService (enforces oversell policy, triggers sync all 6 tables)
+        await StockLedger.postStockOut(conn, {
+          date: new Date(),
+          reference_no: transfer.transfer_no,
+          transaction: StockLedger.TX.TRANSFER_OUT,
+          transaction_id: id,
+          transaction_item_id: item.id,
+          warehouse_id: transfer.from_warehouse_id,
+          biller_id: transfer.from_biller || null,
+          product_id: item.product_id,
+          product_code: item.product_code,
+          product_name: item.product_name,
+          option_id: item.option_id,
+          rack_id: item.rack_id || null,
+          batch_no: item.batch_no || null,
+          expiry: item.expiry || null,
+          base_unit_cost: item.real_unit_cost,
+          quantity: qty,
+          unit_code: item.product_unit_code,
+          unit_id: item.product_unit_id,
+          user_id: user.id || 1,
+        });
 
         totalDispatchedQty += qty;
       }
@@ -1220,45 +1150,29 @@ class TransfersModel {
           item.id,
         ]);
 
-        // Add received stock to Destination Warehouse
+        // Add received stock to Destination Warehouse strictly via StockLedgerService
         if (receivedThisTurn > 0) {
-          await conn.query(`
-            INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost)
-            VALUES (?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)
-          `, [item.product_id, transfer.to_warehouse_id, receivedThisTurn, item.real_unit_cost]);
-
-          if (item.option_id) {
-            await conn.query(`
-              INSERT INTO aura_warehouses_products_variants (option_id, product_id, warehouse_id, quantity)
-              VALUES (?, ?, ?, ?)
-              ON DUPLICATE KEY UPDATE quantity = quantity + VALUES(quantity)
-            `, [item.option_id, item.product_id, transfer.to_warehouse_id, receivedThisTurn]);
-          }
-
-          // Record stock movement (transfer_in)
-          await conn.query(`
-            INSERT INTO aura_stock_movement (
-              date, reference_no, transaction, transaction_id, warehouse_id,
-              product_id, product_code, product_name, option_id,
-              real_unit_cost, quantity, unit_quantity, unit_code, unit_id, user_id
-            ) VALUES (?, ?, 'transfer_in', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `, [
-            new Date(),
-            transfer.transfer_no,
-            id,
-            transfer.to_warehouse_id,
-            item.product_id,
-            item.product_code,
-            item.product_name,
-            item.option_id,
-            item.real_unit_cost,
-            receivedThisTurn,
-            item.unit_quantity,
-            item.product_unit_code,
-            item.product_unit_id,
-            user.id || 1,
-          ]);
+          await StockLedger.postStockIn(conn, {
+            date: new Date(),
+            reference_no: transfer.transfer_no,
+            transaction: StockLedger.TX.TRANSFER_IN,
+            transaction_id: id,
+            transaction_item_id: item.id,
+            warehouse_id: transfer.to_warehouse_id,
+            biller_id: transfer.to_biller || null,
+            product_id: item.product_id,
+            product_code: item.product_code,
+            product_name: item.product_name,
+            option_id: item.option_id,
+            rack_id: item.to_rack_id || null,
+            batch_no: item.batch_no || null,
+            expiry: item.expiry || null,
+            base_unit_cost: item.real_unit_cost,
+            quantity: receivedThisTurn,
+            unit_code: item.product_unit_code,
+            unit_id: item.product_unit_id,
+            user_id: user.id || 1,
+          });
         }
 
         totalReceivedNow += receivedThisTurn;
@@ -1345,44 +1259,28 @@ class TransfersModel {
           const inTransitQty = Math.max(0, sent - rec);
 
           if (inTransitQty > 0) {
-            // Restore to source warehouse
-            await conn.query(`
-              UPDATE aura_warehouses_products 
-              SET quantity = quantity + ? 
-              WHERE product_id = ? AND warehouse_id = ?
-            `, [inTransitQty, item.product_id, transfer.from_warehouse_id]);
-
-            if (item.option_id) {
-              await conn.query(`
-                UPDATE aura_warehouses_products_variants 
-                SET quantity = quantity + ? 
-                WHERE option_id = ? AND warehouse_id = ?
-              `, [inTransitQty, item.option_id, transfer.from_warehouse_id]);
-            }
-
-            // Insert stock reversal movement
-            await conn.query(`
-              INSERT INTO aura_stock_movement (
-                date, reference_no, transaction, transaction_id, warehouse_id,
-                product_id, product_code, product_name, option_id,
-                real_unit_cost, quantity, unit_quantity, unit_code, unit_id, user_id
-              ) VALUES (?, ?, 'transfer_reversal', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `, [
-              new Date(),
-              transfer.transfer_no,
-              id,
-              transfer.from_warehouse_id,
-              item.product_id,
-              item.product_code,
-              item.product_name,
-              item.option_id,
-              item.real_unit_cost,
-              inTransitQty,
-              item.unit_quantity,
-              item.product_unit_code,
-              item.product_unit_id,
-              user.id || 1,
-            ]);
+            // Restore unreceived stock back to source warehouse strictly via StockLedgerService
+            await StockLedger.postStockIn(conn, {
+              date: new Date(),
+              reference_no: transfer.transfer_no,
+              transaction: StockLedger.TX.TRANSFER_REVERSAL,
+              transaction_id: id,
+              transaction_item_id: item.id,
+              warehouse_id: transfer.from_warehouse_id,
+              biller_id: transfer.from_biller || null,
+              product_id: item.product_id,
+              product_code: item.product_code,
+              product_name: item.product_name,
+              option_id: item.option_id,
+              rack_id: item.rack_id || null,
+              batch_no: item.batch_no || null,
+              expiry: item.expiry || null,
+              base_unit_cost: item.real_unit_cost,
+              quantity: inTransitQty,
+              unit_code: item.product_unit_code,
+              unit_id: item.product_unit_id,
+              user_id: user.id || 1,
+            });
           }
         }
       }

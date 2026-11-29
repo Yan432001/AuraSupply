@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Drawer, Layout, Spin, Result, Button, Space, Typography, message } from 'antd';
+import { Drawer, Layout, Result, Button, Space, Typography, message, ConfigProvider, theme as antdTheme } from 'antd';
 import { Outlet, useLocation, useNavigate, Navigate } from 'react-router-dom';
 import axios from 'axios';
 import { NotificationProvider } from '../pages/admins/NotificationContext';
@@ -9,9 +9,11 @@ import FooterDefault from '../pages/admins/AdminFooterDefault';
 import { erpModules } from '../data/erpModules';
 import { useAdminTheme } from '../hooks/useAdminTheme';
 import { useAdminModules } from '../hooks/useAdminModules';
+import { useBranchesAndBillers } from '../hooks/useBranchesAndBillers';
 import { useTheme } from '../contexts/ThemeContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useTranslation } from '../contexts/LanguageContext';
+import AuraSystemLoader from '../components/common/AuraSystemLoader';
 
 const { Content } = Layout;
 const MOBILE_BREAKPOINT = 992;
@@ -30,7 +32,8 @@ const AdminLayout = () => {
   const { themeMode, themePreset } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
-  const { moduleState, toggleModule } = useAdminModules();
+  const { moduleState, toggleModule, isModuleOpen } = useAdminModules();
+  const { activeBranchId, activeBranch, isAllStores, canViewAllStores } = useBranchesAndBillers();
   const [collapsed, setCollapsed] = useState(false);
   const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth < MOBILE_BREAKPOINT : false));
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -54,6 +57,7 @@ const AdminLayout = () => {
     userRole === 'owner' ||
     userRole === 'admin' ||
     effectiveUser?.username === 'admin' ||
+    effectiveUser?.username === 'aurasupply' ||
     effectiveUser?.username === 'sbcsolutions'
   );
 
@@ -91,9 +95,11 @@ const AdminLayout = () => {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Activate admin-active and sync active theme mode (light/dark) and preset across AdminLayout & POS
+  // Activate admin-active and sync active theme mode (light/dark) and preset across AdminLayout
+  // NOTE: /admins/pos and /admins/login are isolated from admin-active global dashboard rules
   useEffect(() => {
     const isPos = location.pathname.startsWith('/admins/pos');
+    const isLogin = NO_SIDEBAR_ROUTES.some((route) => location.pathname.startsWith(route));
     const doc = document.documentElement;
     const body = document.body;
 
@@ -102,30 +108,54 @@ const AdminLayout = () => {
 
     if (isPos) {
       doc.classList.add('pos-active');
-      if (body) body.classList.add('pos-active');
+      doc.classList.remove('admin-active', 'dark', 'theme-dark', 'admin-dark');
+      doc.classList.add('light', 'theme-light');
+      doc.setAttribute('data-mode', 'light');
+      doc.setAttribute('data-theme', 'default');
+      doc.style.colorScheme = 'light';
+
+      if (body) {
+        body.classList.add('pos-active');
+        body.classList.remove('admin-active', 'dark', 'theme-dark', 'admin-dark');
+        body.classList.add('light', 'theme-light');
+        body.setAttribute('data-mode', 'light');
+        body.setAttribute('data-theme', 'default');
+        body.style.colorScheme = 'light';
+        body.style.background = '#f8fafc';
+        body.style.color = '#0f172a';
+      }
+    } else if (isLogin) {
+      doc.classList.remove('pos-active', 'admin-active', 'dark', 'theme-dark', 'admin-dark', 'light', 'theme-light');
+      doc.removeAttribute('data-theme');
+      doc.style.colorScheme = '';
+      if (body) {
+        body.classList.remove('pos-active', 'admin-active', 'dark', 'theme-dark', 'admin-dark', 'light', 'theme-light');
+        body.removeAttribute('data-theme');
+        body.style.colorScheme = '';
+        body.style.background = '';
+        body.style.color = '';
+      }
     } else {
       doc.classList.remove('pos-active');
       if (body) body.classList.remove('pos-active');
-    }
 
-    doc.classList.add('admin-active');
-    doc.classList.remove('light', 'dark', 'theme-light', 'theme-dark');
-    doc.classList.add(mode, `theme-${mode}`);
-    doc.setAttribute('data-mode', mode);
-    doc.setAttribute('data-theme', preset);
-    doc.style.colorScheme = mode;
+      doc.classList.add('admin-active');
+      doc.classList.remove('light', 'dark', 'theme-light', 'theme-dark');
+      doc.classList.add(mode, `theme-${mode}`);
+      doc.setAttribute('data-mode', mode);
+      doc.setAttribute('data-theme', preset);
+      doc.style.colorScheme = mode;
 
-    if (body) {
-      body.classList.add('admin-active');
-      body.classList.remove('light', 'dark', 'theme-light', 'theme-dark');
-      body.classList.add(mode, `theme-${mode}`);
-      body.setAttribute('data-mode', mode);
-      body.setAttribute('data-theme', preset);
-      body.style.colorScheme = mode;
-      body.style.background = isPos
-        ? (adminTheme.pageBackground || (mode === 'dark' ? '#090d16' : '#f8fafc'))
-        : '';
-      body.style.color = isPos ? (adminTheme.text || '') : '';
+      if (body) {
+        body.classList.add('admin-active');
+        body.classList.remove('light', 'dark', 'theme-light', 'theme-dark');
+        body.classList.add(mode, `theme-${mode}`);
+        body.setAttribute('data-mode', mode);
+        body.setAttribute('data-theme', preset);
+        body.style.colorScheme = mode;
+        body.style.background = '';
+        body.style.color = '';
+      }
     }
   }, [location.pathname, themeMode, themePreset, adminTheme]);
 
@@ -205,33 +235,21 @@ const AdminLayout = () => {
       return <Navigate to="/" replace />;
     }
     return (
-      <Layout className="admin-layout" style={{ minHeight: '100vh', background: adminTheme.pageBackground }}>
-        <Content style={{ margin: 0, padding: 0, minHeight: '100vh' }}>
-          <Outlet />
-        </Content>
-      </Layout>
+      <div style={{ minHeight: '100vh' }}>
+        <Outlet />
+      </div>
     );
   }
 
   // 2. If validating active session token on app initialization:
   if (loadingSession) {
     return (
-      <div
-        style={{
-          minHeight: '100vh',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: adminTheme.pageBackground,
-          gap: 16,
-        }}
-      >
-        <Spin size="large" />
-        <span style={{ color: adminTheme.subtext, fontSize: 13, fontWeight: 500 }}>
-          {t('authenticating_session', 'Authenticating Aura ERP session...')}
-        </span>
-      </div>
+      <AuraSystemLoader
+        fullScreen
+        darkMode={themeMode === 'dark'}
+        subtitle="ERP COMMAND CENTER"
+        message={t('authenticating_session', 'Authenticating Aura ERP session...')}
+      />
     );
   }
 
@@ -316,27 +334,117 @@ const AdminLayout = () => {
   }
 
   const isPosPage = location.pathname.startsWith('/admins/pos');
+  const isPosFixedTerminal =
+    location.pathname === '/admins/pos' ||
+    location.pathname === '/admins/pos/' ||
+    location.pathname.startsWith('/admins/pos/view-bill') ||
+    location.pathname.startsWith('/admins/pos/kitchen');
+
   if (isPosPage) {
-    const isDark = themeMode === 'dark';
-    return (
-      <NotificationProvider>
+    if (!isModuleOpen('pos')) {
+      return (
         <div
-          className={`pos-standalone-viewport ${isDark ? 'dark theme-dark admin-dark' : 'light theme-light'}`}
-          data-theme={themePreset || 'default'}
-          data-mode={isDark ? 'dark' : 'light'}
           style={{
-            width: '100vw',
-            height: '100vh',
-            maxWidth: '100vw',
-            maxHeight: '100vh',
-            overflow: 'hidden',
-            background: adminTheme.pageBackground || (isDark ? '#090d16' : '#f8fafc'),
-            color: adminTheme.text || (isDark ? '#f8fafc' : '#0f172a'),
+            minHeight: '100vh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: adminTheme.pageBackground || '#f8fafc',
+            padding: 24,
           }}
         >
-          <Outlet context={{ moduleState, onToggleModule: handleToggleModule }} />
+          <Result
+            status="403"
+            title={t('pos_module_disabled', 'POS Module is Disabled')}
+            subTitle={t(
+              'pos_module_disabled_desc',
+              'The Point of Sale (POS) module is currently turned off in ERP Modules. Please enable POS in ERP Modules to use POS Terminal.'
+            )}
+            extra={
+              <Space>
+                <Button onClick={() => navigate('/admins/dashboard')}>
+                  {t('back_to_dashboard', 'Back to Dashboard')}
+                </Button>
+                <Button type="primary" onClick={() => navigate('/admins/modules')}>
+                  {t('open_modules_switchboard', 'ERP Modules')}
+                </Button>
+              </Space>
+            }
+          />
         </div>
-      </NotificationProvider>
+      );
+    }
+
+    const posAntdTheme = {
+      algorithm: antdTheme.defaultAlgorithm,
+      token: {
+        colorPrimary: '#2F6FED',
+        borderRadius: 8,
+        fontFamily: '"Plus Jakarta Sans", "Inter", "Segoe UI", sans-serif',
+        colorBgBase: '#ffffff',
+        colorBgContainer: '#ffffff',
+        colorBgElevated: '#ffffff',
+        colorBgLayout: '#f8fafc',
+        colorTextBase: '#0f172a',
+        colorText: '#0f172a',
+        colorTextHeading: '#0f172a',
+        colorTextSecondary: '#64748b',
+        colorBorder: 'rgba(226, 232, 240, 0.85)',
+      },
+      components: {
+        Select: {
+          colorBgElevated: '#ffffff',
+          colorBgContainer: '#ffffff',
+          colorText: '#0f172a',
+          colorTextPlaceholder: '#94a3b8',
+          optionSelectedBg: '#eff6ff',
+          optionActiveBg: '#f1f5f9',
+        },
+        Dropdown: {
+          colorBgElevated: '#ffffff',
+          colorText: '#0f172a',
+        },
+        Button: {
+          colorBgContainer: '#ffffff',
+          colorText: '#0f172a',
+          borderColor: 'rgba(226, 232, 240, 0.85)',
+          dangerColor: '#ef4444',
+        },
+      },
+    };
+
+    return (
+      <ConfigProvider theme={posAntdTheme}>
+        <NotificationProvider>
+          <div
+            className={`pos-standalone-viewport light theme-light ${isPosFixedTerminal ? '' : 'pos-scrollable-page'}`}
+            data-theme="default"
+            data-mode="light"
+            style={{
+              width: '100vw',
+              height: '100dvh',
+              maxWidth: '100vw',
+              maxHeight: '100dvh',
+              overflowY: isPosFixedTerminal ? 'hidden' : 'auto',
+              overflowX: 'hidden',
+              WebkitOverflowScrolling: 'touch',
+              background: '#f8fafc',
+              color: '#0f172a',
+            }}
+          >
+            <Outlet
+              context={{
+                moduleState,
+                onToggleModule: handleToggleModule,
+                activeBranchId,
+                activeBranch,
+                isAllStores,
+                canViewAllStores,
+              }}
+            />
+          </div>
+        </NotificationProvider>
+      </ConfigProvider>
     );
   }
 
@@ -344,10 +452,11 @@ const AdminLayout = () => {
     <NotificationProvider>
       <Layout
         className="admin-layout"
+        data-theme={adminTheme.isDark ? 'dark' : 'light'}
         style={{
           minHeight: '100vh',
           background: adminTheme.pageBackground,
-          overflowX: 'hidden',
+          overflowX: 'clip',
           maxWidth: '100vw',
           width: '100%',
         }}
@@ -393,11 +502,11 @@ const AdminLayout = () => {
         <Layout
           style={{
             marginLeft: contentMarginLeft,
-            transition: 'margin-left 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
+            transition: 'margin-left 0.48s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.48s cubic-bezier(0.22, 1, 0.36, 1)',
             minHeight: '100vh',
             backgroundColor: 'transparent',
             maxWidth: isMobile ? '100vw' : `calc(100vw - ${contentMarginLeft}px)`,
-            overflowX: 'hidden',
+            overflowX: 'clip',
             width: isMobile ? '100%' : 'auto',
           }}
         >
@@ -416,13 +525,23 @@ const AdminLayout = () => {
               padding: isMobile ? '12px 12px 28px' : '20px 24px 36px',
               background: 'transparent',
               minHeight: 'calc(100vh - 76px)',
-              overflowX: 'hidden',
+              overflowX: 'clip',
               width: '100%',
               maxWidth: '100%',
               boxSizing: 'border-box',
             }}
           >
-            <Outlet context={{ moduleState, onToggleModule: handleToggleModule }} />
+            <Outlet
+              key={`admin-store-scope-${activeBranchId}`}
+              context={{
+                moduleState,
+                onToggleModule: handleToggleModule,
+                activeBranchId,
+                activeBranch,
+                isAllStores,
+                canViewAllStores,
+              }}
+            />
           </Content>
 
           <FooterDefault />

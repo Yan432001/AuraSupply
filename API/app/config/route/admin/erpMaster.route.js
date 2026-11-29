@@ -11,6 +11,7 @@ const invCtrl = require('../../../controller/admin/adminInventory.controller');
 const ordCtrl = require('../../../controller/admin/adminOrders.controller');
 const crmCtrl = require('../../../controller/admin/adminCrm.controller');
 const setCtrl = require('../../../controller/admin/adminSettings.controller');
+const whCtrl = require('../../../controller/admin/adminWarehouses.controller');
 const hrCtrl = require('../../../controller/admin/adminHr.controller');
 const { db } = require('../../utill/helper');
 const { sendSuccess, sendError, sendPaginated } = require('../../utill/response');
@@ -56,15 +57,33 @@ module.exports = (app) => {
 
   app.get('/api/admin/access/users/:id/overrides', authenticate, accessCtrl.getUserOverrides);
   app.put('/api/admin/access/users/:id/overrides', authenticate, requireRole('owner', 'admin'), accessCtrl.updateUserOverrides);
+  app.get('/api/admin/access/users/:id/matrix', authenticate, accessCtrl.getUserOverrides);
+  app.put('/api/admin/access/users/:id/matrix', authenticate, requireRole('owner', 'admin'), accessCtrl.updateUserOverrides);
+  app.get('/api/admin/access/users/:id/permissions', authenticate, accessCtrl.getUserOverrides);
+  app.put('/api/admin/access/users/:id/permissions', authenticate, requireRole('owner', 'admin'), accessCtrl.updateUserOverrides);
 
   app.get('/api/admin/access/users/:id/branches', authenticate, accessCtrl.getUserBranches);
   app.put('/api/admin/access/users/:id/branches', authenticate, requireRole('owner', 'admin'), accessCtrl.updateUserBranches);
 
-  // Branches / Stores / Shops (aura_companies by company_type)
+  // Unified Companies / Branches / Billers / Stores (aura_companies)
+  app.get('/api/admin/companies', authenticate, accessCtrl.getBranches);
+  app.post('/api/admin/companies', authenticate, requireRole('owner', 'admin'), accessCtrl.createBranch);
+  app.put('/api/admin/companies/:id', authenticate, requireRole('owner', 'admin'), accessCtrl.updateBranch);
+  app.delete('/api/admin/companies/:id', authenticate, requireRole('owner', 'admin'), accessCtrl.deleteBranch);
   app.get('/api/admin/access/branches', authenticate, accessCtrl.getBranches);
   app.get('/api/admin/branches', authenticate, accessCtrl.getBranches);
   app.post('/api/admin/access/branches', authenticate, requireRole('owner', 'admin'), accessCtrl.createBranch);
+  app.post('/api/admin/branches', authenticate, requireRole('owner', 'admin'), accessCtrl.createBranch);
   app.put('/api/admin/access/branches/:id', authenticate, requireRole('owner', 'admin'), accessCtrl.updateBranch);
+  app.put('/api/admin/branches/:id', authenticate, requireRole('owner', 'admin'), accessCtrl.updateBranch);
+  app.delete('/api/admin/access/branches/:id', authenticate, requireRole('owner', 'admin'), accessCtrl.deleteBranch);
+  app.delete('/api/admin/branches/:id', authenticate, requireRole('owner', 'admin'), accessCtrl.deleteBranch);
+  app.patch('/api/admin/access/branches/:id/emenu', authenticate, requireRole('owner', 'admin'), accessCtrl.toggleBranchEmenu);
+  app.patch('/api/admin/branches/:id/emenu', authenticate, requireRole('owner', 'admin'), accessCtrl.toggleBranchEmenu);
+  app.patch('/api/admin/companies/:id/emenu', authenticate, requireRole('owner', 'admin'), accessCtrl.toggleBranchEmenu);
+  app.patch('/api/admin/access/branches/:id/telegram', authenticate, requireRole('owner', 'admin'), accessCtrl.toggleBranchTelegram);
+  app.patch('/api/admin/branches/:id/telegram', authenticate, requireRole('owner', 'admin'), accessCtrl.toggleBranchTelegram);
+  app.patch('/api/admin/companies/:id/telegram', authenticate, requireRole('owner', 'admin'), accessCtrl.toggleBranchTelegram);
 
   // Pending Supplier Approvals
   app.get('/api/admin/access/suppliers/pending', authenticate, requirePermission('suppliers-index'), accessCtrl.getPendingSuppliers);
@@ -80,16 +99,23 @@ module.exports = (app) => {
   app.get('/api/admin/logs/audit-trails', authenticate, requireRole('owner', 'admin', 'audit'), accessCtrl.getAuditTrails);
 
   // --------------------------------------------------------------------------
-  // 4. USER MANAGEMENT (aura_users & aura_groups)
+  // 4. USER & UNIFIED PEOPLE MANAGEMENT (aura_users & aura_groups)
   // --------------------------------------------------------------------------
   app.get('/api/admin/users/roles', authenticate, accessCtrl.getGroups);
   app.get('/api/admin/roles', authenticate, accessCtrl.getGroups);
+  app.get('/api/admin/people/roles', authenticate, accessCtrl.getGroups);
   app.get('/api/admin/users', authenticate, checkModuleEnabled('settings'), requirePermission('users-index'), userCtrl.listUsers);
   app.get('/api/admin/users/:id', authenticate, checkModuleEnabled('settings'), requirePermission('users-index'), userCtrl.getUser);
   app.post('/api/admin/users', authenticate, checkModuleEnabled('settings'), requireRole('owner', 'admin'), userCtrl.createUser);
   app.put('/api/admin/users/:id', authenticate, checkModuleEnabled('settings'), requireRole('owner', 'admin'), userCtrl.updateUser);
   app.put('/api/admin/users/:id/status', authenticate, checkModuleEnabled('settings'), requireRole('owner', 'admin'), userCtrl.toggleUserStatus);
   app.delete('/api/admin/users/:id', authenticate, checkModuleEnabled('settings'), requireRole('owner', 'admin'), userCtrl.deleteUser);
+  app.get('/api/admin/people', authenticate, checkModuleEnabled(['people', 'settings']), requirePermission('users-index'), userCtrl.listUsers);
+  app.get('/api/admin/people/:id', authenticate, checkModuleEnabled(['people', 'settings']), requirePermission('users-index'), userCtrl.getUser);
+  app.post('/api/admin/people', authenticate, checkModuleEnabled(['people', 'settings']), requireRole('owner', 'admin'), userCtrl.createUser);
+  app.put('/api/admin/people/:id', authenticate, checkModuleEnabled(['people', 'settings']), requireRole('owner', 'admin'), userCtrl.updateUser);
+  app.put('/api/admin/people/:id/status', authenticate, checkModuleEnabled(['people', 'settings']), requireRole('owner', 'admin'), userCtrl.toggleUserStatus);
+  app.delete('/api/admin/people/:id', authenticate, checkModuleEnabled(['people', 'settings']), requireRole('owner', 'admin'), userCtrl.deleteUser);
 
   // --------------------------------------------------------------------------
   // 5. ERP MODULE SWITCHBOARD & LICENSE
@@ -99,6 +125,8 @@ module.exports = (app) => {
   app.post('/api/admin/modules/toggle', authenticate, requireRole('owner', 'admin'), modCtrl.toggleModule);
   app.post('/api/admin/modules/bulk-update', authenticate, requireRole('owner', 'admin'), modCtrl.bulkUpdateModules);
   app.post('/api/admin/modules/submodule/toggle', authenticate, requireRole('owner', 'admin'), modCtrl.toggleSubmodule);
+  app.get('/api/admin/modules/:moduleKey/config', authenticate, modCtrl.getModuleConfig);
+  app.put('/api/admin/modules/:moduleKey/config', authenticate, requireRole('owner', 'admin'), modCtrl.updateModuleConfig);
   app.get('/api/admin/modules/license', authenticate, modCtrl.getLicense);
   app.post('/api/admin/modules/license', authenticate, requireRole('owner', 'admin'), modCtrl.updateLicense);
   app.post('/api/admin/modules/website-template', authenticate, requireRole('owner', 'admin'), modCtrl.updateWebsiteTemplate);
@@ -109,6 +137,21 @@ module.exports = (app) => {
   app.post('/api/admin/modules/:moduleKey/permissions', authenticate, requireRole('owner', 'admin'), modCtrl.createModulePermission);
   app.put('/api/admin/modules/:moduleKey/permissions', authenticate, requireRole('owner', 'admin'), modCtrl.updateModulePermissions);
   app.delete('/api/admin/modules/:moduleKey/permissions/:permissionKey', authenticate, requireRole('owner', 'admin'), modCtrl.deleteModulePermission);
+
+  // --------------------------------------------------------------------------
+  // 5B. WAREHOUSE GROUPS, SUB-WAREHOUSES, STOCK & USER ACCESS (AURA_v1 Settings)
+  // --------------------------------------------------------------------------
+  app.get('/api/admin/warehouses', authenticate, whCtrl.listWarehouses);
+  app.post('/api/admin/warehouses', authenticate, requireRole('owner', 'admin'), whCtrl.createWarehouse);
+  app.put('/api/admin/warehouses/:id', authenticate, requireRole('owner', 'admin'), whCtrl.updateWarehouse);
+  app.delete('/api/admin/warehouses/:id', authenticate, requireRole('owner', 'admin'), whCtrl.deleteWarehouse);
+  app.get('/api/admin/warehouses/:id/products', authenticate, whCtrl.getWarehouseProducts);
+  app.get('/api/admin/warehouses/:id/available-products', authenticate, whCtrl.getAvailableProductsForWarehouse);
+  app.post('/api/admin/warehouses/:id/products', authenticate, whCtrl.upsertWarehouseProducts);
+  app.put('/api/admin/warehouses/:id/products/:productId', authenticate, whCtrl.upsertWarehouseProducts);
+  app.delete('/api/admin/warehouses/:id/products/:productId', authenticate, whCtrl.removeWarehouseProduct);
+  app.get('/api/admin/warehouses/:id/users', authenticate, requireRole('owner', 'admin'), whCtrl.getWarehouseUsers);
+  app.put('/api/admin/warehouses/:id/users', authenticate, requireRole('owner', 'admin'), whCtrl.updateWarehouseUsers);
 
   // --------------------------------------------------------------------------
   // 6. ERP DASHBOARD & TELEMETRY
@@ -128,6 +171,7 @@ module.exports = (app) => {
     next();
   }, authenticate, checkModuleEnabled('inventory'), requirePermission('products-index'), branchScopeFilter, invCtrl.listProducts);
   app.get('/api/admin/inventory/products/:id', authenticate, checkModuleEnabled('inventory'), requirePermission('products-index'), invCtrl.getProduct);
+  app.get('/api/admin/products/:id(\\d+)', authenticate, checkModuleEnabled('inventory'), requirePermission('products-index'), invCtrl.getProduct);
   app.post('/api/admin/inventory/products', authenticate, checkModuleEnabled('inventory'), requirePermission('products-add'), invCtrl.createProduct);
   app.post('/api/admin/products', authenticate, checkModuleEnabled('inventory'), requirePermission('products-add'), invCtrl.createProduct);
   app.put('/api/admin/inventory/products/:id', authenticate, checkModuleEnabled('inventory'), requirePermission('products-edit'), invCtrl.updateProduct);
@@ -148,12 +192,12 @@ module.exports = (app) => {
   // --------------------------------------------------------------------------
   // 9. CRM DIRECTORY (Buyers & Suppliers strictly from aura_users)
   // --------------------------------------------------------------------------
-  app.get('/api/admin/crm/buyers', authenticate, checkModuleEnabled('crm'), requirePermission('customers-index'), crmCtrl.listBuyers);
-  app.get('/api/admin/customers', authenticate, checkModuleEnabled('crm'), requirePermission('customers-index'), crmCtrl.listBuyers);
-  app.post('/api/admin/customers', authenticate, checkModuleEnabled('crm'), requirePermission('customers-add'), crmCtrl.createBuyer);
-  app.get('/api/admin/crm/suppliers', authenticate, checkModuleEnabled('crm'), requirePermission('suppliers-index'), crmCtrl.listSuppliers);
-  app.get('/api/admin/suppliers', authenticate, checkModuleEnabled('crm'), requirePermission('suppliers-index'), crmCtrl.listSuppliers);
-  app.post('/api/admin/suppliers', authenticate, checkModuleEnabled('crm'), requirePermission('suppliers-add'), crmCtrl.createSupplier);
+  app.get('/api/admin/crm/buyers', authenticate, checkModuleEnabled(['crm', 'people', 'sales', 'pos']), requirePermission('customers-index'), crmCtrl.listBuyers);
+  app.get('/api/admin/customers', authenticate, checkModuleEnabled(['crm', 'people', 'sales', 'pos']), requirePermission('customers-index'), crmCtrl.listBuyers);
+  app.post('/api/admin/customers', authenticate, checkModuleEnabled(['crm', 'people', 'sales', 'pos']), requirePermission('customers-add'), crmCtrl.createBuyer);
+  app.get('/api/admin/crm/suppliers', authenticate, checkModuleEnabled(['crm', 'people', 'procurement']), requirePermission('suppliers-index'), crmCtrl.listSuppliers);
+  app.get('/api/admin/suppliers', authenticate, checkModuleEnabled(['crm', 'people', 'procurement']), requirePermission('suppliers-index'), crmCtrl.listSuppliers);
+  app.post('/api/admin/suppliers', authenticate, checkModuleEnabled(['crm', 'people', 'procurement']), requirePermission('suppliers-add'), crmCtrl.createSupplier);
 
   // --------------------------------------------------------------------------
   // 10. SITE SETTINGS & BRANDING

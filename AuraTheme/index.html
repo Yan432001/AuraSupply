@@ -15,10 +15,12 @@
     <!-- Telegram Mini App SDK -->
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script>
-      // Mock Vite HMR WebSocket in cloud sandbox / preview environment where HMR WebSocket is not supported
+      // Mock Vite HMR WebSocket ONLY in hosted cloud sandbox preview hosts where WS upgrade is unsupported
       (function() {
+        var host = window.location && window.location.hostname ? window.location.hostname : '';
+        var isCloudSandbox = /(stackblitz|webcontainer|codesandbox|csb\.app|e2b\.dev|gitpod\.io)/i.test(host);
         var OriginalWebSocket = window.WebSocket;
-        if (OriginalWebSocket) {
+        if (OriginalWebSocket && isCloudSandbox) {
           function MockViteWebSocket(url, protocols) {
             var isVite = (protocols === 'vite-hmr') ||
                          (Array.isArray(protocols) && protocols.indexOf('vite-hmr') !== -1) ||
@@ -66,14 +68,38 @@
           window.WebSocket = MockViteWebSocket;
         }
 
-        // Suppress Vite HMR console errors & Telegram WebApp version warning logs
+        // Suppress Vite HMR console errors, Telegram WebApp version warning logs & benign React 19 / antd deprecation notices
         var origError = console.error;
         console.error = function() {
           var str = Array.prototype.join.call(arguments, ' ');
-          if (str.indexOf('WebSocket') !== -1 || str.indexOf('closed without opened') !== -1 || str.indexOf('failed to connect to websocket') !== -1 || str.indexOf('[vite]') !== -1 || str.indexOf('[Telegram.WebApp]') !== -1) {
+          if (
+            str.indexOf('WebSocket') !== -1 ||
+            str.indexOf('closed without opened') !== -1 ||
+            str.indexOf('failed to connect to websocket') !== -1 ||
+            str.indexOf('[vite]') !== -1 ||
+            str.indexOf('[Telegram.WebApp]') !== -1 ||
+            str.indexOf('Accessing element.ref was removed in React 19') !== -1 ||
+            str.indexOf('element.ref was removed in React 19') !== -1 ||
+            str.indexOf('ref is now a regular prop') !== -1 ||
+            (str.indexOf('popupClassName') !== -1 && str.indexOf('deprecated') !== -1)
+          ) {
             return;
           }
           return origError.apply(console, arguments);
+        };
+
+        var origWarn = console.warn;
+        console.warn = function() {
+          var str = Array.prototype.join.call(arguments, ' ');
+          if (
+            str.indexOf('Accessing element.ref was removed in React 19') !== -1 ||
+            str.indexOf('element.ref was removed in React 19') !== -1 ||
+            str.indexOf('ref is now a regular prop') !== -1 ||
+            (str.indexOf('popupClassName') !== -1 && str.indexOf('deprecated') !== -1)
+          ) {
+            return;
+          }
+          return origWarn.apply(console, arguments);
         };
 
         // Polyfill Telegram WebApp for version < 6.2 compatibility
@@ -313,6 +339,107 @@
       .admin-layout .ant-statistic-title, .admin-layout .ant-descriptions-item-label {
         color: var(--admin-subtext-color, #64748b) !important;
       }
+
+      /* 9. Instant Pre-React Branded Aura System Logo Reload Splash */
+      @keyframes auraBootSpinCW { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+      @keyframes auraBootSpinCCW { 0% { transform: rotate(360deg); } 100% { transform: rotate(0deg); } }
+      @keyframes auraBootBreathe { 0%, 100% { transform: scale(1); opacity: 0.96; } 50% { transform: scale(1.07); opacity: 1; } }
+      @keyframes auraBootSweep { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
+      #aura-boot-loader {
+        min-height: 100vh;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at 50% 42%, #eff6ff 0%, #f8fafc 60%, #f1f5f9 100%);
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        color: #0f172a;
+      }
+      html.dark #aura-boot-loader,
+      html.theme-dark #aura-boot-loader {
+        background: radial-gradient(circle at 50% 42%, #172554 0%, #0b1120 55%, #050814 100%);
+        color: #f8fafc;
+      }
+      #aura-boot-loader .boot-orbit {
+        position: relative;
+        width: 136px;
+        height: 136px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      #aura-boot-loader .boot-ring-1 {
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        border: 3px solid transparent;
+        border-top-color: #f97316;
+        border-right-color: #fb923c;
+        animation: auraBootSpinCW 1.25s linear infinite;
+      }
+      #aura-boot-loader .boot-ring-2 {
+        position: absolute;
+        inset: 10px;
+        border-radius: 50%;
+        border: 2.5px solid transparent;
+        border-bottom-color: #3b82f6;
+        border-left-color: #38bdf8;
+        animation: auraBootSpinCCW 1.75s linear infinite;
+      }
+      #aura-boot-loader .boot-medallion {
+        width: 96px;
+        height: 96px;
+        border-radius: 26px;
+        background: linear-gradient(155deg, #ffffff, #f8fafc);
+        border: 1px solid rgba(226, 232, 240, 0.95);
+        box-shadow: 0 20px 44px rgba(15, 23, 42, 0.10);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 2;
+      }
+      html.dark #aura-boot-loader .boot-medallion,
+      html.theme-dark #aura-boot-loader .boot-medallion {
+        background: linear-gradient(155deg, rgba(15, 23, 42, 0.94), rgba(30, 41, 59, 0.88));
+        border: 1px solid rgba(148, 163, 184, 0.24);
+        box-shadow: 0 20px 50px rgba(2, 6, 23, 0.72);
+      }
+      #aura-boot-loader .boot-logo {
+        animation: auraBootBreathe 2s ease-in-out infinite;
+      }
+      #aura-boot-loader .boot-wordmark {
+        margin-top: 22px;
+        font-size: 24px;
+        font-weight: 900;
+        letter-spacing: -0.03em;
+        line-height: 1.15;
+      }
+      #aura-boot-loader .boot-sub {
+        margin-top: 4px;
+        font-size: 10.5px;
+        font-weight: 800;
+        letter-spacing: 0.24em;
+        color: #f97316;
+        text-transform: uppercase;
+      }
+      #aura-boot-loader .boot-track {
+        width: 180px;
+        height: 4px;
+        border-radius: 999px;
+        margin-top: 18px;
+        background: rgba(148, 163, 184, 0.22);
+        overflow: hidden;
+        position: relative;
+      }
+      #aura-boot-loader .boot-bar {
+        position: absolute;
+        inset: 0;
+        width: 42%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #3b82f6, #f97316, #fb923c);
+        animation: auraBootSweep 1.35s ease-in-out infinite;
+      }
     </style>
     <script>
       (function() {
@@ -332,6 +459,7 @@
             // Strictly enforce clean default light mode on all public customer-facing website routes
             doc.classList.remove('admin-active', 'dark', 'theme-dark');
             doc.classList.add('light', 'theme-light');
+            doc.setAttribute('data-theme', 'light');
             doc.setAttribute('data-mode', 'light');
             doc.style.colorScheme = 'light';
           }
@@ -340,7 +468,44 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="aura-boot-loader" role="status" aria-label="Loading Aura System">
+        <div class="boot-orbit">
+          <div class="boot-ring-1"></div>
+          <div class="boot-ring-2"></div>
+          <div class="boot-medallion">
+            <svg class="boot-logo" width="64" height="64" viewBox="0 0 120 120" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <defs>
+                <linearGradient id="bootOrange" x1="15%" y1="0%" x2="85%" y2="100%">
+                  <stop offset="0%" stop-color="#ff7a00" />
+                  <stop offset="45%" stop-color="#f97316" />
+                  <stop offset="100%" stop-color="#ea580c" />
+                </linearGradient>
+                <linearGradient id="bootBlue" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#38bdf8" />
+                  <stop offset="50%" stop-color="#3b82f6" />
+                  <stop offset="100%" stop-color="#1d4ed8" />
+                </linearGradient>
+                <linearGradient id="bootBlend" x1="0%" y1="100%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#1e40af" />
+                  <stop offset="55%" stop-color="#c2410c" />
+                  <stop offset="100%" stop-color="#fb923c" />
+                </linearGradient>
+              </defs>
+              <path d="M22 96 L48 28 C51 20 57 16 64 16 L70 16 L56 46 L44 72 L70 72 L64 85 L32 85 L22 96 Z" fill="url(#bootBlue)" />
+              <path d="M58 20 C61 15 67 15 70 20 L96 74 C98 78 96 84 91 86 L80 90 L60 42 L58 20 Z" fill="url(#bootOrange)" />
+              <path d="M62 36 C74 26 90 28 98 38 C105 47 104 58 95 65 C88 70 78 72 68 74 C75 68 85 66 90 60 C94 54 93 46 87 41 C80 35 70 35 64 42 L62 36 Z" fill="url(#bootOrange)" />
+              <path d="M68 74 C56 76 46 83 47 94 C48 104 59 110 74 110 C88 110 99 103 102 91 L90 85 C87 93 80 97 73 97 C66 97 61 94 61 88 C61 83 67 79 76 76 L68 74 Z" fill="url(#bootBlend)" />
+              <circle cx="98" cy="94" r="3.5" fill="#f97316" />
+              <circle cx="98" cy="94" r="1.5" fill="#ffffff" />
+            </svg>
+          </div>
+        </div>
+        <div class="boot-wordmark">AURA<span style="color:#f97316">.</span></div>
+        <div class="boot-sub">ERP SYSTEM</div>
+        <div class="boot-track"><div class="boot-bar"></div></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

@@ -4,10 +4,11 @@
   "description": "Aura Global multi-store E-Menu, Telegram Mini App ordering system, and hospitality portal.",
   "main": "server.js",
   "scripts": {
-    "dev": "node server.js",
-    "start": "node server.js",
-    "build": "vite build AuraTheme",
-    "preview": "node server.js"
+    "dev": "node server.js --dev",
+    "start": "node server.js --prod",
+    "build": "vite build --config AuraTheme/vite.config.js AuraTheme",
+    "preview": "vite build --config AuraTheme/vite.config.js AuraTheme && node server.js --prod",
+    "lint": "npm --prefix AuraTheme run lint"
   },
   "dependencies": {
     "@ant-design/icons": "^5.6.1",

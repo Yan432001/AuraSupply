@@ -14,6 +14,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { formatCompact, publicTheme } from '../../../utils/webTheme';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import { useAdminModules } from '../../../contexts/AdminModulesContext';
 
 const { useBreakpoint } = Grid;
 const { Paragraph, Text, Title } = Typography;
@@ -31,6 +32,7 @@ const RetailShopCard = ({
   gridMode = 6,
 }) => {
   const { t } = useTranslation();
+  const { canShowWebsiteEmenu, canShowWebsiteTelegram } = useAdminModules();
   const screens = useBreakpoint();
   const navigate = useNavigate();
 
@@ -39,6 +41,8 @@ const RetailShopCard = ({
   const isCompact = !screens.lg;
 
   const targetSlug = shop.slug || `store-${shop.id}`;
+  const showStoreEmenu = canShowWebsiteEmenu && Boolean(shop?.emenu_enabled);
+  const showStoreTelegram = canShowWebsiteTelegram && shop?.telegram_enabled !== false;
 
   const handleVisit = () => {
     navigate(`/shops/${shop.id}`);
@@ -49,7 +53,7 @@ const RetailShopCard = ({
     if (onOpenEMenu) {
       onOpenEMenu(shop);
     } else {
-      navigate(`/shop/menu/${targetSlug}`);
+      navigate(`/menu/${targetSlug}`);
     }
   };
 
@@ -330,52 +334,56 @@ const RetailShopCard = ({
             {t('visit', 'Visit')}
           </Button>
 
-          <Tooltip title={`${t('digital_emenu', 'Digital E-Menu')} (/shop/menu/${targetSlug})`}>
-            <Button
-              size="small"
-              icon={<CoffeeOutlined style={{ color: '#A31D1D', fontSize: 13 }} />}
-              onClick={handleOpenEMenu}
-              style={{
-                width: isPhone ? 28 : 30,
-                height: isPhone ? 28 : 30,
-                minWidth: isPhone ? 28 : 30,
-                borderRadius: 8,
-                padding: 0,
-                background: 'rgba(163, 29, 29, 0.08)',
-                border: '1px solid rgba(163, 29, 29, 0.28)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-              title={t('digital_emenu', 'Digital E-Menu')}
-              aria-label={t('digital_emenu', 'Digital E-Menu')}
-            />
-          </Tooltip>
+          {showStoreEmenu && (
+            <Tooltip title={`${t('digital_emenu', 'Digital E-Menu')} (/menu/${targetSlug})`}>
+              <Button
+                size="small"
+                icon={<CoffeeOutlined style={{ color: '#A31D1D', fontSize: 13 }} />}
+                onClick={handleOpenEMenu}
+                style={{
+                  width: isPhone ? 28 : 30,
+                  height: isPhone ? 28 : 30,
+                  minWidth: isPhone ? 28 : 30,
+                  borderRadius: 8,
+                  padding: 0,
+                  background: 'rgba(163, 29, 29, 0.08)',
+                  border: '1px solid rgba(163, 29, 29, 0.28)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+                title={t('digital_emenu', 'Digital E-Menu')}
+                aria-label={t('digital_emenu', 'Digital E-Menu')}
+              />
+            </Tooltip>
+          )}
 
-          <Tooltip title={t('telegram_emenu', 'Telegram E-Menu')}>
-            <Button
-              size="small"
-              icon={<SendOutlined style={{ color: '#2481cc', fontSize: 12 }} />}
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenTelegram?.(shop);
-              }}
-              style={{
-                width: isPhone ? 28 : 30,
-                height: isPhone ? 28 : 30,
-                minWidth: isPhone ? 28 : 30,
-                borderRadius: 8,
-                padding: 0,
-                background: 'rgba(36, 129, 204, 0.08)',
-                border: '1px solid rgba(36, 129, 204, 0.25)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-              title={t('telegram_emenu', 'Telegram E-Menu')}
-              aria-label={t('telegram_emenu', 'Telegram E-Menu')}
-            />
-          </Tooltip>
+          {showStoreTelegram && (
+            <Tooltip title={t('telegram_mini_app', 'Telegram Mini App')}>
+              <Button
+                size="small"
+                icon={<SendOutlined style={{ color: '#2481cc', fontSize: 12 }} />}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenTelegram?.(shop);
+                }}
+                style={{
+                  width: isPhone ? 28 : 30,
+                  height: isPhone ? 28 : 30,
+                  minWidth: isPhone ? 28 : 30,
+                  borderRadius: 8,
+                  padding: 0,
+                  background: 'rgba(36, 129, 204, 0.08)',
+                  border: '1px solid rgba(36, 129, 204, 0.25)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+                title={t('telegram_mini_app', 'Telegram Mini App')}
+                aria-label={t('telegram_mini_app', 'Telegram Mini App')}
+              />
+            </Tooltip>
+          )}
 
           <Button
             size="small"

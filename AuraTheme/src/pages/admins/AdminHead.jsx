@@ -44,6 +44,8 @@ import {
   ClearOutlined,
   RightOutlined,
   CreditCardOutlined,
+  ShopOutlined,
+  CoffeeOutlined,
 } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
@@ -52,7 +54,9 @@ import { useLanguage, useTranslation, SUPPORTED_LANGUAGES } from '../../contexts
 import ThemeSettings from '../../contexts/ThemeSettings';
 import { erpModules, flattenMenuItems, getModuleByKey, buildModulePath } from '../../data/erpModules';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
+import { useBranchesAndBillers, ALL_STORES_ID } from '../../hooks/useBranchesAndBillers';
 import { useHeaderHeight } from '../../hooks/useHeaderHeight';
+import { useAdminModules } from '../../contexts/AdminModulesContext';
 import OfflineWarningBanner from '../../components/common/OfflineWarningBanner';
 
 const { Header } = Layout;
@@ -70,10 +74,15 @@ const pageTitles = {
   '/admins/qrcode': 'Store QR Code Generator',
   '/admins/qr-generator': 'Store QR Code Generator',
   '/admins/modules': 'ERP Modules Switchboard',
-  '/admins/branches': 'Branches & Billers',
-  '/admins/settings/branches': 'Branches & Billers',
-  '/admins/billers': 'Multiple Billers Management',
-  '/admins/settings/billers': 'Multiple Billers Management',
+  '/admins/companies': 'Companies List',
+  '/admins/settings/companies': 'Companies List',
+  '/admins/branches': 'Companies List',
+  '/admins/settings/branches': 'Companies List',
+  '/admins/billers': 'Companies List',
+  '/admins/settings/billers': 'Companies List',
+  '/admins/warehouses': 'Warehouses & Sub-Warehouses',
+  '/admins/settings/warehouses': 'Warehouses & Sub-Warehouses',
+  '/admins/system_settings/warehouses': 'Warehouses & Sub-Warehouses',
   '/admins/front-end': 'Website & Storefront CMS',
   '/admins/cms': 'Website & Storefront CMS',
 };
@@ -126,12 +135,29 @@ const Head = ({
   const adminTheme = useAdminTheme();
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, logout } = useAuth();
+  const { user, logout, isOwner, isAdmin } = useAuth();
+  const canManageModules = Boolean(
+    isOwner ||
+    isAdmin ||
+    Number(user?.group_id) === 1 ||
+    Number(user?.group_id) === 2 ||
+    Number(user?.level) === 1 ||
+    Number(user?.level) === 2 ||
+    ['owner', 'admin'].includes((user?.group_name || user?.role || '').toLowerCase())
+  );
   const { themeMode, toggleThemeMode, customSettings, toggleTransparentSystem } = useTheme();
   const isGlassActive = Boolean(customSettings?.transparentSystem?.enabled);
+  const { branches, billers, activeBranch, activeBranchId, isAllStores, canViewAllStores, setActiveBranchId } = useBranchesAndBillers();
   const { headerRef } = useHeaderHeight();
   const { currentLanguage, activeLanguage, setLanguage, languages } = useLanguage();
   const { t } = useTranslation();
+  const { isModuleOpen, isWebsiteOnline, isEmenuEnabled } = useAdminModules();
+  const isPosModuleOpen = isModuleOpen('pos');
+  const activeEmenuSlug =
+    !isAllStores && activeBranch?.emenu_enabled
+      ? activeBranch.slug || activeBranch.store_slug
+      : '';
+  const liveEmenuUrl = activeEmenuSlug ? `/menu/${activeEmenuSlug}` : '/menu';
 
   // Responsive device checks combining Antd breakpoints, window width, and props
   const isDesktop = typeof window !== 'undefined'
@@ -188,6 +214,75 @@ const Head = ({
     }
   }, [searchModalOpen]);
 
+  // Live System Alerts Polling from AURA_v1 MY_Controller alert concept
+  useEffect(() => {
+    let isMounted = true;
+    const fetchAlerts = async () => {
+      try {
+        const res = await fetch('/api/admin/system/alerts');
+        const data = await res.json();
+        if (data.status && data.data && isMounted) {
+          const a = data.data;
+          const liveList = [];
+          if (a.qty_alert_num > 0) {
+            liveList.push({
+              id: 'qty_alert',
+              title: `Low Stock Alert (${a.qty_alert_num} SKUs)`,
+              desc: `${a.qty_alert_num} products in inventory are at or below minimum threshold.`,
+              time: 'Live',
+              type: 'warning',
+              read: false,
+              route: '/admins?module=inventory&menu=inventory-list'
+            });
+          }
+          if (a.maintenance_alert_num > 0) {
+            liveList.push({
+              id: 'maint_alert',
+              title: `Workshop Repairs Due (${a.maintenance_alert_num})`,
+              desc: `${a.maintenance_alert_num} repair orders or maintenance contracts need attention.`,
+              time: 'Live',
+              type: 'warning',
+              read: false,
+              route: '/admins?module=repairs&menu=repairs-list'
+            });
+          }
+          if (a.payment_alert_num > 0) {
+            liveList.push({
+              id: 'pay_alert',
+              title: `Overdue Invoices (${a.payment_alert_num})`,
+              desc: `${a.payment_alert_num} customer sales invoices are past due payment date.`,
+              time: 'Live',
+              type: 'warning',
+              read: false,
+              route: '/admins?module=sales&menu=sales-list'
+            });
+          }
+          if (a.deliveries_alert_num > 0) {
+            liveList.push({
+              id: 'deliv_alert',
+              title: `Pending Dispatches (${a.deliveries_alert_num})`,
+              desc: `${a.deliveries_alert_num} orders or concrete shipments awaiting delivery.`,
+              time: 'Live',
+              type: 'info',
+              read: false,
+              route: '/admins?module=concrete&menu=concrete-deliveries'
+            });
+          }
+          if (liveList.length > 0) {
+            setNotifications(liveList);
+          }
+        }
+      } catch (_) {}
+    };
+
+    fetchAlerts();
+    const interval = setInterval(fetchAlerts, 60000);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, []);
+
   // Dynamic Theme Colors
   const headerBgColor = adminTheme.headerBg || (themeMode === 'dark' ? 'rgba(11, 17, 30, 0.82)' : 'rgba(255, 255, 255, 0.82)');
   const headerTextColor = adminTheme.headerColor || adminTheme.text;
@@ -235,6 +330,8 @@ const Head = ({
       toggleThemeMode?.();
     } else if (key === 'mobile-storefront') {
       window.open('/', '_blank');
+    } else if (key === 'mobile-emenu') {
+      window.open(liveEmenuUrl, '_blank');
     } else if (key === 'mobile-switchboard') {
       navigate('/admins/modules');
     }
@@ -327,16 +424,27 @@ const Head = ({
             </div>
           ),
         },
-        {
-          key: 'mobile-storefront',
-          icon: <ExportOutlined style={{ color: '#10b981', fontSize: 14 }} />,
-          label: t('open_live_storefront', 'Live Storefront Website'),
-        },
-        {
-          key: 'mobile-switchboard',
-          icon: <ControlOutlined style={{ color: adminTheme.primary, fontSize: 14 }} />,
-          label: t('modules_switchboard', 'Modules Switchboard'),
-        }
+        ...(isWebsiteOnline
+          ? [{
+              key: 'mobile-storefront',
+              icon: <ExportOutlined style={{ color: '#10b981', fontSize: 14 }} />,
+              label: t('open_live_storefront', 'Live Storefront Website'),
+            }]
+          : []),
+        ...(isEmenuEnabled
+          ? [{
+              key: 'mobile-emenu',
+              icon: <CoffeeOutlined style={{ color: '#ea580c', fontSize: 14 }} />,
+              label: t('open_live_emenu', 'Live Digital eMenu'),
+            }]
+          : []),
+        ...(canManageModules
+          ? [{
+              key: 'mobile-switchboard',
+              icon: <ControlOutlined style={{ color: adminTheme.primary, fontSize: 14 }} />,
+              label: t('modules_switchboard', 'Modules Switchboard'),
+            }]
+          : [])
       );
     } else {
       items.push({
@@ -365,6 +473,43 @@ const Head = ({
     }
 
     items.push(
+      ...(branches.length > 0
+        ? [
+            {
+              key: 'switch_store_sub',
+              icon: <ShopOutlined style={{ color: adminTheme.primary, fontSize: 14 }} />,
+              label: (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <span>{t('switch_store', 'Switch Store')}</span>
+                  <span style={{ fontSize: 11, color: adminTheme.subtext, maxWidth: 110 }} className="truncate">
+                    {activeBranch?.name || t('select_store', 'Select Store')}
+                  </span>
+                </div>
+              ),
+              children: [
+                ...branches.map((b) => {
+                  const isSelected = activeBranch?.id === b.id;
+                  return {
+                    key: `sub-branch-${b.id}`,
+                    icon: isSelected ? <CheckOutlined style={{ color: '#16a34a' }} /> : <ShopOutlined style={{ color: adminTheme.primary }} />,
+                    label: b.name,
+                    onClick: () => {
+                      setActiveBranchId(b.id);
+                      message.success(`${t('switched_store', 'Switched store to')}: ${b.name}`);
+                    },
+                  };
+                }),
+                { type: 'divider' },
+                {
+                  key: 'sub-manage-branches',
+                  icon: <SettingOutlined />,
+                  label: t('manage_all_companies', 'Manage Companies List'),
+                  onClick: () => navigate('/admins/companies'),
+                },
+              ],
+            },
+          ]
+        : []),
       { key: 'settings', icon: <SettingOutlined style={{ fontSize: 14 }} />, label: t('settings', 'System Settings') },
       {
         key: 'change_language_sub',
@@ -396,6 +541,11 @@ const Head = ({
   }, [
     isTabletOrDesktop,
     user,
+    canManageModules,
+    branches,
+    activeBranch,
+    setActiveBranchId,
+    navigate,
     headerBorderColor,
     headerTextColor,
     adminTheme,
@@ -405,7 +555,95 @@ const Head = ({
     activeLanguage,
     langList,
     setLanguage,
+    isWebsiteOnline,
+    isEmenuEnabled,
   ]);
+
+  // Switch Store / Branch Context Dropdown Items
+  const branchMenuItems = useMemo(() => [
+    {
+      key: 'branch-header',
+      type: 'group',
+      label: canViewAllStores
+        ? t('switch_branch_context_super', `Switch Store Scope (${branches.length} Stores)`)
+        : t('switch_branch_context', 'Assigned Store Context'),
+    },
+    ...(canViewAllStores
+      ? [
+          {
+            key: 'branch-all-stores',
+            icon: isAllStores ? (
+              <CheckOutlined style={{ color: '#16a34a' }} />
+            ) : (
+              <GlobalOutlined style={{ color: adminTheme.primary }} />
+            ),
+            label: (
+              <div style={{ padding: '2px 0' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: isAllStores ? 800 : 600, color: isAllStores ? adminTheme.primary : undefined }}>
+                  <span>{t('all_stores', 'All Stores')}</span>
+                  <Tag color="blue" style={{ margin: 0, fontSize: 10, lineHeight: '16px', paddingInline: 6, borderRadius: 999 }}>
+                    {branches.length} {t('stores', 'Stores')}
+                  </Tag>
+                </div>
+                <div style={{ fontSize: 11, color: adminTheme.subtext }}>
+                  {t('view_all_stores_desc', 'Super Admin — Consolidated data across all stores')}
+                </div>
+              </div>
+            ),
+            onClick: () => {
+              setActiveBranchId(ALL_STORES_ID);
+              message.success(t('switched_all_stores', 'Switched to All Stores (Consolidated View)'));
+            },
+          },
+          { type: 'divider' },
+        ]
+      : []),
+    ...(branches.length > 0
+      ? branches.map((b) => {
+          const linkedBiller = billers.find((bil) => bil.id === b.biller_id);
+          const isSelected = !isAllStores && Number(activeBranch?.id ?? activeBranchId) === Number(b.id);
+          return {
+            key: `branch-${b.id}`,
+            icon: isSelected ? (
+              <CheckOutlined style={{ color: '#16a34a' }} />
+            ) : (
+              <ShopOutlined style={{ color: adminTheme.primary }} />
+            ),
+            label: (
+              <div style={{ padding: '2px 0' }}>
+                <div style={{ fontWeight: isSelected ? 700 : 500, color: isSelected ? adminTheme.primary : undefined }}>
+                  {b.company_name || b.name}
+                </div>
+                <div style={{ fontSize: 11, color: adminTheme.subtext }}>
+                  {b.code}{b.city ? ` • ${b.city}` : ''}
+                </div>
+              </div>
+            ),
+            onClick: () => {
+              setActiveBranchId(b.id);
+              message.success(`${t('switched_store', 'Switched store to')}: ${b.name}`);
+            },
+          };
+        })
+      : [
+          {
+            key: 'no-branches',
+            disabled: true,
+            label: t('loading_stores', 'Loading stores...'),
+          },
+        ]),
+    ...(canViewAllStores
+      ? [
+          { type: 'divider' },
+          {
+            key: 'manage-branches',
+            icon: <SettingOutlined />,
+            label: <span style={{ fontWeight: 600 }}>{t('manage_all_companies', 'Manage Companies List')}</span>,
+            onClick: () => navigate('/admins/companies'),
+          },
+        ]
+      : []),
+  ], [branches, billers, activeBranch, activeBranchId, isAllStores, canViewAllStores, setActiveBranchId, adminTheme.primary, adminTheme.subtext, navigate, t]);
 
   // Breadcrumbs Computation
   const breadcrumbsList = useMemo(() => {
@@ -444,19 +682,18 @@ const Head = ({
       ];
     }
 
-    if (path.startsWith('/admins/branches') || path.startsWith('/admins/settings/branches')) {
+    if (
+      path.startsWith('/admins/companies') ||
+      path.startsWith('/admins/settings/companies') ||
+      path.startsWith('/admins/branches') ||
+      path.startsWith('/admins/settings/branches') ||
+      path.startsWith('/admins/billers') ||
+      path.startsWith('/admins/settings/billers')
+    ) {
       return [
         { label: 'Aura ERP', path: '/admins/dashboard' },
-        { label: t('settings', 'Settings'), path: '/admins/modules' },
-        { label: t('branches_billers', 'Branches & Billers') },
-      ];
-    }
-
-    if (path.startsWith('/admins/billers') || path.startsWith('/admins/settings/billers')) {
-      return [
-        { label: 'Aura ERP', path: '/admins/dashboard' },
-        { label: t('settings', 'Settings'), path: '/admins/modules' },
-        { label: t('billers', 'Multiple Billers') },
+        { label: t('companies', 'Companies'), path: '/admins/companies' },
+        { label: t('companies_list', 'Companies List') },
       ];
     }
 
@@ -510,15 +747,16 @@ const Head = ({
       { type: 'page', title: 'Command Center Dashboard', subtitle: 'Live telemetry, analytics & system health', path: '/admins/dashboard', category: 'General' },
       { type: 'page', title: 'Inventory Products Control', subtitle: 'Product catalog, barcode labels, and units', path: '/admins/products', category: 'Inventory' },
       { type: 'page', title: 'Units & Measurements (AURA_v1)', subtitle: 'Unit conversions, packaging ratios & base units', path: '/admins/settings/units', category: 'Settings' },
-      { type: 'page', title: 'Store Branches & Billers', subtitle: 'Multi-branch setup, tax TIN and invoicing billers', path: '/admins/branches', category: 'Settings' },
+      { type: 'page', title: 'Companies List (Company / Branch / Biller / Store)', subtitle: 'Unified company entities, stores, VAT TIN, invoicing & POS channels', path: '/admins/companies', category: 'Companies' },
       { type: 'page', title: 'Access Control & Permissions', subtitle: 'User roles, 777 permissions matrix and audit logs', path: '/admins/users', category: 'Administration' },
-      { type: 'page', title: 'ERP Modules Switchboard', subtitle: 'Open/close modules and license activation gates', path: '/admins/modules', category: 'Settings' },
+      ...(canManageModules ? [{ type: 'page', title: 'ERP Modules Switchboard', subtitle: 'Open/close modules and license activation gates', path: '/admins/modules', category: 'Settings' }] : []),
       { type: 'page', title: 'Storefront CMS & Web Pages', subtitle: 'Banners, slides, and public e-commerce settings', path: '/admins/front-end', category: 'Web & CMS' },
       { type: 'page', title: 'My User Profile', subtitle: 'Account preferences, avatar, and security credentials', path: '/admins/profile', category: 'General' }
     );
 
-    // ERP Modules & Nested Submenus
+    // ERP Modules & Nested Submenus (respect module enablement control)
     erpModules.forEach((mod) => {
+      if (!isModuleOpen(mod.key)) return;
       list.push({
         type: 'module',
         moduleKey: mod.key,
@@ -543,7 +781,7 @@ const Head = ({
     });
 
     return list;
-  }, []);
+  }, [isModuleOpen, canManageModules]);
 
   // Filtered Search Results
   const filteredSearchResults = useMemo(() => {
@@ -585,7 +823,7 @@ const Head = ({
     setNotifications((prev) => prev.map((n) => (n.id === item.id ? { ...n, read: true } : n)));
     if (item.type === 'warning') {
       navigate('/admins/products');
-    } else if (item.title.includes('License')) {
+    } else if (item.title.includes('License') && canManageModules) {
       navigate('/admins/modules');
     }
   };
@@ -764,7 +1002,7 @@ const Head = ({
         style={{
           position: 'sticky',
           top: 0,
-          zIndex: 1000,
+          zIndex: 1200,
           background: headerBgColor,
           color: headerTextColor,
           backdropFilter: 'blur(16px) saturate(180%)',
@@ -790,11 +1028,11 @@ const Head = ({
           transition: 'background 0.22s ease, color 0.22s ease, border-color 0.22s ease',
         }}
       >
-        <Flex justify="space-between" align="center" style={{ width: '100%' }} gap={10}>
+        <Flex justify="space-between" align="center" style={{ width: '100%', minWidth: 0 }} gap={isDesktop ? 12 : 8}>
           {/* ================================================================= */}
           {/* 2. LEFT SECTION: MENU TOGGLE & BREADCRUMBS / TITLE               */}
           {/* ================================================================= */}
-          <Flex align="center" gap={10} style={{ minWidth: 0, flexShrink: 1 }}>
+          <Flex align="center" gap={10} style={{ minWidth: 0, flex: '0 1 auto', overflow: 'hidden' }}>
             {/* Menu Toggle: Drawer on Mobile/Tablet, Collapsible Sider on Desktop */}
             {showModuleMenu && (
               <Tooltip
@@ -839,7 +1077,7 @@ const Head = ({
             )}
 
             {/* Context Breadcrumbs & Title */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap' }}>
               {/* Live Active Pulse Dot */}
               <span
                 style={{
@@ -855,22 +1093,27 @@ const Head = ({
 
               {/* Breadcrumbs for Tablet/Desktop */}
               {isDesktop && breadcrumbsList.length > 1 ? (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: headerSubtextColor }}>
-                  <span
-                    onClick={() => navigate('/admins/dashboard')}
-                    style={{
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      color: headerSubtextColor,
-                      fontWeight: 500,
-                    }}
-                  >
-                    <HomeOutlined style={{ fontSize: 12 }} />
-                    <span>Aura</span>
-                  </span>
-                  <span style={{ opacity: 0.4 }}>/</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: headerSubtextColor, minWidth: 0, overflow: 'hidden', whiteSpace: 'nowrap' }}>
+                  {(screens.xxl || collapsed) && (
+                    <>
+                      <span
+                        onClick={() => navigate('/admins/dashboard')}
+                        style={{
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          color: headerSubtextColor,
+                          fontWeight: 500,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <HomeOutlined style={{ fontSize: 12 }} />
+                        <span>Aura</span>
+                      </span>
+                      <span style={{ opacity: 0.4, flexShrink: 0 }}>/</span>
+                    </>
+                  )}
                   {breadcrumbsList.slice(1, -1).map((crumb, idx) => (
                     <React.Fragment key={idx}>
                       <span
@@ -879,11 +1122,12 @@ const Head = ({
                           cursor: crumb.path ? 'pointer' : 'default',
                           color: headerSubtextColor,
                           fontWeight: 500,
+                          flexShrink: 0,
                         }}
                       >
                         {crumb.label}
                       </span>
-                      <span style={{ opacity: 0.4 }}>/</span>
+                      <span style={{ opacity: 0.4, flexShrink: 0 }}>/</span>
                     </React.Fragment>
                   ))}
                   <Text
@@ -892,9 +1136,12 @@ const Head = ({
                       color: headerTextColor,
                       fontSize: 13.5,
                       fontWeight: 700,
-                      maxWidth: 240,
+                      maxWidth: 190,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
                     }}
-                    className="truncate"
+                    title={currentPageTitle}
                   >
                     {currentPageTitle}
                   </Text>
@@ -948,8 +1195,9 @@ const Head = ({
             <div
               onClick={() => setSearchModalOpen(true)}
               style={{
-                flex: 1,
-                maxWidth: 320,
+                flex: '1 1 150px',
+                minWidth: 135,
+                maxWidth: 290,
                 height: 36,
                 borderRadius: 10,
                 background: adminTheme.headerInputBg || headerButtonBg,
@@ -958,8 +1206,10 @@ const Head = ({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
+                gap: 6,
                 padding: '0 10px',
                 cursor: 'pointer',
+                overflow: 'hidden',
                 transition: 'all 0.18s ease',
               }}
               onMouseEnter={(e) => {
@@ -969,9 +1219,17 @@ const Head = ({
                 e.currentTarget.style.borderColor = headerBorderColor;
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                <SearchOutlined style={{ color: headerSubtextColor, fontSize: 13.5 }} />
-                <span style={{ fontSize: 12, color: headerSubtextColor }} className="truncate">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>
+                <SearchOutlined style={{ color: headerSubtextColor, fontSize: 13.5, flexShrink: 0 }} />
+                <span
+                  style={{
+                    fontSize: 12,
+                    color: headerSubtextColor,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
                   {t('search_aura_erp_placeholder', 'Search ERP modules, pages...')}
                 </span>
               </div>
@@ -1012,72 +1270,156 @@ const Head = ({
               </Tooltip>
             )}
 
-            {/* Open POS Terminal Button */}
-            <Tooltip title="Open Fullscreen POS Cashier Terminal (/admins/pos)">
-              <Button
-                type="primary"
-                onClick={() => navigate('/admins/pos')}
-                style={{
-                  height: 35,
-                  borderRadius: 9,
-                  background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-                  borderColor: '#2563eb',
-                  color: '#ffffff',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  padding: isTabletOrDesktop ? '0 12px' : '0 8px',
-                  fontWeight: 700,
-                  fontSize: 12,
-                  boxShadow: '0 2px 10px rgba(37, 99, 235, 0.25)',
-                  transition: 'all 0.18s ease',
-                }}
-              >
-                <CreditCardOutlined style={{ fontSize: 13 }} />
-                <span>POS</span>
-                {isTabletOrDesktop && <span>Terminal</span>}
-              </Button>
-            </Tooltip>
+            {/* Open POS Terminal Button (visible only when POS module is active) */}
+            {isPosModuleOpen && (
+              <Tooltip title="Open Fullscreen POS Cashier Terminal (/admins/pos)">
+                <Button
+                  type="primary"
+                  onClick={() => navigate('/admins/pos')}
+                  style={{
+                    height: 35,
+                    borderRadius: 9,
+                    background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
+                    borderColor: '#2563eb',
+                    color: '#ffffff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: isTabletOrDesktop ? '0 10px' : '0 8px',
+                    fontWeight: 700,
+                    fontSize: 12,
+                    boxShadow: '0 2px 10px rgba(37, 99, 235, 0.25)',
+                    transition: 'all 0.18s ease',
+                  }}
+                >
+                  <CreditCardOutlined style={{ fontSize: 13 }} />
+                  <span>POS</span>
+                  {screens.xl && <span>Terminal</span>}
+                </Button>
+              </Tooltip>
+            )}
 
             {/* Desktop-Only Action Icons to keep Mobile Header Clean */}
             {isTabletOrDesktop && (
               <>
-                {/* Live Storefront Quick Link */}
-                <Tooltip title={t('open_live_storefront', 'Open Live Storefront Website')}>
+                {/* Live Storefront Quick Link (visible only when E-commerce Website module is active) */}
+                {isWebsiteOnline && (
+                  <Tooltip title={t('open_live_storefront', 'Open Live Storefront Website')}>
+                    <Button
+                      type="text"
+                      onClick={() => window.open('/', '_blank')}
+                      style={{
+                        height: 36,
+                        borderRadius: 10,
+                        background: themeMode === 'dark' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(16, 185, 129, 0.08)',
+                        border: '1px solid rgba(16, 185, 129, 0.35)',
+                        color: themeMode === 'dark' ? '#34d399' : '#059669',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '0 9px',
+                        fontWeight: 600,
+                        fontSize: 12,
+                        boxShadow: '0 2px 8px rgba(16, 185, 129, 0.1)',
+                        transition: 'all 0.18s ease',
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: 6.5,
+                          height: 6.5,
+                          borderRadius: '50%',
+                          background: '#10b981',
+                          boxShadow: '0 0 6px #10b981',
+                          display: 'inline-block',
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span>{t('storefront', 'Storefront')}</span>
+                      <ExportOutlined style={{ fontSize: 10.5, opacity: 0.8 }} />
+                    </Button>
+                  </Tooltip>
+                )}
+
+                {/* Independent Live eMenu Quick Link (works even when E-commerce Website is OFF) */}
+                {isEmenuEnabled && (
+                  <Tooltip title={t('open_live_emenu', 'Open Live Digital eMenu (/menu)')}>
+                    <Button
+                      type="text"
+                      onClick={() => window.open(liveEmenuUrl, '_blank')}
+                      style={{
+                        height: 36,
+                        borderRadius: 10,
+                        background: themeMode === 'dark' ? 'rgba(234, 88, 12, 0.14)' : 'rgba(234, 88, 12, 0.08)',
+                        border: '1px solid rgba(234, 88, 12, 0.4)',
+                        color: themeMode === 'dark' ? '#fb923c' : '#ea580c',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        padding: '0 9px',
+                        fontWeight: 600,
+                        fontSize: 12,
+                        boxShadow: '0 2px 8px rgba(234, 88, 12, 0.12)',
+                        transition: 'all 0.18s ease',
+                      }}
+                    >
+                      <CoffeeOutlined style={{ fontSize: 13 }} />
+                      <span>{t('live_emenu', 'Live eMenu')}</span>
+                      <ExportOutlined style={{ fontSize: 10.5, opacity: 0.8 }} />
+                    </Button>
+                  </Tooltip>
+                )}
+
+                {/* Active Store / Branch Switcher Dropdown */}
+                <Dropdown menu={{ items: branchMenuItems }} trigger={['click']} placement="bottomRight">
                   <Button
-                    type="text"
-                    onClick={() => window.open('/', '_blank')}
                     style={{
                       height: 36,
                       borderRadius: 10,
-                      background: themeMode === 'dark' ? 'rgba(16, 185, 129, 0.12)' : 'rgba(16, 185, 129, 0.08)',
-                      border: '1px solid rgba(16, 185, 129, 0.35)',
-                      color: themeMode === 'dark' ? '#34d399' : '#059669',
+                      background: headerButtonBg,
+                      border: `1px solid ${headerBorderColor}`,
                       display: 'flex',
                       alignItems: 'center',
                       gap: 6,
-                      padding: '0 11px',
-                      fontWeight: 600,
-                      fontSize: 12,
-                      boxShadow: '0 2px 8px rgba(16, 185, 129, 0.1)',
+                      padding: '0 10px',
+                      color: headerTextColor,
                       transition: 'all 0.18s ease',
                     }}
                   >
-                    <span
+                    <div
                       style={{
-                        width: 6.5,
-                        height: 6.5,
-                        borderRadius: '50%',
-                        background: '#10b981',
-                        boxShadow: '0 0 6px #10b981',
-                        display: 'inline-block',
+                        width: 20,
+                        height: 20,
+                        borderRadius: 6,
+                        background: adminTheme.sidebarActiveBg || `${adminTheme.primary}18`,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                         flexShrink: 0,
                       }}
-                    />
-                    <span>{t('storefront', 'Storefront')}</span>
-                    <ExportOutlined style={{ fontSize: 10.5, opacity: 0.8 }} />
+                    >
+                      {isAllStores ? (
+                        <GlobalOutlined style={{ color: adminTheme.primary, fontSize: 11.5 }} />
+                      ) : (
+                        <ShopOutlined style={{ color: adminTheme.primary, fontSize: 11.5 }} />
+                      )}
+                    </div>
+                    <span
+                      style={{
+                        fontWeight: 600,
+                        fontSize: 12,
+                        maxWidth: screens.xl ? 165 : 112,
+                        color: headerTextColor,
+                      }}
+                      className="truncate"
+                    >
+                      {isAllStores
+                        ? `${t('all_stores', 'All Stores')} (${branches.length})`
+                        : (activeBranch?.name || t('select_branch', 'Switch Store'))}
+                    </span>
+                    <DownOutlined style={{ fontSize: 8.5, opacity: 0.6, color: headerTextColor }} />
                   </Button>
-                </Tooltip>
+                </Dropdown>
 
                 {/* Fullscreen Button */}
                 {isDesktop && (
@@ -1170,25 +1512,27 @@ const Head = ({
                     <span style={{ fontSize: 15, display: 'inline-flex', alignItems: 'center' }}>
                       {activeLanguage?.flag || '🌐'}
                     </span>
-                    <span style={{ maxWidth: 80 }} className="truncate">
+                    <span style={{ maxWidth: 64 }} className="truncate">
                       {activeLanguage?.native || activeLanguage?.name || 'Lang'}
                     </span>
                     <DownOutlined style={{ fontSize: 8.5, opacity: 0.6 }} />
                   </Button>
                 </Dropdown>
 
-                {/* ERP Modules Switchboard Quick Link */}
-                <Tooltip title={t('modules', 'ERP Modules Switchboard')}>
-                  <button
-                    type="button"
-                    aria-label="ERP Modules Switchboard"
-                    onClick={() => navigate('/admins/modules')}
-                    className="admin-header-btn"
-                    style={iconButtonStyle}
-                  >
-                    <ControlOutlined style={{ fontSize: 14 }} />
-                  </button>
-                </Tooltip>
+                {/* ERP Modules Switchboard Quick Link (Owner/Admin only) */}
+                {canManageModules && (
+                  <Tooltip title={t('modules', 'ERP Modules Switchboard')}>
+                    <button
+                      type="button"
+                      aria-label="ERP Modules Switchboard"
+                      onClick={() => navigate('/admins/modules')}
+                      className="admin-header-btn"
+                      style={iconButtonStyle}
+                    >
+                      <ControlOutlined style={{ fontSize: 14 }} />
+                    </button>
+                  </Tooltip>
+                )}
               </>
             )}
 

@@ -25,7 +25,8 @@ import {
   Checkbox,
   Drawer,
   Empty,
-  Collapse
+  Collapse,
+  Segmented
 } from 'antd';
 import {
   SafetyCertificateOutlined,
@@ -51,17 +52,23 @@ import {
 } from '@ant-design/icons';
 import axios from 'axios';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
+import { useAdminModules } from '../../hooks/useAdminModules';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTranslation } from '../../contexts/LanguageContext';
+import UserPermissionMatrixEditor, { ERP_MODULE_META_MAP } from '../../components/admin/UserPermissionMatrixEditor';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
 const { Panel } = Collapse;
+const HIDDEN_ALIAS_KEYS = new Set(['remove_item', 'edit_price', 'close_table', 'pos_settings', 'list_printers']);
 
 export default function AdminAccessControlManager({ initialTab = 'groups' }) {
   const adminTheme = useAdminTheme();
-  const { user: currentUser } = useAuth();
+  const { isModuleOpen } = useAdminModules() || {};
+  const { user: currentUser, refreshUserPermissions } = useAuth();
   const { t } = useTranslation();
 
   const [activeTab, setActiveTab] = useState(initialTab);
@@ -76,14 +83,17 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
   const [groupForm] = Form.useForm();
 
   // --------------------------------------------------------------------------
-  // STATE: Permission Matrix
+  // STATE: Permission Matrix (Supports BOTH Per-User Matrix & Role/Group Matrix)
   // --------------------------------------------------------------------------
+  const [matrixMode, setMatrixMode] = useState('user');
+  const [selectedMatrixUserId, setSelectedMatrixUserId] = useState(null);
   const [selectedGroupId, setSelectedGroupId] = useState(null);
   const [permissionKeys, setPermissionKeys] = useState([]);
   const [groupPermissions, setGroupPermissions] = useState(new Set());
   const [initialGroupPermissions, setInitialGroupPermissions] = useState(new Set());
   const [permissionSearch, setPermissionSearch] = useState('');
   const [permissionAreaFilter, setPermissionAreaFilter] = useState('all');
+  const [onlyActiveRoleModules, setOnlyActiveRoleModules] = useState(true);
   const [savingPermissions, setSavingPermissions] = useState(false);
 
   // --------------------------------------------------------------------------
@@ -116,8 +126,14 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
   const [logAreaFilter, setLogAreaFilter] = useState('all');
   const [logStatusFilter, setLogStatusFilter] = useState('all');
 
+  const groupSelection = useTableBulkSelection({ dataSource: groups, rowKey: 'id' });
+  const pendingSupplierSelection = useTableBulkSelection({ dataSource: pendingSuppliers, rowKey: 'id' });
+  const usersSelection = useTableBulkSelection({ dataSource: usersList, rowKey: 'id' });
+  const loginLogSelection = useTableBulkSelection({ dataSource: loginLogs, rowKey: 'id' });
+  const auditLogSelection = useTableBulkSelection({ dataSource: auditLogs, rowKey: 'id' });
+
   const getAuthHeader = () => {
-    const token = localStorage.getItem('token');
+    const token = localStorage.getItem('aura_admin_token') || localStorage.getItem('token');
     return token ? { Authorization: `Bearer ${token}` } : {};
   };
 
@@ -130,8 +146,10 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
       if (res.data?.success) {
         setGroups(res.data.data || []);
         if (!selectedGroupId && res.data.data?.length > 0) {
-          // Select admin or manager by default for the matrix tab
-          const defaultGrp = res.data.data.find(g => g.level === 2) || res.data.data[0];
+          // Select cashier or branch/admin by default for the role matrix tab
+          const defaultGrp = res.data.data.find(g => g.name === 'cashier')
+            || res.data.data.find(g => g.level === 2)
+            || res.data.data[0];
           setSelectedGroupId(defaultGrp.id);
         }
       }
@@ -144,7 +162,8 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
     try {
       const res = await axios.get('/api/admin/access/permission-keys', { headers: getAuthHeader() });
       if (res.data?.success) {
-        setPermissionKeys(res.data.data?.catalog || []);
+        const list = res.data.data?.keys || res.data.data?.catalog || [];
+        setPermissionKeys(list);
       }
     } catch (err) {
       console.warn('Error fetching permission keys:', err.message);
@@ -156,7 +175,9 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
     try {
       const res = await axios.get(`/api/admin/access/groups/${groupId}/permissions`, { headers: getAuthHeader() });
       if (res.data?.success) {
-        const keySet = new Set(res.data.data?.permissions || []);
+        const raw = res.data.data;
+        const arr = Array.isArray(raw) ? raw : (raw?.permissions || raw?.allowedKeys || []);
+        const keySet = new Set(arr);
         setGroupPermissions(keySet);
         setInitialGroupPermissions(new Set(keySet));
       }
@@ -191,10 +212,17 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
     try {
       const res = await axios.get('/api/admin/users', {
         headers: getAuthHeader(),
-        params: { limit: 100 }
+        params: { limit: 250 }
       });
       if (res.data?.success) {
-        setUsersList(res.data.data || []);
+        const list = res.data.data || [];
+        setUsersList(list);
+        if (!selectedMatrixUserId && list.length > 0) {
+          // Prefer a staff / cashier / non-owner account first so admin immediately sees editable controls
+          const staffFirst = list.find(u => Number(u.group_id) !== 1 && Number(u.level) !== 1 && u.role !== 'customer' && u.role !== 'supplier')
+            || list[0];
+          if (staffFirst) setSelectedMatrixUserId(staffFirst.id);
+        }
       }
     } catch (err) {
       console.warn('Error fetching users:', err.message);
@@ -289,7 +317,11 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
       setGroupModalVisible(false);
       fetchGroups();
     } catch (err) {
-      if (err.errorFields) return;
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       message.error(err.response?.data?.message || 'Failed to save group');
     }
   };
@@ -303,31 +335,45 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
 
   const isOwnerSelected = selectedGroup?.level === 1;
 
-  // Filtered permission catalogue
+  // Filtered permission catalogue (aligned to current active ERP modules)
   const filteredCatalog = useMemo(() => {
     const search = permissionSearch.trim().toLowerCase();
     return permissionKeys
       .filter(item => {
+        if (!item?.permission_key || HIDDEN_ALIAS_KEYS.has(item.permission_key)) return false;
+        const modKey = item.erp_module || item.module || 'settings';
+        const isEnabled = isModuleOpen
+          ? (modKey === 'settings' || modKey === 'reports' || modKey === 'people' || isModuleOpen(modKey))
+          : (item.is_module_enabled !== false);
+        if (onlyActiveRoleModules && !isEnabled) return false;
         if (permissionAreaFilter !== 'all' && item.area !== permissionAreaFilter) return false;
         if (!search) return true;
+        const meta = ERP_MODULE_META_MAP[modKey];
         return (
           item.permission_key.toLowerCase().includes(search) ||
-          item.module.toLowerCase().includes(search) ||
-          item.action.toLowerCase().includes(search) ||
+          modKey.toLowerCase().includes(search) ||
+          (meta?.label && meta.label.toLowerCase().includes(search)) ||
+          (meta?.labelKh && meta.labelKh.toLowerCase().includes(search)) ||
+          (item.action && item.action.toLowerCase().includes(search)) ||
           (item.label && item.label.toLowerCase().includes(search))
         );
       });
-  }, [permissionKeys, permissionSearch, permissionAreaFilter]);
+  }, [permissionKeys, permissionSearch, permissionAreaFilter, onlyActiveRoleModules, isModuleOpen]);
 
-  // Group filtered catalog by module
+  // Group filtered catalog by canonical current ERP module (POS first)
   const catalogByModule = useMemo(() => {
-    const groups = {};
+    const map = {};
     filteredCatalog.forEach(pk => {
-      const mod = pk.module || 'general';
-      if (!groups[mod]) groups[mod] = [];
-      groups[mod].push(pk);
+      const mod = pk.erp_module || pk.module || 'settings';
+      if (!map[mod]) map[mod] = [];
+      map[mod].push(pk);
     });
-    return groups;
+    const sortedEntries = Object.entries(map).sort(([a], [b]) => {
+      const pa = ERP_MODULE_META_MAP[a]?.priority ?? 99;
+      const pb = ERP_MODULE_META_MAP[b]?.priority ?? 99;
+      return pa - pb;
+    });
+    return Object.fromEntries(sortedEntries);
   }, [filteredCatalog]);
 
   const handleToggleSinglePermission = (key, checked) => {
@@ -358,13 +404,19 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
     setSavingPermissions(true);
     try {
       const keysArray = Array.from(groupPermissions);
-      await axios.put(
+      const res = await axios.put(
         `/api/admin/access/groups/${selectedGroupId}/permissions`,
-        { permissions: keysArray },
+        { allowedKeys: keysArray, permissions: keysArray },
         { headers: getAuthHeader() }
       );
-      message.success(`Saved ${keysArray.length} permissions for role '${selectedGroup?.name}'`);
-      setInitialGroupPermissions(new Set(groupPermissions));
+      const savedList = res.data?.data?.permissions || keysArray;
+      const savedSet = new Set(savedList);
+      message.success(`Saved ${savedSet.size} permissions for role '${selectedGroup?.name}'`);
+      setGroupPermissions(savedSet);
+      setInitialGroupPermissions(new Set(savedSet));
+      if (currentUser && Number(currentUser.group_id) === Number(selectedGroupId) && refreshUserPermissions) {
+        refreshUserPermissions();
+      }
     } catch (err) {
       message.error(err.response?.data?.message || 'Failed to save permissions');
     } finally {
@@ -426,7 +478,8 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
     try {
       const res = await axios.get(`/api/admin/access/users/${u.id}/branches`, { headers: getAuthHeader() });
       if (res.data?.success) {
-        const branches = res.data.data?.branches || [];
+        const raw = res.data.data;
+        const branches = Array.isArray(raw) ? raw : (raw?.branches || raw?.list || []);
         setUserAssignedBranchIds(branches.map(b => b.id));
         const def = branches.find(b => b.is_default);
         if (def) setUserDefaultBillerId(def.id);
@@ -440,11 +493,13 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
     if (!selectedUserForBranches) return;
     setSavingBranches(true);
     try {
+      const defaultId = userDefaultBillerId || (userAssignedBranchIds[0] || null);
       await axios.put(
         `/api/admin/access/users/${selectedUserForBranches.id}/branches`,
         {
           branchIds: userAssignedBranchIds,
-          defaultBillerId: userDefaultBillerId || (userAssignedBranchIds[0] || null)
+          defaultBranchId: defaultId,
+          defaultBillerId: defaultId
         },
         { headers: getAuthHeader() }
       );
@@ -459,40 +514,12 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
   };
 
   // --------------------------------------------------------------------------
-  // HANDLERS: User Overrides
+  // HANDLERS: Per-User Permission Matrix & Overrides
   // --------------------------------------------------------------------------
-  const handleOpenUserOverrides = async (u) => {
+  const handleOpenUserOverrides = (u) => {
     setSelectedUserForOverrides(u);
+    setSelectedMatrixUserId(u.id);
     setOverrideDrawerVisible(true);
-    try {
-      const res = await axios.get(`/api/admin/access/users/${u.id}/overrides`, { headers: getAuthHeader() });
-      if (res.data?.success) {
-        setUserOverrides(res.data.data?.overrides || []);
-      }
-    } catch (err) {
-      console.warn('Error fetching overrides:', err.message);
-    }
-  };
-
-  const handleSetUserOverride = async (key, effect) => {
-    if (!selectedUserForOverrides) return;
-    setSavingOverrideKey(key);
-    try {
-      await axios.put(
-        `/api/admin/access/users/${selectedUserForOverrides.id}/overrides`,
-        { permissionKey: key, effect },
-        { headers: getAuthHeader() }
-      );
-      message.success(`Override for '${key}' set to '${effect}'`);
-      const res = await axios.get(`/api/admin/access/users/${selectedUserForOverrides.id}/overrides`, { headers: getAuthHeader() });
-      if (res.data?.success) {
-        setUserOverrides(res.data.data?.overrides || []);
-      }
-    } catch (err) {
-      message.error(err.response?.data?.message || 'Failed to save override');
-    } finally {
-      setSavingOverrideKey(null);
-    }
   };
 
   // --------------------------------------------------------------------------
@@ -625,9 +652,17 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
                     </div>
                   </Flex>
 
+                  <ListBulkActionsBar
+                    selectedCount={groupSelection.selectedCount}
+                    totalCount={groups.length}
+                    itemLabel="roles"
+                    onExportSelected={() => groupSelection.exportSelected({ fileName: 'access_roles', fallbackRows: groups })}
+                    onClear={groupSelection.clearSelection}
+                  />
                   <Table
                     dataSource={groups}
                     rowKey="id"
+                    rowSelection={groupSelection.rowSelection}
                     pagination={false}
                     bordered
                     scroll={{ x: 900 }}
@@ -795,7 +830,79 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
               ),
               children: (
                 <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 16 }}>
-                  {/* Matrix Toolbar */}
+                  {/* Mode Switcher: Per-User Matrix vs Role / Group Matrix */}
+                  <Card
+                    size="small"
+                    style={{
+                      background: adminTheme.cardMuted || 'rgba(0,0,0,0.02)',
+                      borderRadius: 12,
+                      border: `1px solid ${adminTheme.sidebarBorder || 'rgba(0,0,0,0.08)'}`,
+                    }}
+                  >
+                    <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
+                      <Segmented
+                        size="large"
+                        value={matrixMode}
+                        onChange={setMatrixMode}
+                        options={[
+                          {
+                            value: 'user',
+                            label: (
+                              <Space size={6}>
+                                <UserOutlined style={{ color: '#2563eb' }} />
+                                <span style={{ fontWeight: 700 }}>Per-User Matrix (តាម User នីមួយៗ)</span>
+                              </Space>
+                            ),
+                          },
+                          {
+                            value: 'role',
+                            label: (
+                              <Space size={6}>
+                                <UsergroupAddOutlined style={{ color: '#7c3aed' }} />
+                                <span style={{ fontWeight: 700 }}>Role / Group Matrix (តាម Role / Group)</span>
+                              </Space>
+                            ),
+                          },
+                        ]}
+                      />
+
+                      {matrixMode === 'user' && (
+                        <Space wrap size={10}>
+                          <Text strong style={{ fontSize: 12, color: adminTheme.subtext }}>
+                            Select User / Cashier:
+                          </Text>
+                          <Select
+                            showSearch
+                            optionFilterProp="label"
+                            value={selectedMatrixUserId}
+                            onChange={setSelectedMatrixUserId}
+                            placeholder="Search user by name, username, or role..."
+                            style={{ width: 320 }}
+                            options={usersList.map((u) => ({
+                              value: u.id,
+                              label: `${u.first_name || ''} ${u.last_name || ''}`.trim()
+                                ? `${u.first_name || ''} ${u.last_name || ''}`.trim() + ` (@${u.username}) · ${(u.role || u.group_name || '').toUpperCase()}`
+                                : `@${u.username} · ${(u.role || u.group_name || '').toUpperCase()}`,
+                            }))}
+                          />
+                        </Space>
+                      )}
+                    </Flex>
+                  </Card>
+
+                  {matrixMode === 'user' ? (
+                    selectedMatrixUserId ? (
+                      <UserPermissionMatrixEditor
+                        userId={selectedMatrixUserId}
+                        catalog={permissionKeys}
+                        onSaved={() => fetchUsers()}
+                      />
+                    ) : (
+                      <Empty description="Select a user above to configure their individual Permission Matrix" />
+                    )
+                  ) : (
+                    <>
+                  {/* Role Matrix Toolbar */}
                   <Card style={{ background: adminTheme.cardMuted || 'rgba(0,0,0,0.02)', borderRadius: 10 }}>
                     <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
                       <Space size={16} wrap>
@@ -823,31 +930,28 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
 
                         <div>
                           <Text style={{ fontSize: 11, fontWeight: 700, color: adminTheme.subtext, display: 'block', textTransform: 'uppercase' }}>
-                            Search Action Key
+                            Search Module or Action Key
                           </Text>
                           <Input
-                            placeholder="Search (e.g. products, sales, add)..."
+                            placeholder="Search (e.g. pos, discount, cancel, inventory)..."
                             prefix={<SearchOutlined style={{ color: adminTheme.subtext }} />}
                             value={permissionSearch}
                             onChange={e => setPermissionSearch(e.target.value)}
                             allowClear
-                            style={{ width: 240, borderRadius: 6 }}
+                            style={{ width: 260, borderRadius: 6 }}
                           />
                         </div>
 
                         <div>
                           <Text style={{ fontSize: 11, fontWeight: 700, color: adminTheme.subtext, display: 'block', textTransform: 'uppercase' }}>
-                            Ingress Area
+                            Active Modules Only
                           </Text>
-                          <Select
-                            value={permissionAreaFilter}
-                            onChange={setPermissionAreaFilter}
-                            style={{ width: 140 }}
-                          >
-                            <Option value="all">All Areas</Option>
-                            <Option value="admin">Admin ERP</Option>
-                            <Option value="web">Web Portal</Option>
-                          </Select>
+                          <Switch
+                            checked={onlyActiveRoleModules}
+                            onChange={setOnlyActiveRoleModules}
+                            checkedChildren="Active"
+                            unCheckedChildren="All"
+                          />
                         </div>
                       </Space>
 
@@ -894,7 +998,7 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
                       description={
                         <div>
                           By core architectural design, the <b>Enterprise Owner</b> tier bypasses all individual permission evaluations via <Tag color="purple">aura_user_can()</Tag>.
-                          All 777 operational endpoints, submodules, financial reports, and administrative switches are permanently accessible to users in this group.
+                          All {permissionKeys.length} operational keys, active ERP modules, and POS actions are permanently accessible to users in this group.
                         </div>
                       }
                       style={{ borderRadius: 12, padding: 20 }}
@@ -905,7 +1009,7 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
                         <Alert
                           type="warning"
                           showIcon
-                          message="You have unsaved permission modifications. Click 'Save Permissions' to persist your changes to aura_group_permissions."
+                          message="You have unsaved role permission modifications. Click 'Save Permissions' to persist your changes to aura_group_permissions."
                           style={{ marginBottom: 16, borderRadius: 8 }}
                         />
                       )}
@@ -915,6 +1019,7 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
                           <Empty description="No permission keys match the current filter" />
                         ) : (
                           Object.entries(catalogByModule).map(([modName, items]) => {
+                            const modMeta = ERP_MODULE_META_MAP[modName];
                             const allModuleKeysActive = items.every(pk => groupPermissions.has(pk.permission_key));
                             const someModuleKeysActive = items.some(pk => groupPermissions.has(pk.permission_key));
                             const activeCount = items.filter(pk => groupPermissions.has(pk.permission_key)).length;
@@ -925,20 +1030,28 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
                                 size="small"
                                 style={{
                                   borderRadius: 10,
-                                  border: `1px solid ${adminTheme.sidebarBorder || 'rgba(0,0,0,0.08)'}`,
+                                  border: modName === 'pos' ? '1px solid #93c5fd' : `1px solid ${adminTheme.sidebarBorder || 'rgba(0,0,0,0.08)'}`,
                                   background: adminTheme.card
                                 }}
                                 title={
-                                  <Flex justify="space-between" align="center">
+                                  <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
                                     <Space>
                                       <Checkbox
                                         checked={allModuleKeysActive}
                                         indeterminate={someModuleKeysActive && !allModuleKeysActive}
                                         onChange={(e) => handleToggleModulePermissions(items, e.target.checked)}
                                       />
-                                      <Text strong style={{ textTransform: 'uppercase', fontSize: 13, color: adminTheme.text }}>
-                                        {modName}
+                                      <Text strong style={{ fontSize: 13, color: adminTheme.text }}>
+                                        {modMeta?.label || modName.toUpperCase()}
                                       </Text>
+                                      {modMeta?.labelKh && (
+                                        <Text style={{ fontSize: 11.5, color: adminTheme.subtext }}>
+                                          ({modMeta.labelKh})
+                                        </Text>
+                                      )}
+                                      {modMeta?.section && (
+                                        <Tag style={{ fontSize: 10, margin: 0 }}>{modMeta.section}</Tag>
+                                      )}
                                     </Space>
                                     <Tag color={activeCount > 0 ? 'blue' : 'default'} style={{ borderRadius: 10, fontSize: 11, fontWeight: 700 }}>
                                       {activeCount} / {items.length} Enabled
@@ -973,17 +1086,13 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
                                             />
                                             <div style={{ overflow: 'hidden' }}>
                                               <Text style={{ fontSize: 12, fontWeight: isChecked ? 600 : 400, display: 'block' }} className="truncate">
-                                                {pk.action || pk.permission_key}
+                                                {pk.label || pk.action || pk.permission_key}
                                               </Text>
                                               <Text style={{ fontSize: 10, color: adminTheme.subtext, display: 'block' }} className="truncate">
                                                 {pk.permission_key}
                                               </Text>
                                             </div>
                                           </Space>
-
-                                          <Tag color={pk.area === 'web' ? 'cyan' : 'geekblue'} style={{ fontSize: 9, margin: 0, padding: '0 4px' }}>
-                                            {pk.area}
-                                          </Tag>
                                         </div>
                                       </Col>
                                     );
@@ -995,6 +1104,8 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
                         )}
                       </div>
                     </div>
+                  )}
+                    </>
                   )}
                 </div>
               )
@@ -1012,6 +1123,13 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
               ),
               children: (
                 <div style={{ marginTop: 8 }}>
+                  <ListBulkActionsBar
+                    selectedCount={pendingSupplierSelection.selectedCount}
+                    totalCount={pendingSuppliers.length}
+                    itemLabel="pending suppliers"
+                    onExportSelected={() => pendingSupplierSelection.exportSelected({ fileName: 'pending_suppliers', fallbackRows: pendingSuppliers })}
+                    onClear={pendingSupplierSelection.clearSelection}
+                  />
                   <Flex justify="space-between" align="center" style={{ marginBottom: 16 }}>
                     <div>
                       <Title level={5} style={{ margin: 0, color: adminTheme.text }}>
@@ -1032,6 +1150,7 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
                     <Table
                       dataSource={pendingSuppliers}
                       rowKey="id"
+                      rowSelection={pendingSupplierSelection.rowSelection}
                       bordered
                       pagination={{ pageSize: 10 }}
                       scroll={{ x: 800 }}
@@ -1154,9 +1273,17 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
                     </div>
                   </Flex>
 
+                  <ListBulkActionsBar
+                    selectedCount={usersSelection.selectedCount}
+                    totalCount={usersList.length}
+                    itemLabel="users"
+                    onExportSelected={() => usersSelection.exportSelected({ fileName: 'access_control_users', fallbackRows: usersList })}
+                    onClear={usersSelection.clearSelection}
+                  />
                   <Table
                     dataSource={usersList}
                     rowKey="id"
+                    rowSelection={usersSelection.rowSelection}
                     bordered
                     pagination={{ pageSize: 12 }}
                     scroll={{ x: 850 }}
@@ -1267,9 +1394,17 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
                         label: 'Login Telemetry & Lockouts',
                         children: (
                           <div style={{ marginTop: 12 }}>
+                            <ListBulkActionsBar
+                              selectedCount={loginLogSelection.selectedCount}
+                              totalCount={loginLogs.length}
+                              itemLabel="login logs"
+                              onExportSelected={() => loginLogSelection.exportSelected({ fileName: 'login_telemetry_logs', fallbackRows: loginLogs })}
+                              onClear={loginLogSelection.clearSelection}
+                            />
                             <Table
                               dataSource={loginLogs}
                               rowKey="id"
+                              rowSelection={loginLogSelection.rowSelection}
                               bordered
                               pagination={{ pageSize: 12 }}
                               scroll={{ x: 800 }}
@@ -1331,9 +1466,17 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
                         label: 'Data Modification Audit Trail (aura_user_audit_trails)',
                         children: (
                           <div style={{ marginTop: 12 }}>
+                            <ListBulkActionsBar
+                              selectedCount={auditLogSelection.selectedCount}
+                              totalCount={auditLogs.length}
+                              itemLabel="audit logs"
+                              onExportSelected={() => auditLogSelection.exportSelected({ fileName: 'audit_trail_logs', fallbackRows: auditLogs })}
+                              onClear={auditLogSelection.clearSelection}
+                            />
                             <Table
                               dataSource={auditLogs}
                               rowKey="id"
+                              rowSelection={auditLogSelection.rowSelection}
                               bordered
                               pagination={{ pageSize: 12 }}
                               scroll={{ x: 800 }}
@@ -1491,59 +1634,28 @@ export default function AdminAccessControlManager({ initialTab = 'groups' }) {
         </Checkbox.Group>
       </Modal>
 
-      {/* 5. Drawer: Granular User Overrides */}
+      {/* 5. Drawer: Full Per-User Permission Matrix & Overrides */}
       <Drawer
-        title={`User Permission Overrides: @${selectedUserForOverrides?.username}`}
+        title={
+          <Space>
+            <SafetyCertificateOutlined style={{ color: '#7c3aed' }} />
+            <span>Per-User Permission Matrix: @{selectedUserForOverrides?.username}</span>
+          </Space>
+        }
         open={overrideDrawerVisible}
         onClose={() => setOverrideDrawerVisible(false)}
-        width={540}
+        width={1020}
+        destroyOnHidden
       >
-        <Alert
-          type="info"
-          showIcon
-          message="Deny Wins Precedence"
-          description="A user-level 'deny' override permanently overrides any group allowance. An 'allow' override grants access even if the group does not have it."
-          style={{ marginBottom: 16 }}
-        />
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <Text strong>Active Individual Overrides:</Text>
-          {userOverrides.length === 0 ? (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No specific individual overrides configured. User inherits group rights." />
-          ) : (
-            userOverrides.map(ov => (
-              <div
-                key={ov.id}
-                style={{
-                  padding: '10px 14px',
-                  borderRadius: 8,
-                  border: '1px solid rgba(0,0,0,0.08)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between'
-                }}
-              >
-                <div>
-                  <Text strong style={{ display: 'block' }}>{ov.permission_key}</Text>
-                  <Text style={{ fontSize: 11, color: adminTheme.subtext }}>Configured override</Text>
-                </div>
-                <Space>
-                  <Tag color={ov.effect === 'deny' ? 'red' : 'green'} style={{ fontWeight: 700, textTransform: 'uppercase' }}>
-                    {ov.effect}
-                  </Tag>
-                  <Button
-                    size="small"
-                    danger
-                    onClick={() => handleSetUserOverride(ov.permission_key, 'clear')}
-                    loading={savingOverrideKey === ov.permission_key}
-                  >
-                    Clear
-                  </Button>
-                </Space>
-              </div>
-            ))
-          )}
-        </div>
+        {selectedUserForOverrides?.id && (
+          <UserPermissionMatrixEditor
+            userId={selectedUserForOverrides.id}
+            catalog={permissionKeys}
+            compact
+            onSaved={() => fetchUsers()}
+            onCancel={() => setOverrideDrawerVisible(false)}
+          />
+        )}
       </Drawer>
     </div>
   );

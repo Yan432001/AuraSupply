@@ -46,7 +46,9 @@ import {
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
+import { useTranslation } from '../../contexts/LanguageContext';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import AuraAssetUploader from '../../components/common/AuraAssetUploader';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -58,6 +60,8 @@ const PRODUCTS_STORAGE_KEY = 'aura_admin_frontend_products';
 export default function AdminFrontEndController({ embedded = false }) {
   const adminTheme = useAdminTheme();
   const navigate = useNavigate();
+  const { t, currentLanguage } = useTranslation();
+  const isKh = currentLanguage === 'khmer' || currentLanguage === 'kh';
 
   // Stores state with localStorage persistence
   const [stores, setStores] = useState(() => {
@@ -173,7 +177,12 @@ export default function AdminFrontEndController({ embedded = false }) {
       message.success(`Updated display settings for "${values.name}"!`);
       setEditStoreModalOpen(false);
     } catch (err) {
-      console.warn('Validate failed:', err);
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញគ្រប់ព័ត៌មានដែលចាំបាច់ (Required Fields): ${missing.join(', ')}`);
+        return;
+      }
+      message.error(err.response?.data?.message || err.message || 'សូមពិនិត្យព័ត៌មានឡើងវិញ');
     }
   };
 
@@ -217,7 +226,12 @@ export default function AdminFrontEndController({ embedded = false }) {
       setAddProductModalOpen(false);
       productForm.resetFields();
     } catch (err) {
-      console.warn('Add product error:', err);
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញគ្រប់ព័ត៌មានដែលចាំបាច់ (Required Fields): ${missing.join(', ')}`);
+        return;
+      }
+      message.error(err.response?.data?.message || err.message || 'សូមពិនិត្យព័ត៌មានផលិតផលឡើងវិញ');
     }
   };
 
@@ -257,7 +271,12 @@ export default function AdminFrontEndController({ embedded = false }) {
       setEditProductModalOpen(false);
       setEditingProduct(null);
     } catch (err) {
-      console.warn('Edit product error:', err);
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញគ្រប់ព័ត៌មានដែលចាំបាច់ (Required Fields): ${missing.join(', ')}`);
+        return;
+      }
+      message.error(err.response?.data?.message || err.message || 'សូមពិនិត្យព័ត៌មានផលិតផលឡើងវិញ');
     }
   };
 
@@ -404,28 +423,30 @@ export default function AdminFrontEndController({ embedded = false }) {
           <div>
             <Flex align="center" gap={10}>
               <Title level={3} style={{ margin: 0, color: adminTheme.text }}>
-                Front End &amp; Storefront Display Controller
+                {isKh ? 'ផ្ទាំងគ្រប់គ្រងការបង្ហាញ Front End & ហាងសាខា' : 'Front End & Storefront Display Controller'}
               </Title>
               <Tag color="purple" style={{ borderRadius: 8, fontWeight: 700, padding: '2px 10px' }}>
-                Multi-Store Owner Control
+                {isKh ? 'ការគ្រប់គ្រងហាងច្រើន' : 'Multi-Store Owner Control'}
               </Tag>
             </Flex>
             <Text style={{ color: adminTheme.subtext, fontSize: 13, marginTop: 4, display: 'block' }}>
-              Control website and customer-facing E-Menu displays, branding banners, store visual themes, and catalog products across all Aura shops.
+              {isKh
+                ? 'គ្រប់គ្រងការបង្ហាញគេហទំព័រ E-Menu, ផ្ទាំងបដាផ្សព្វផ្សាយ, រចនាប័ទ្មហាង និងទំនិញតាមហាងនីមួយៗក្នុងប្រព័ន្ធ Aura។'
+                : 'Control website and customer-facing E-Menu displays, branding banners, store visual themes, and catalog products across all Aura shops.'}
             </Text>
           </div>
 
           <Space size={10} wrap>
             {/* Active Store Selector */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Text strong style={{ color: adminTheme.text }}>Selected Store:</Text>
+              <Text strong style={{ color: adminTheme.text }}>{isKh ? 'ហាងដែលបានជ្រើសរើស:' : 'Selected Store:'}</Text>
               <Select
                 value={selectedStoreId}
                 onChange={setSelectedStoreId}
                 style={{ minWidth: 280 }}
                 size="middle"
               >
-                <Select.OptGroup label="🌟 Aura Global Flagship Stores">
+                <Select.OptGroup label={isKh ? '🌟 ហាងធំ Aura Global' : '🌟 Aura Global Flagship Stores'}>
                   {stores
                     .filter((s) => ['sbc-store', 'aura-bakery', 'aura-bistro', 'aura-lounge', 'aura-tech'].includes(s.slug))
                     .map((s) => (
@@ -434,7 +455,7 @@ export default function AdminFrontEndController({ embedded = false }) {
                       </Option>
                     ))}
                 </Select.OptGroup>
-                <Select.OptGroup label="🎨 UI Concept Demonstrations (Multi-Store)">
+                <Select.OptGroup label={isKh ? '🎨 បណ្តាហាងសាខាផ្សេងៗ' : '🎨 UI Concept Demonstrations (Multi-Store)'}>
                   {stores
                     .filter((s) => !['sbc-store', 'aura-bakery', 'aura-bistro', 'aura-lounge', 'aura-tech'].includes(s.slug))
                     .map((s) => (
@@ -452,7 +473,7 @@ export default function AdminFrontEndController({ embedded = false }) {
               onClick={() => setEditStoreModalOpen(true)}
               style={{ borderRadius: 10, fontWeight: 600, background: '#7c3aed', borderColor: '#7c3aed' }}
             >
-              Edit Website Concept
+              {isKh ? 'កែប្រែគំរូហាង' : 'Edit Website Concept'}
             </Button>
 
             <Button
@@ -463,7 +484,7 @@ export default function AdminFrontEndController({ embedded = false }) {
               }}
               style={{ borderRadius: 10, fontWeight: 600 }}
             >
-              + Add Store Product
+              {isKh ? '+ បន្ថែមទំនិញក្នុងហាង' : '+ Add Store Product'}
             </Button>
           </Space>
         </Flex>
@@ -896,13 +917,13 @@ export default function AdminFrontEndController({ embedded = false }) {
 
           <Row gutter={16}>
             <Col span={12}>
-              <Form.Item name="logo" label="Logo Image URL">
-                <Input placeholder="https://..." />
+              <Form.Item name="logo" label="Store Logo (assets/logos)">
+                <AuraAssetUploader section="logo" folder="logos" compact previewHeight={90} />
               </Form.Item>
             </Col>
             <Col span={12}>
-              <Form.Item name="banner" label="Hero Banner Image URL">
-                <Input placeholder="https://..." />
+              <Form.Item name="banner" label="Hero Banner Image (assets/banners)">
+                <AuraAssetUploader section="banner" folder="banners" compact previewHeight={90} />
               </Form.Item>
             </Col>
           </Row>
@@ -981,8 +1002,8 @@ export default function AdminFrontEndController({ embedded = false }) {
             <TextArea rows={2} placeholder="e.g. Double shot ristretto with fresh coconut water." />
           </Form.Item>
 
-          <Form.Item name="image" label="Photo URL">
-            <Input placeholder="https://..." />
+          <Form.Item name="image" label="Product Photo (assets/products)">
+            <AuraAssetUploader section="product" folder="products" compact previewHeight={100} />
           </Form.Item>
 
           <Row gutter={16}>
@@ -1046,8 +1067,8 @@ export default function AdminFrontEndController({ embedded = false }) {
             <TextArea rows={2} />
           </Form.Item>
 
-          <Form.Item name="image" label="Photo URL">
-            <Input />
+          <Form.Item name="image" label="Product Photo (assets/products)">
+            <AuraAssetUploader section="product" folder="products" compact previewHeight={100} />
           </Form.Item>
 
           <Row gutter={16}>

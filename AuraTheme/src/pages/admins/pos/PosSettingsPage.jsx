@@ -74,12 +74,20 @@ export default function PosSettingsPage() {
       ]);
       if (res.data?.success) {
         const s = res.data.settings || {};
+        const pSubs = res.data.pos_submodules || {};
         setCurrentSettings(s);
         setBillers(res.data.billers || []);
         setWarehouses(res.data.warehouses || []);
         setCategories(res.data.categories || []);
         setCustomers(res.data.customers || []);
         setFloors(tableRes.data?.floors || []);
+
+        const pickCap = (subKey, col, fallback) => {
+          if (pSubs[subKey] !== undefined) return Boolean(pSubs[subKey]);
+          if (s[col] !== undefined && s[col] !== null) return Number(s[col]) === 1;
+          return fallback;
+        };
+        const isHosp = (s.pos_type || 'table') !== 'pos';
 
         form.setFieldsValue({
           pos_type: s.pos_type || 'pos',
@@ -101,8 +109,14 @@ export default function PosSettingsPage() {
           show_item: Number(s.show_item) || 1,
           show_close_register_products: Number(s.show_close_register_products) === 1,
           pos_multi_payment: Number(s.pos_multi_payment) === 1,
-          member_card: Number(s.member_card) === 1,
-          coupon_card: Number(s.coupon_card) === 1,
+          member_card: pickCap('member-card-toggle', 'member_card', true),
+          coupon_card: pickCap('coupon-toggle', 'coupon_card', true),
+          pos_has_table: pickCap('pos-table-toggle', 'pos_has_table', isHosp),
+          pos_has_room: pickCap('pos-room-toggle', 'pos_has_room', isHosp),
+          pos_has_emenu: pickCap('pos-emenu-toggle', 'pos_has_emenu', true),
+          pos_has_kitchen: pickCap('pos-kitchen-toggle', 'pos_has_kitchen', isHosp),
+          pos_has_split_bill: pickCap('pos-split-bill-toggle', 'pos_has_split_bill', isHosp),
+          pos_has_customer_stock: pickCap('customer-stock-toggle', 'pos_has_customer_stock', false),
           // Hardware & Printing
           remote_printing: Number(s.remote_printing) || 1,
           auto_print: Number(s.auto_print) === 1,
@@ -149,6 +163,12 @@ export default function PosSettingsPage() {
         pos_multi_payment: values.pos_multi_payment ? 1 : 0,
         member_card: values.member_card ? 1 : 0,
         coupon_card: values.coupon_card ? 1 : 0,
+        pos_has_table: values.pos_has_table ? 1 : 0,
+        pos_has_room: values.pos_has_room ? 1 : 0,
+        pos_has_emenu: values.pos_has_emenu ? 1 : 0,
+        pos_has_kitchen: values.pos_has_kitchen ? 1 : 0,
+        pos_has_split_bill: values.pos_has_split_bill ? 1 : 0,
+        pos_has_customer_stock: values.pos_has_customer_stock ? 1 : 0,
         auto_print: values.auto_print ? 1 : 0,
       };
 
@@ -174,7 +194,17 @@ export default function PosSettingsPage() {
   };
 
   return (
-    <div style={{ padding: '24px', maxWidth: 1280, margin: '0 auto' }}>
+    <div
+      className="settings-form-scroll"
+      style={{
+        padding: 'clamp(12px, 2.5vw, 24px)',
+        paddingBottom: 64,
+        maxWidth: 1280,
+        width: '100%',
+        margin: '0 auto',
+        boxSizing: 'border-box',
+      }}
+    >
       {/* Header Bar */}
       <div
         style={{
@@ -183,7 +213,15 @@ export default function PosSettingsPage() {
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: 16,
-          marginBottom: 24,
+          marginBottom: 20,
+          position: 'sticky',
+          top: 0,
+          zIndex: 25,
+          padding: '12px 16px',
+          borderRadius: 14,
+          background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(248, 250, 252, 0.92)',
+          backdropFilter: 'blur(10px)',
+          border: `1px solid ${adminTheme.border}`,
         }}
       >
         <div>
@@ -279,7 +317,21 @@ export default function PosSettingsPage() {
                               rules={[{ required: true }]}
                               tooltip="Switches POS between fast retail counter sales and restaurant dine-in table management"
                             >
-                              <Select size="large" style={{ borderRadius: 10 }}>
+                              <Select
+                                size="large"
+                                style={{ borderRadius: 10 }}
+                                onChange={(val) => {
+                                  if (val === 'pos') {
+                                    form.setFieldsValue({ pos_has_table: false, pos_has_room: false, pos_has_emenu: false, pos_has_kitchen: false, pos_has_split_bill: false });
+                                  } else if (val === 'table') {
+                                    form.setFieldsValue({ pos_has_table: true, pos_has_room: false, pos_has_emenu: true, pos_has_kitchen: true, pos_has_split_bill: true });
+                                  } else if (val === 'room') {
+                                    form.setFieldsValue({ pos_has_table: false, pos_has_room: true, pos_has_emenu: true, pos_has_kitchen: true, pos_has_split_bill: true });
+                                  } else if (val === 'hybrid') {
+                                    form.setFieldsValue({ pos_has_table: true, pos_has_room: true, pos_has_emenu: true, pos_has_kitchen: true, pos_has_split_bill: true });
+                                  }
+                                }}
+                              >
                                 <Option value="pos">
                                   🏪 {t('pos_mode_retail', 'Quick Retail & Counter POS (លក់រហ័ស / Counter)')}
                                 </Option>
@@ -288,6 +340,9 @@ export default function PosSettingsPage() {
                                 </Option>
                                 <Option value="room">
                                   🏨 {t('pos_mode_room', 'Hospitality & Room Service (បន្ទប់ស្នាក់នៅ / សណ្ឋាគារ)')}
+                                </Option>
+                                <Option value="hybrid">
+                                  🏬 {t('pos_mode_hybrid', 'Mixed Mart + Restaurant / Rooms (ហាងចម្រុះ ម៉ាត + តុ + បន្ទប់)')}
                                 </Option>
                               </Select>
                             </Form.Item>
@@ -602,6 +657,37 @@ export default function PosSettingsPage() {
                           </div>
                         </Col>
                       </Row>
+
+                      <Divider style={{ margin: '20px 0 14px' }} />
+                      <Title level={5} style={{ marginBottom: 4, color: '#0f172a' }}>
+                        🧩 {t('pos_submodules_title', 'POS Sub-Modules & Feature Toggles (ម៉ូឌុលតូចៗក្នុង POS)')}
+                      </Title>
+                      <Text type="secondary" style={{ display: 'block', marginBottom: 14, fontSize: 12.5 }}>
+                        Toggle individual POS sub-modules globally (synced with Module Settings). Configure per-store Mart / Restaurant / Room overrides in Admin Branches.
+                      </Text>
+
+                      <Row gutter={[16, 12]}>
+                        {[
+                          { name: 'pos_has_table', title: '🍽️ Tables & Floor Plan', desc: 'Dining tables, zones & shared group bills' },
+                          { name: 'pos_has_room', title: '🛏️ Rooms / VIP / KTV Suites', desc: 'Private rooms, reservations & timed billing' },
+                          { name: 'pos_has_emenu', title: '📱 POS QR e-Menu Links', desc: 'Open & share table/room digital e-Menu URLs' },
+                          { name: 'pos_has_kitchen', title: '👨‍🍳 Kitchen Display (KDS)', desc: 'Kitchen tickets & prep status board' },
+                          { name: 'pos_has_split_bill', title: '🧾 Split Bill & Pre-Check', desc: 'Split open bills & print F6 pre-check bill' },
+                          { name: 'pos_has_customer_stock', title: '🍾 Customer Stock / Bottle Keep', desc: 'Track held items for VIP/KTV customers' },
+                        ].map((item) => (
+                          <Col key={item.name} xs={24} sm={12} md={8}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+                              <div>
+                                <div style={{ fontWeight: 600 }}>{item.title}</div>
+                                <Text type="secondary" style={{ fontSize: 12 }}>{item.desc}</Text>
+                              </div>
+                              <Form.Item name={item.name} valuePropName="checked" noStyle>
+                                <Switch />
+                              </Form.Item>
+                            </div>
+                          </Col>
+                        ))}
+                      </Row>
                     </div>
                   ),
                 },
@@ -762,6 +848,31 @@ export default function PosSettingsPage() {
                 },
               ]}
             />
+
+            <Divider style={{ margin: '24px 0 16px' }} />
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'flex-end',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: 12,
+              }}
+            >
+              <Button icon={<UndoOutlined />} onClick={fetchSettings} loading={loading}>
+                {t('refresh', 'Refresh')}
+              </Button>
+              <Button
+                type="primary"
+                size="large"
+                icon={<SaveOutlined />}
+                loading={saving}
+                htmlType="submit"
+                style={{ minWidth: 160, background: '#2F6FED', borderColor: '#2F6FED', borderRadius: 10, fontWeight: 600 }}
+              >
+                {t('save_settings', 'Save Changes')}
+              </Button>
+            </div>
           </Card>
         </Form>
       </Spin>

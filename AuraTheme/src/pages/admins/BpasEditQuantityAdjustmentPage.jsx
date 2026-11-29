@@ -18,7 +18,8 @@ import {
   Alert,
   AutoComplete,
   Spin,
-  Popconfirm
+  Popconfirm,
+  Tooltip
 } from 'antd';
 import {
   SaveOutlined,
@@ -34,7 +35,6 @@ import {
 } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
-import { formatCurrency } from '../../utils/uiTheme';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import BpasItemEditModal from '../../components/common/BpasItemEditModal';
 
@@ -97,8 +97,8 @@ export default function BpasEditQuantityAdjustmentPage({ adjustmentId, onBack, o
           });
 
           // Preload items
-          const formattedItems = (adj.items || []).map((i) => ({
-            key: `item_${i.id}_${Date.now()}`,
+          const formattedItems = (adj.items || []).map((i, idx) => ({
+            key: `item_${i.id || i.product_id}_${idx}`,
             id: i.id,
             product_id: i.product_id,
             product_code: i.product_code,
@@ -125,7 +125,7 @@ export default function BpasEditQuantityAdjustmentPage({ adjustmentId, onBack, o
 
           setItems(formattedItems);
         }
-      } catch (err) {
+      } catch {
         message.error('Failed to load adjustment details');
       } finally {
         setLoading(false);
@@ -164,8 +164,8 @@ export default function BpasEditQuantityAdjustmentPage({ adjustmentId, onBack, o
             label: (
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
-                  <div style={{ fontWeight: 700, color: '#1e293b' }}>{p.name}</div>
-                  <div style={{ fontSize: 12, color: '#64748b' }}>Code: {p.code}</div>
+                  <div style={{ fontWeight: 700, color: isDark ? '#f8fafc' : '#1e293b' }}>{p.name}</div>
+                  <div style={{ fontSize: 12, color: isDark ? '#94a3b8' : '#64748b' }}>Code: {p.code}</div>
                 </div>
                 <div style={{ textAlign: 'right' }}>
                   <Tag color={Number(p.warehouse_stock) > 0 ? 'blue' : 'orange'}>
@@ -651,6 +651,7 @@ export default function BpasEditQuantityAdjustmentPage({ adjustmentId, onBack, o
               pagination={false}
               bordered
               size="middle"
+              scroll={{ x: 1100 }}
             />
           </div>
 

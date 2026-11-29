@@ -107,8 +107,8 @@ export default function CheckoutPage() {
       <div className="p-4 space-y-4">
         <OfflineWarningBanner variant="inline" style={{ borderRadius: 12 }} />
         <div className="divide-y divide-zinc-100 dark:divide-zinc-800">
-        {cart.map((item) => (
-          <div key={item.id} className="py-3 flex items-center justify-between">
+        {cart.map((item, idx) => (
+          <div key={`${item.cartItemId || item.id}-${idx}`} className="py-3 flex items-center justify-between">
             <div>
               <p className="font-semibold text-sm">{item.name}</p>
               <p className="text-xs text-zinc-500">

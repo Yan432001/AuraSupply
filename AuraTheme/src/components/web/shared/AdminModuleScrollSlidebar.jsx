@@ -97,45 +97,47 @@ const moduleIconMap = {
 };
 
 const moduleIndexPermissionMap = {
-  inventory: ['products-index', 'products'],
-  procurement: ['purchases-index', 'purchases'],
-  sales: ['sales-index', 'sales'],
-  pos: ['pos-index', 'pos'],
+  inventory: ['products-index', 'inventory-index', 'products'],
+  procurement: ['purchases-index', 'procurement-index', 'purchases'],
+  sales: ['sales-index', 'sales', 'quotes-index'],
+  pos: ['pos-index', 'pos', 'pos-checkout'],
   asset: ['assets-index', 'assets'],
-  crm: ['customers-index', 'leads-index', 'crm'],
-  hr: ['hr-index', 'attendances-index', 'hr'],
+  crm: ['crm-index', 'customers-index', 'leads-index', 'crm'],
+  hr: ['hr-index', 'employees-index', 'hr'],
   payroll: ['payrolls-index', 'payroll-index', 'payroll'],
   clinic: ['clinic', 'clinic-index', 'patients-index'],
-  accounting: ['accounts-index', 'account-index', 'accounts'],
+  accounting: ['accounting-index', 'accounts-index', 'account-index', 'accounts'],
   loans: ['loans-index', 'loan-index', 'loans'],
   property: ['property-index', 'property'],
   reports: ['reports-index', 'reports', 'account_report-index'],
   settings: ['settings-index', 'system_settings-index', 'system_settings', 'users-index', 'group_permissions-index'],
-  cms: ['settings-index', 'cms', 'cms-index'],
-  'front-end': ['settings-index', 'front-end', 'products-index'],
-  'access-control': ['system_settings', 'users-index', 'group_permissions-index'],
-  leasing: ['leasing-assets', 'leasing-index'],
+  cms: ['cms', 'cms-index', 'front-end-cms'],
+  'front-end': ['front-end-index', 'front-end', 'web-index'],
+  emenu: ['emenu-index', 'emenu', 'emenu-orders'],
+  telegram: ['telegram-index', 'telegram', 'telegram-orders'],
+  'access-control': ['system_settings', 'group_permissions-index', 'people-permissions'],
+  leasing: ['leasing-index', 'leasing-assets'],
   pawns: ['pawns-index', 'pawn-index'],
   savings: ['savings-index'],
   installments: ['installments-index'],
-  rooms: ['rooms-index'],
-  tickets: ['tickets-index'],
+  rooms: ['rooms-index', 'room-index'],
+  tickets: ['tickets-index', 'e_ticket-index'],
   concretes: ['concretes-index'],
-  truckings: ['truckings-index'],
+  truckings: ['truckings-index', 'drivers-index'],
   clearances: ['clearances-index'],
   store_sales: ['store_sales-index'],
-  gym: ['gym-index'],
+  gym: ['gym-index', 'memberships-index'],
   schools: ['schools-index', 'students-index'],
   projects: ['projects-index'],
   workorder: ['workorder-index'],
-  money_change: ['money_change-index'],
-  tax: ['taxs-index', 'tax-index'],
-  attendance: ['attendances-index', 'attendance-index'],
+  money_change: ['money_change-index', 'currencies-index'],
+  tax: ['tax-index', 'taxs-index'],
+  attendance: ['attendance-index', 'attendances-index'],
   repairs: ['repairs-index'],
   expenses: ['expenses-index'],
   calendar: ['calendar-index'],
-  people: ['users-index', 'customers-index', 'suppliers-index'],
-  companies: ['billers-index', 'companies-index'],
+  people: ['people-index', 'users-index', 'customers-index', 'suppliers-index'],
+  companies: ['companies-index', 'billers-index'],
   commission: ['commission-index'],
 };
 
@@ -160,10 +162,11 @@ export default function AdminModuleScrollSlidebar() {
   // Permission check
   const hasPermission = (modKey) => {
     if (!user) return true;
-    if (user.level === 1 || user.group?.level === 1 || user.group_id === 1 || user.role === 'owner') return true;
-    if (!Array.isArray(user.permissions) || user.permissions.length === 0) return true;
+    if (Number(user.level) === 1 || Number(user.group?.level) === 1 || Number(user.group_id) === 1 || user.role === 'owner' || user.isOwner || user.Owner) return true;
+    if (!Array.isArray(user.permissions)) return true;
+    const overrides = user.userOverrides || {};
     const expected = moduleIndexPermissionMap[modKey] || [`${modKey}-index`, modKey];
-    return expected.some(k => user.permissions.includes(k));
+    return expected.some((k) => overrides[k] !== 'deny' && user.permissions.includes(k));
   };
 
   // Compile module list for the slidebar
@@ -199,7 +202,8 @@ export default function AdminModuleScrollSlidebar() {
     ];
 
     return list.filter(item => {
-      if (item.key === 'dashboard' || item.key === 'access-control') return true;
+      if (item.key === 'dashboard') return true;
+      if (item.key === 'access-control') return hasPermission('access-control');
       if (!isModuleOpen(item.key)) return false;
       if (!hasPermission(item.key)) return false;
       if (user?.role === 'buyer' && !['sales', 'inventory', 'reports'].includes(item.key)) return false;

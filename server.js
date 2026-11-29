@@ -1,4 +1,5 @@
 require('dotenv').config();
+const http = require('http');
 const express = require('express');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
@@ -7,12 +8,15 @@ const fs = require('fs');
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
   const PORT = process.env.PORT || 3000;
   const auraThemeRoot = path.resolve(__dirname, 'AuraTheme');
-  const distDir = fs.existsSync(path.resolve(auraThemeRoot, 'dist'))
-    ? path.resolve(auraThemeRoot, 'dist')
-    : path.resolve(__dirname, 'dist');
-  const isDev = process.env.NODE_ENV !== 'production' && process.env.SERVE_DIST !== 'true';
+  const distDir = path.resolve(auraThemeRoot, 'dist');
+  const hasProdFlag = process.argv.includes('--prod');
+  const hasDevFlag = process.argv.includes('--dev');
+  const isDev =
+    hasDevFlag ||
+    (!hasProdFlag && process.env.NODE_ENV !== 'production' && process.env.SERVE_DIST !== 'true');
 
   // Secure CORS with Cookie & Credentials Support
   const allowedOrigins = [
@@ -34,13 +38,13 @@ async function startServer() {
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-session-check', 'X-Requested-With']
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-session-check', 'X-Requested-With', 'X-Active-Biller-Id']
   }));
 
-  // Parse HttpOnly and signed cookies
+  // Parse HttpOnly and signed cookies + support up to 50MB image/document uploads
   app.use(cookieParser());
-  app.use(express.json());
-  app.use(express.urlencoded({ extended: true }));
+  app.use(express.json({ limit: '50mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
   // Root health check endpoint
   app.get('/api/health', (req, res) => {
@@ -115,6 +119,13 @@ async function startServer() {
   }
 
   // Mount Admin & ERP Module Routes
+  try {
+    const { attachStoreContext } = require('./API/app/middleware/permission.middleware');
+    app.use('/api/admin', attachStoreContext);
+    console.log('[Middleware] Active Store Context Scoping attached on /api/admin/*');
+  } catch (err) {
+    console.warn('[Middleware] Warning attaching Store Context:', err.message);
+  }
 
   const adminRoutes = [
     'quantityAdjustments',
@@ -159,8 +170,16 @@ async function startServer() {
     'rewardsExchange',
     'purchaseRequests',
     'purchaseOrders',
+    'quotes',
     'sales_order',
-    'moneyExchange'
+    'moneyExchange',
+    'mediaAssets',
+    'currencies',
+    'settingsMaster',
+    'repairs',
+    'systemAlerts',
+    'concretes',
+    'leasing'
   ];
 
   for (const routeName of adminRoutes) {
@@ -179,7 +198,14 @@ async function startServer() {
   app.use(express.static(path.join(auraThemeRoot, 'public')));
   app.use('/logos', express.static(path.join(auraThemeRoot, 'public/logos')));
 
-  // Serve uploaded images (from local assets and AURA_v1 uploads directory)
+  // Serve structured local c:\AuraSupply\assets directory (logos, products, categories, banners, avatars, equipment, files/*, custom subfolders)
+  const localAssetsRoot = path.resolve(__dirname, 'assets');
+  if (!fs.existsSync(localAssetsRoot)) {
+    fs.mkdirSync(localAssetsRoot, { recursive: true });
+  }
+  app.use('/assets', express.static(localAssetsRoot));
+
+  // Fallback: Serve legacy uploaded images from AURA_v1 uploads directory if present
   const v1Uploads = 'c:/wamp64/www/AURA_v1/assets/uploads';
   if (fs.existsSync(v1Uploads)) {
     app.use('/assets/uploads', express.static(v1Uploads));
@@ -198,32 +224,66 @@ async function startServer() {
     console.log('[Telegram Controller] Running in local simulation mode:', err.message);
   }
 
-  // ---------------------------------------------------------------------------
-  // Default Website UI: AuraTheme (Serves AuraTheme/dist and AuraTheme UI)
-  // ---------------------------------------------------------------------------
-  console.log('[Server] UI: Serving AuraTheme UI from:', distDir);
-  app.use(express.static(distDir));
-  app.use('/assets', express.static(path.join(distDir, 'assets')));
-  if (fs.existsSync(path.join(auraThemeRoot, 'assets'))) {
-    app.use('/assets', express.static(path.join(auraThemeRoot, 'assets')));
-  }
-  app.use(express.static(path.join(auraThemeRoot, 'public')));
-  app.use(express.static(auraThemeRoot));
-
-  app.get('*', (req, res) => {
-    if (req.path.startsWith('/api')) {
-      return res.status(404).json({ status: false, error: 'Endpoint not found' });
-    }
-    const distHtml = path.join(distDir, 'index.html');
-    if (fs.existsSync(distHtml)) {
-      return res.sendFile(distHtml);
-    }
-    const rootHtml = path.join(auraThemeRoot, 'index.html');
-    if (fs.existsSync(rootHtml)) {
-      return res.sendFile(rootHtml);
-    }
-    res.status(404).send('AuraTheme UI index.html not found');
+  // Prevent unmatched /api/* requests from falling through to Vite or SPA HTML fallback
+  app.use('/api', (req, res) => {
+    res.status(404).json({ status: false, error: 'Endpoint not found' });
   });
+
+  // ---------------------------------------------------------------------------
+  // Unified Website UI: AuraTheme
+  // - Dev mode: Vite Dev Middleware (live HMR + React on the same base URL)
+  // - Prod mode: Pre-built AuraTheme/dist static bundle
+  // ---------------------------------------------------------------------------
+  let viteDevServer = null;
+
+  if (isDev) {
+    process.env.AURA_VITE_MIDDLEWARE = '1';
+    const { createServer: createViteServer } = await import('vite');
+    viteDevServer = await createViteServer({
+      configFile: path.resolve(auraThemeRoot, 'vite.config.js'),
+      root: auraThemeRoot,
+      envDir: __dirname,
+      appType: 'custom',
+      server: {
+        middlewareMode: true,
+        hmr: { server: httpServer },
+        allowedHosts: true,
+      },
+    });
+
+    app.use(viteDevServer.middlewares);
+
+    app.get('*', async (req, res, next) => {
+      try {
+        const indexHtmlPath = path.join(auraThemeRoot, 'index.html');
+        let template = await fs.promises.readFile(indexHtmlPath, 'utf-8');
+        template = await viteDevServer.transformIndexHtml(req.originalUrl, template);
+        return res.status(200).set({ 'Content-Type': 'text/html' }).end(template);
+      } catch (err) {
+        if (viteDevServer) viteDevServer.ssrFixStacktrace(err);
+        return next(err);
+      }
+    });
+    console.log('[Server] UI: Vite Dev Middleware (Live HMR) active for:', auraThemeRoot);
+  } else {
+    console.log('[Server] UI: Serving AuraTheme production dist from:', distDir);
+    app.use(express.static(distDir));
+    app.use('/assets', express.static(path.join(distDir, 'assets')));
+    if (fs.existsSync(path.join(auraThemeRoot, 'assets'))) {
+      app.use('/assets', express.static(path.join(auraThemeRoot, 'assets')));
+    }
+    app.use(express.static(path.join(auraThemeRoot, 'public')));
+
+    app.get('*', (req, res) => {
+      const distHtml = path.join(distDir, 'index.html');
+      if (fs.existsSync(distHtml)) {
+        return res.sendFile(distHtml);
+      }
+      return res
+        .status(503)
+        .send('AuraTheme production bundle not built yet. Run "npm run build" in C:\\AuraSupply first, or run "npm run dev".');
+    });
+  }
 
   // Global Error Handler
   app.use((err, req, res, next) => {
@@ -234,15 +294,50 @@ async function startServer() {
     });
   });
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`====================================================`);
-    console.log(`🚀 Aura Global Server running at port ${PORT}`);
-    console.log(`🌐 Local Website:    http://127.0.0.1:${PORT}/`);
-    console.log(`🌐 Localhost:        http://localhost:${PORT}/`);
-    console.log(`🛍️ E-Menu WebApp:    http://localhost:${PORT}/shop/sbc-store`);
-    console.log(`📡 E-Menu & TMA API: http://localhost:${PORT}/api/tma/stores`);
-    console.log(`====================================================`);
+  let bindAttempts = 0;
+  const maxBindRetries = 3;
+
+  const startListening = () => {
+    httpServer.listen(PORT, '0.0.0.0', () => {
+      const modeLabel = isDev ? 'DEV (Unified Node API + AuraTheme Vite HMR)' : 'PROD (Node API + AuraTheme Dist)';
+      console.log(`====================================================`);
+      console.log(`🚀 Aura Global Unified Server [${modeLabel}]`);
+      console.log(`🌐 Base URL:         http://localhost:${PORT}/`);
+      console.log(`🌐 Loopback URL:     http://127.0.0.1:${PORT}/`);
+      console.log(`🛍️ E-Menu WebApp:    http://localhost:${PORT}/shop/sbc-store`);
+      console.log(`🔐 Admin Portal:     http://localhost:${PORT}/admins/login`);
+      console.log(`📡 E-Menu & TMA API: http://localhost:${PORT}/api/tma/stores`);
+      console.log(`====================================================`);
+    });
+  };
+
+  httpServer.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      bindAttempts += 1;
+      if (bindAttempts <= maxBindRetries) {
+        console.warn(`[Server] Port ${PORT} busy (waiting for socket to clear ${bindAttempts}/${maxBindRetries})...`);
+        setTimeout(startListening, 2000);
+      } else {
+        console.error(`[Server] Port ${PORT} is already in use by another process. Please close the older terminal (Ctrl+C) or update PORT in .env.`);
+        process.exit(1);
+      }
+    } else {
+      console.error('[Server Error]', err);
+    }
   });
+
+  const shutdown = async () => {
+    try {
+      if (viteDevServer) await viteDevServer.close();
+    } catch (_) {}
+    httpServer.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 1500).unref();
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+
+  startListening();
 }
 
 startServer().catch((err) => {

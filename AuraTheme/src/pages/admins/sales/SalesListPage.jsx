@@ -45,9 +45,13 @@ import {
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import TableActionDropdown from '../../../components/common/TableActionDropdown';
+import { buildDetailRowProps } from '../../../utils/tableRowClick';
 import { formatCurrency } from '../../../utils/uiTheme';
 import { useAdminTheme } from '../../../hooks/useAdminTheme';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import { useAdminModules } from '../../../contexts/AdminModulesContext';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -57,6 +61,9 @@ const API_BASE = '/api/admin/sales';
 const SalesListPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { isModuleOpen, isSubmoduleOpen } = useAdminModules();
+  const quotationEnabled = isSubmoduleOpen ? isSubmoduleOpen('quotation') !== false : true;
+  const saleOrderEnabled = isSubmoduleOpen ? isSubmoduleOpen('sale_order') !== false : true;
   const adminTheme = useAdminTheme();
   const themeTokens = adminTheme?.themeTokens || adminTheme;
   const isDark = adminTheme?.isDark;
@@ -73,6 +80,7 @@ const SalesListPage = () => {
   const [warehouseFilter, setWarehouseFilter] = useState('all');
   const [customerFilter, setCustomerFilter] = useState('all');
   const [pagination, setPagination] = useState({ page: 1, limit: 20, totalRecords: 0 });
+  const saleSelection = useTableBulkSelection({ dataSource: sales, rowKey: 'id' });
 
   // Metadata
   const [metadata, setMetadata] = useState({
@@ -92,6 +100,27 @@ const SalesListPage = () => {
   const [selectedSaleForViewPayments, setSelectedSaleForViewPayments] = useState(null);
   const [salePayments, setSalePayments] = useState([]);
   const [loadingPayments, setLoadingPayments] = useState(false);
+
+  // Sale Detail Popup Modal (Row-Click Concept)
+  const [saleDetailVisible, setSaleDetailVisible] = useState(false);
+  const [selectedSaleDetail, setSelectedSaleDetail] = useState(null);
+  const [loadingSaleDetail, setLoadingSaleDetail] = useState(false);
+
+  const handleOpenSaleDetail = async (record) => {
+    setSelectedSaleDetail(record);
+    setSaleDetailVisible(true);
+    setLoadingSaleDetail(true);
+    try {
+      const res = await axios.get(`${API_BASE}/${record.id}`);
+      if (res.data?.status && res.data.data) {
+        setSelectedSaleDetail(res.data.data);
+      }
+    } catch (err) {
+      console.warn('Could not load full sale invoice details:', err.message);
+    } finally {
+      setLoadingSaleDetail(false);
+    }
+  };
 
   // Add Delivery Modal
   const [deliveryModalVisible, setDeliveryModalVisible] = useState(false);
@@ -425,7 +454,7 @@ const SalesListPage = () => {
             key: 'view',
             icon: <EyeOutlined />,
             label: t('view_details', 'View Sale Details / Invoice'),
-            onClick: () => navigate(`/admins/sales/view/${record.id}`)
+            onClick: () => handleOpenSaleDetail(record)
           },
           {
             key: 'edit',
@@ -516,12 +545,14 @@ const SalesListPage = () => {
           >
             {t('refresh', 'Refresh')}
           </Button>
-          <Button
-            icon={<ShopOutlined />}
-            onClick={() => navigate('/admins/pos')}
-          >
-            {t('open_pos', 'Open POS Terminal')}
-          </Button>
+          {isModuleOpen('pos') && (
+            <Button
+              icon={<ShopOutlined />}
+              onClick={() => navigate('/admins/pos')}
+            >
+              {t('open_pos', 'Open POS Terminal')}
+            </Button>
+          )}
           <Button
             type="primary"
             icon={<PlusOutlined />}
@@ -533,32 +564,54 @@ const SalesListPage = () => {
         </Space>
       </div>
 
-      {/* Submodule Navigation Switcher (AURA_v1 Concept: Sales vs Sales Orders) */}
+      {/* Submodule Navigation Switcher (AURA_v1 Pipeline: Quotation -> Sales Orders -> Commercial Sales) */}
       <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {quotationEnabled && (
+            <Button
+              icon={<FileTextOutlined />}
+              onClick={() => navigate('/admins/quotes')}
+              style={{ borderRadius: 6, fontWeight: 500 }}
+            >
+              {t('quotes', '1. Quotations')}
+            </Button>
+          )}
+          {saleOrderEnabled && (
+            <Button
+              icon={<FileTextOutlined />}
+              onClick={() => navigate('/admins/sales/orders')}
+              style={{ borderRadius: 6, fontWeight: 500 }}
+            >
+              {quotationEnabled ? t('sales_orders_step', '2. Sales Orders (SO)') : t('sales_orders', '1. Sales Orders (SO)')}
+            </Button>
+          )}
           <Button
             type="primary"
             icon={<ShoppingOutlined />}
             style={{ borderRadius: 6, fontWeight: 600, background: '#337ab7', borderColor: '#2e6da4' }}
           >
-            {t('commercial_sales', 'Commercial Sales (Invoices)')}
-          </Button>
-          <Button
-            icon={<FileTextOutlined />}
-            onClick={() => navigate('/admins/sales/orders')}
-            style={{ borderRadius: 6, fontWeight: 500 }}
-          >
-            {t('sales_orders', 'Sales Orders (SO)')}
+            {t('commercial_sales', 'Commercial Sales (Final Invoices)')}
           </Button>
         </div>
-        <Space>
-          <Button
-            icon={<PlusOutlined />}
-            onClick={() => navigate('/admins/sales/orders/add')}
-            style={{ borderColor: '#0284c7', color: '#0284c7' }}
-          >
-            {t('add_sale_order', 'Add Sale Order')}
-          </Button>
+        <Space wrap>
+          {quotationEnabled && (
+            <Button
+              icon={<PlusOutlined />}
+              onClick={() => navigate('/admins/quotes/add')}
+              style={{ borderColor: '#2563eb', color: '#2563eb' }}
+            >
+              {t('add_quote', 'Add Quote')}
+            </Button>
+          )}
+          {saleOrderEnabled && (
+            <Button
+              icon={<PlusOutlined />}
+              onClick={() => navigate('/admins/sales/orders/add')}
+              style={{ borderColor: '#0284c7', color: '#0284c7' }}
+            >
+              {t('add_sale_order', 'Add Sale Order')}
+            </Button>
+          )}
         </Space>
       </div>
 
@@ -645,10 +698,27 @@ const SalesListPage = () => {
           </Row>
         </div>
 
+        <ListBulkActionsBar
+          selectedCount={saleSelection.selectedCount}
+          totalCount={pagination.totalRecords || sales.length}
+          itemLabel="sales invoices"
+          onExportSelected={() => saleSelection.exportSelected({ columns, fileName: 'aura_sales' })}
+          onBulkDelete={() =>
+            saleSelection.runBulkDelete(
+              (id) => axios.delete(`${API_BASE}/${id}`),
+              { onRefresh: fetchSales, entityLabel: 'sale invoice' }
+            )
+          }
+          bulkDeleting={saleSelection.bulkDeleting}
+          onClear={saleSelection.clearSelection}
+        />
+
         <Table
           columns={columns}
           dataSource={sales}
           rowKey="id"
+          rowSelection={saleSelection.rowSelection}
+          onRow={buildDetailRowProps((record) => handleOpenSaleDetail(record))}
           loading={loading}
           pagination={{
             current: pagination.page,
@@ -890,6 +960,198 @@ const SalesListPage = () => {
             </Button>
           </div>
         </Form>
+      </Modal>
+
+      {/* Sale Invoice Detail Popup Modal (Row-Click View Detail) */}
+      <Modal
+        open={saleDetailVisible}
+        onCancel={() => setSaleDetailVisible(false)}
+        width={900}
+        destroyOnHidden
+        title={
+          <Space wrap>
+            <FileTextOutlined style={{ color: '#2563eb' }} />
+            <span>
+              {t('sale_invoice_details', 'Sale Invoice Details')}: #{selectedSaleDetail?.referenceNo || selectedSaleDetail?.id}
+            </span>
+            {selectedSaleDetail?.saleStatus && getSaleStatusTag(selectedSaleDetail.saleStatus)}
+            {selectedSaleDetail?.paymentStatus && getPaymentStatusTag(selectedSaleDetail.paymentStatus)}
+          </Space>
+        }
+        footer={[
+          <Button key="print" icon={<PrinterOutlined />} onClick={() => window.print()}>
+            {t('print', 'Print')}
+          </Button>,
+          selectedSaleDetail?.id && (
+            <Button
+              key="fullpage"
+              icon={<EyeOutlined />}
+              onClick={() => {
+                setSaleDetailVisible(false);
+                navigate(`/admins/sales/view/${selectedSaleDetail.id}`);
+              }}
+            >
+              {t('open_full_invoice', 'Open Full Invoice Page')}
+            </Button>
+          ),
+          selectedSaleDetail?.id && selectedSaleDetail?.saleStatus !== 'cancelled' && (
+            <Button
+              key="edit"
+              type="primary"
+              icon={<EditOutlined />}
+              onClick={() => {
+                setSaleDetailVisible(false);
+                navigate(`/admins/sales/edit/${selectedSaleDetail.id}`);
+              }}
+            >
+              {t('edit_sale', 'Edit Sale')}
+            </Button>
+          ),
+          <Button key="close" onClick={() => setSaleDetailVisible(false)}>
+            {t('close', 'Close')}
+          </Button>,
+        ].filter(Boolean)}
+      >
+        <Spin spinning={loadingSaleDetail}>
+          {selectedSaleDetail && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <Row gutter={[12, 12]}>
+                <Col xs={24} sm={8}>
+                  <Card size="small" style={{ borderRadius: 10 }}>
+                    <Text type="secondary" style={{ fontSize: 11 }}>CUSTOMER</Text>
+                    <div style={{ fontWeight: 700, fontSize: 14, marginTop: 2 }}>
+                      {selectedSaleDetail.customerDetails?.name || selectedSaleDetail.customer || 'Walk-in Customer'}
+                    </div>
+                    {selectedSaleDetail.customerDetails?.phone && (
+                      <Text type="secondary" style={{ fontSize: 12 }}>{selectedSaleDetail.customerDetails.phone}</Text>
+                    )}
+                  </Card>
+                </Col>
+                <Col xs={24} sm={8}>
+                  <Card size="small" style={{ borderRadius: 10 }}>
+                    <Text type="secondary" style={{ fontSize: 11 }}>STORE &amp; WAREHOUSE</Text>
+                    <div style={{ fontWeight: 700, fontSize: 13.5, marginTop: 2 }}>
+                      {selectedSaleDetail.billerDetails?.company || selectedSaleDetail.biller || 'Main Store'}
+                    </div>
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      WH: {selectedSaleDetail.warehouseName || '—'}
+                    </Text>
+                  </Card>
+                </Col>
+                <Col xs={24} sm={8}>
+                  <Card size="small" style={{ borderRadius: 10 }}>
+                    <Text type="secondary" style={{ fontSize: 11 }}>INVOICE DATE &amp; TOTAL</Text>
+                    <div style={{ fontWeight: 800, fontSize: 16, color: '#16a34a', marginTop: 2 }}>
+                      {formatCurrency(selectedSaleDetail.grandTotal || 0)}
+                    </div>
+                    <Text type="secondary" style={{ fontSize: 12 }}>
+                      {selectedSaleDetail.date ? new Date(selectedSaleDetail.date).toLocaleString() : '—'}
+                    </Text>
+                  </Card>
+                </Col>
+              </Row>
+
+              <Table
+                size="small"
+                rowKey={(r, i) => r.id || i}
+                pagination={false}
+                dataSource={selectedSaleDetail.items || []}
+                scroll={{ x: 640 }}
+                columns={[
+                  {
+                    title: 'Product',
+                    key: 'product',
+                    render: (_, r) => (
+                      <div>
+                        <Text strong>{r.productName || r.product_name || 'Item'}</Text>
+                        <div style={{ fontSize: 11, color: '#64748b' }}>
+                          {r.productCode || r.product_code || ''}
+                          {r.variantName ? ` · ${r.variantName}` : ''}
+                        </div>
+                      </div>
+                    ),
+                  },
+                  {
+                    title: 'Unit',
+                    dataIndex: 'unitCode',
+                    key: 'unit',
+                    width: 85,
+                    render: (v, r) => v || r.unitName || 'Unit',
+                  },
+                  {
+                    title: 'Qty',
+                    key: 'qty',
+                    align: 'right',
+                    width: 80,
+                    render: (_, r) => <strong>{parseFloat(r.unitQuantity || r.quantity || 0).toLocaleString()}</strong>,
+                  },
+                  {
+                    title: 'Unit Price',
+                    dataIndex: 'unitPrice',
+                    key: 'unitPrice',
+                    align: 'right',
+                    width: 110,
+                    render: (v) => formatCurrency(v || 0),
+                  },
+                  {
+                    title: 'Discount',
+                    dataIndex: 'itemDiscount',
+                    key: 'disc',
+                    align: 'right',
+                    width: 90,
+                    render: (v) => (parseFloat(v) > 0 ? formatCurrency(v) : '—'),
+                  },
+                  {
+                    title: 'Subtotal',
+                    dataIndex: 'subtotal',
+                    key: 'sub',
+                    align: 'right',
+                    width: 115,
+                    render: (v) => <Text strong>{formatCurrency(v || 0)}</Text>,
+                  },
+                ]}
+              />
+
+              <Row gutter={12} justify="end">
+                <Col xs={24} sm={12} md={10}>
+                  <Card size="small" style={{ borderRadius: 10 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <Text type="secondary">Subtotal:</Text>
+                      <Text strong>{formatCurrency(selectedSaleDetail.total || selectedSaleDetail.grandTotal || 0)}</Text>
+                    </div>
+                    {Number(selectedSaleDetail.orderDiscount || 0) > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                        <Text type="secondary">Discount:</Text>
+                        <Text style={{ color: '#ef4444' }}>-{formatCurrency(selectedSaleDetail.orderDiscount)}</Text>
+                      </div>
+                    )}
+                    {Number(selectedSaleDetail.orderTax || 0) > 0 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                        <Text type="secondary">Tax:</Text>
+                        <Text>{formatCurrency(selectedSaleDetail.orderTax)}</Text>
+                      </div>
+                    )}
+                    <Divider style={{ margin: '6px 0' }} />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <Text strong>Grand Total:</Text>
+                      <Text strong style={{ fontSize: 15, color: '#2563eb' }}>{formatCurrency(selectedSaleDetail.grandTotal || 0)}</Text>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <Text type="secondary">Paid:</Text>
+                      <Text strong style={{ color: '#16a34a' }}>{formatCurrency(selectedSaleDetail.paid || 0)}</Text>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <Text type="secondary">Balance Due:</Text>
+                      <Text strong style={{ color: Number(selectedSaleDetail.balance || 0) > 0 ? '#dc2626' : '#16a34a' }}>
+                        {formatCurrency(selectedSaleDetail.balance ?? Math.max(0, Number(selectedSaleDetail.grandTotal || 0) - Number(selectedSaleDetail.paid || 0)))}
+                      </Text>
+                    </div>
+                  </Card>
+                </Col>
+              </Row>
+            </div>
+          )}
+        </Spin>
       </Modal>
     </div>
   );

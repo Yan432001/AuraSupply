@@ -1,5 +1,6 @@
 const db = require('../../config/dbPool');
 const { unitToBaseQty } = require('../../utils/unitConverter');
+const StockLedger = require('../../services/stockLedger.service');
 
 /**
  * QUANTITY ADJUSTMENTS MODEL (BPAS / AURA_v1 Standard)
@@ -462,67 +463,29 @@ class QuantityAdjustmentsModel {
         let variantSku = prod.code;
         let variantName = '';
 
-        // If variant, lock and validate variant stock
+        // Validate variant exists if provided
         if (optId) {
           const [vRows] = await conn.query(
-            'SELECT id, name, sku, quantity FROM aura_product_variants WHERE id = ? AND product_id = ? LIMIT 1 FOR UPDATE',
+            'SELECT id, name, sku FROM aura_product_variants WHERE id = ? AND product_id = ? LIMIT 1',
             [optId, pId]
           );
           if (!vRows.length) throw new Error(`Variant #${optId} not found for product "${prod.name}".`);
           variantName = vRows[0].name;
           variantSku = vRows[0].sku || `${prod.code}-${variantName}`;
-
-          if (isSub) {
-            const [whv] = await conn.query(
-              'SELECT quantity FROM aura_warehouses_products_variants WHERE option_id = ? AND warehouse_id = ? LIMIT 1 FOR UPDATE',
-              [optId, whId]
-            );
-            const currentVarQty = parseFloat(whv[0]?.quantity) || 0;
-            if (currentVarQty < baseQty) {
-              throw new Error(`Insufficient stock for variant "${variantName}". Current QOH in ${warehouse.name} is ${currentVarQty}, cannot subtract ${baseQty}.`);
-            }
-          }
-
-          // Update variant warehouse balance
-          await conn.query(`
-            INSERT INTO aura_warehouses_products_variants (option_id, product_id, warehouse_id, quantity)
-            VALUES (?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE quantity = GREATEST(0, quantity + VALUES(quantity))
-          `, [optId, pId, whId, delta]);
-
-          // Update master variant balance
-          await conn.query('UPDATE aura_product_variants SET quantity = GREATEST(0, quantity + ?) WHERE id = ?', [delta, optId]);
         }
 
-        // Validate overall warehouse stock for subtraction
-        if (isSub) {
-          const [whp] = await conn.query(
-            'SELECT quantity FROM aura_warehouses_products WHERE product_id = ? AND warehouse_id = ? LIMIT 1 FOR UPDATE',
-            [pId, whId]
-          );
-          const currentProdQty = parseFloat(whp[0]?.quantity) || 0;
-          if (currentProdQty < baseQty) {
-            throw new Error(`Insufficient stock for "${prod.name}". Current QOH in ${warehouse.name} is ${currentProdQty}, cannot subtract ${baseQty}.`);
-          }
-        }
-
-        // Update warehouse product stock
-        await conn.query(`
-          INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost)
-          VALUES (?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE quantity = GREATEST(0, quantity + VALUES(quantity))
-        `, [pId, whId, delta, unitCost]);
-
-        // Update master product total stock
-        await conn.query('UPDATE aura_products SET quantity = GREATEST(0, quantity + ?) WHERE id = ?', [delta, pId]);
+        const batchNo = StockLedger.normalizeStr(item.batch_no, 100);
+        const rackId = StockLedger.normalizePositiveInt(item.rack_id);
+        const expiryDate = StockLedger.normalizeDateOnly(item.expiry);
+        const serialNo = StockLedger.normalizeStr(item.serial_no, 100);
 
         // Insert adjustment item
-        await conn.query(`
+        const [adjItemRes] = await conn.query(`
           INSERT INTO aura_adjustment_items (
             adjustment_id, product_id, option_id, product_unit_id, product_unit_code,
             quantity, unit_quantity, warehouse_id,
-            serial_no, type, expiry, real_unit_cost, description
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            serial_no, type, expiry, batch_no, rack_id, real_unit_cost, description
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [
           adjustmentId,
           pId,
@@ -532,41 +495,42 @@ class QuantityAdjustmentsModel {
           baseQty,
           unitQty,
           whId,
-          item.serial_no || null,
+          serialNo,
           type,
-          item.expiry || null,
+          expiryDate,
+          batchNo,
+          rackId,
           unitCost,
           item.description || null
         ]);
 
-        // Log Stock Movement Audit Ledger
-        await conn.query(`
-          INSERT INTO aura_stock_movement (
-            date, reference_no, transaction, transaction_id, warehouse_id, product_id,
-            product_type, product_code, product_name, real_unit_cost, quantity, unit_quantity,
-            option_id, user_id, serial_no, expiry, actual_date
-          ) VALUES (
-            ?, ?, 'QuantityAdjustment', ?, ?, ?,
-            'standard', ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?
-          )
-        `, [
-          adjDate,
-          refNo,
-          adjustmentId,
-          whId,
-          pId,
-          variantSku,
-          variantName ? `${prod.name} (${variantName})` : prod.name,
-          unitCost,
-          delta,
-          unitQty,
-          optId || null,
-          user_id || 1,
-          item.serial_no || null,
-          item.expiry || null,
-          adjDate
-        ]);
+        // Post solely through StockLedgerService (enforces overselling policy, supports negative stock when allowed,
+        // no manual UPDATE/GREATEST(0) clamping; triggers atomically update all 6 balance tables!)
+        await StockLedger.postStockDelta(conn, {
+          date: adjDate,
+          reference_no: refNo,
+          transaction: StockLedger.TX.ADJUSTMENT,
+          transaction_id: adjustmentId,
+          transaction_item_id: adjItemRes.insertId,
+          warehouse_id: whId,
+          biller_id: biller_id || null,
+          product_id: pId,
+          product_code: variantSku,
+          product_name: variantName ? `${prod.name} (${variantName})` : prod.name,
+          base_unit_cost: unitCost,
+          signed_quantity: delta,
+          base_quantity: Math.abs(baseQty),
+          unit_quantity: unitQty,
+          unit_id: unitId || null,
+          unit_code: unitCode,
+          option_id: optId || null,
+          rack_id: rackId,
+          rack_code: item.rack_code || item.rack || null,
+          batch_no: batchNo,
+          serial_no: serialNo,
+          expiry: expiryDate,
+          user_id: user_id || 1,
+        });
       }
 
       await conn.commit();
@@ -601,26 +565,8 @@ class QuantityAdjustmentsModel {
       if (!existingRows.length) throw new Error(`Adjustment #${adjId} not found.`);
       const oldAdj = existingRows[0];
 
-      // 1. Fetch old items and reverse their stock effects
-      const [oldItems] = await conn.query('SELECT * FROM aura_adjustment_items WHERE adjustment_id = ?', [adjId]);
-      for (const oldItem of oldItems) {
-        const pId = oldItem.product_id;
-        const optId = oldItem.option_id;
-        const oldQty = parseFloat(oldItem.quantity);
-        const oldType = oldItem.type;
-        // Reversal: if old was addition (+qty), reverse is -qty. If old was subtraction (-qty), reverse is +qty.
-        const revDelta = (oldType === 'addition') ? -oldQty : oldQty;
-
-        if (optId) {
-          await conn.query('UPDATE aura_warehouses_products_variants SET quantity = GREATEST(0, quantity + ?) WHERE option_id = ? AND warehouse_id = ?', [revDelta, optId, oldAdj.warehouse_id]);
-          await conn.query('UPDATE aura_product_variants SET quantity = GREATEST(0, quantity + ?) WHERE id = ?', [revDelta, optId]);
-        }
-        await conn.query('UPDATE aura_warehouses_products SET quantity = GREATEST(0, quantity + ?) WHERE product_id = ? AND warehouse_id = ?', [revDelta, pId, oldAdj.warehouse_id]);
-        await conn.query('UPDATE aura_products SET quantity = GREATEST(0, quantity + ?) WHERE id = ?', [revDelta, pId]);
-      }
-
-      // Delete prior stock movements and adjustment items
-      await conn.query('DELETE FROM aura_stock_movement WHERE transaction = "QuantityAdjustment" AND transaction_id = ?', [adjId]);
+      // 1. Delete prior stock movements (trigger deleteStock cleanly recalculates all 6 balance tables!)
+      await StockLedger.deleteTransactionMovements(conn, [StockLedger.TX.ADJUSTMENT, 'adjustment_add', 'adjustment_sub'], adjId);
       await conn.query('DELETE FROM aura_adjustment_items WHERE adjustment_id = ?', [adjId]);
 
       // 2. Validate target warehouse
@@ -674,50 +620,23 @@ class QuantityAdjustmentsModel {
         let variantName = '';
 
         if (optId) {
-          const [vRows] = await conn.query('SELECT id, name, sku FROM aura_product_variants WHERE id = ? AND product_id = ? LIMIT 1 FOR UPDATE', [optId, pId]);
+          const [vRows] = await conn.query('SELECT id, name, sku FROM aura_product_variants WHERE id = ? AND product_id = ? LIMIT 1', [optId, pId]);
           if (!vRows.length) throw new Error(`Variant #${optId} not found for product "${prod.name}".`);
           variantName = vRows[0].name;
           variantSku = vRows[0].sku || `${prod.code}-${variantName}`;
-
-          if (isSub) {
-            const [whv] = await conn.query('SELECT quantity FROM aura_warehouses_products_variants WHERE option_id = ? AND warehouse_id = ? LIMIT 1 FOR UPDATE', [optId, targetWhId]);
-            const currentVarQty = parseFloat(whv[0]?.quantity) || 0;
-            if (currentVarQty < baseQty) {
-              throw new Error(`Insufficient stock for variant "${variantName}". Current QOH in ${warehouse.name} is ${currentVarQty}, cannot subtract ${baseQty}.`);
-            }
-          }
-
-          await conn.query(`
-            INSERT INTO aura_warehouses_products_variants (option_id, product_id, warehouse_id, quantity)
-            VALUES (?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE quantity = GREATEST(0, quantity + VALUES(quantity))
-          `, [optId, pId, targetWhId, delta]);
-
-          await conn.query('UPDATE aura_product_variants SET quantity = GREATEST(0, quantity + ?) WHERE id = ?', [delta, optId]);
         }
 
-        if (isSub) {
-          const [whp] = await conn.query('SELECT quantity FROM aura_warehouses_products WHERE product_id = ? AND warehouse_id = ? LIMIT 1 FOR UPDATE', [pId, targetWhId]);
-          const currentProdQty = parseFloat(whp[0]?.quantity) || 0;
-          if (currentProdQty < baseQty) {
-            throw new Error(`Insufficient stock for "${prod.name}". Current QOH in ${warehouse.name} is ${currentProdQty}, cannot subtract ${baseQty}.`);
-          }
-        }
+        const batchNo = StockLedger.normalizeStr(item.batch_no, 100);
+        const rackId = StockLedger.normalizePositiveInt(item.rack_id);
+        const expiryDate = StockLedger.normalizeDateOnly(item.expiry);
+        const serialNo = StockLedger.normalizeStr(item.serial_no, 100);
 
-        await conn.query(`
-          INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost)
-          VALUES (?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE quantity = GREATEST(0, quantity + VALUES(quantity))
-        `, [pId, targetWhId, delta, unitCost]);
-
-        await conn.query('UPDATE aura_products SET quantity = GREATEST(0, quantity + ?) WHERE id = ?', [delta, pId]);
-
-        await conn.query(`
+        const [adjItemRes] = await conn.query(`
           INSERT INTO aura_adjustment_items (
             adjustment_id, product_id, option_id, product_unit_id, product_unit_code,
             quantity, unit_quantity, warehouse_id,
-            serial_no, type, expiry, real_unit_cost, description
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            serial_no, type, expiry, batch_no, rack_id, real_unit_cost, description
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `, [
           adjId,
           pId,
@@ -727,40 +646,40 @@ class QuantityAdjustmentsModel {
           baseQty,
           unitQty,
           targetWhId,
-          item.serial_no || null,
+          serialNo,
           type,
-          item.expiry || null,
+          expiryDate,
+          batchNo,
+          rackId,
           unitCost,
           item.description || null
         ]);
 
-        await conn.query(`
-          INSERT INTO aura_stock_movement (
-            date, reference_no, transaction, transaction_id, warehouse_id, product_id,
-            product_type, product_code, product_name, real_unit_cost, quantity, unit_quantity,
-            option_id, user_id, serial_no, expiry, actual_date
-          ) VALUES (
-            ?, ?, 'QuantityAdjustment', ?, ?, ?,
-            'standard', ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?
-          )
-        `, [
-          adjDate,
-          refNo,
-          adjId,
-          targetWhId,
-          pId,
-          variantSku,
-          variantName ? `${prod.name} (${variantName})` : prod.name,
-          unitCost,
-          delta,
-          unitQty,
-          optId || null,
-          user_id || 1,
-          item.serial_no || null,
-          item.expiry || null,
-          adjDate
-        ]);
+        await StockLedger.postStockDelta(conn, {
+          date: adjDate,
+          reference_no: refNo,
+          transaction: StockLedger.TX.ADJUSTMENT,
+          transaction_id: adjId,
+          transaction_item_id: adjItemRes.insertId,
+          warehouse_id: targetWhId,
+          biller_id: biller_id || null,
+          product_id: pId,
+          product_code: variantSku,
+          product_name: variantName ? `${prod.name} (${variantName})` : prod.name,
+          base_unit_cost: unitCost,
+          signed_quantity: delta,
+          base_quantity: Math.abs(baseQty),
+          unit_quantity: unitQty,
+          unit_id: unitId || null,
+          unit_code: unitCode,
+          option_id: optId || null,
+          rack_id: rackId,
+          rack_code: item.rack_code || item.rack || null,
+          batch_no: batchNo,
+          serial_no: serialNo,
+          expiry: expiryDate,
+          user_id: user_id || 1,
+        });
       }
 
       await conn.commit();
@@ -787,25 +706,8 @@ class QuantityAdjustmentsModel {
       if (!existingRows.length) throw new Error(`Adjustment #${adjId} not found.`);
       const adj = existingRows[0];
 
-      const [items] = await conn.query('SELECT * FROM aura_adjustment_items WHERE adjustment_id = ?', [adjId]);
-
-      // Reverse each item's effect
-      for (const item of items) {
-        const pId = item.product_id;
-        const optId = item.option_id;
-        const qty = parseFloat(item.quantity);
-        const revDelta = (item.type === 'addition') ? -qty : qty;
-
-        if (optId) {
-          await conn.query('UPDATE aura_warehouses_products_variants SET quantity = GREATEST(0, quantity + ?) WHERE option_id = ? AND warehouse_id = ?', [revDelta, optId, adj.warehouse_id]);
-          await conn.query('UPDATE aura_product_variants SET quantity = GREATEST(0, quantity + ?) WHERE id = ?', [revDelta, optId]);
-        }
-        await conn.query('UPDATE aura_warehouses_products SET quantity = GREATEST(0, quantity + ?) WHERE product_id = ? AND warehouse_id = ?', [revDelta, pId, adj.warehouse_id]);
-        await conn.query('UPDATE aura_products SET quantity = GREATEST(0, quantity + ?) WHERE id = ?', [revDelta, pId]);
-      }
-
-      // Delete stock movement records
-      await conn.query('DELETE FROM aura_stock_movement WHERE transaction = "QuantityAdjustment" AND transaction_id = ?', [adjId]);
+      // Delete stock movement records (trigger deleteStock cleanly restores all 6 balance tables!)
+      await StockLedger.deleteTransactionMovements(conn, [StockLedger.TX.ADJUSTMENT, 'adjustment_add', 'adjustment_sub'], adjId);
 
       // Delete items
       await conn.query('DELETE FROM aura_adjustment_items WHERE adjustment_id = ?', [adjId]);

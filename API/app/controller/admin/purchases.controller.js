@@ -17,6 +17,7 @@ exports.getPurchases = async (req, res) => {
       status,
       payment_status,
       supplier_id,
+      biller_id,
       warehouse_id,
       start_date,
       end_date,
@@ -26,11 +27,14 @@ exports.getPurchases = async (req, res) => {
       limit = 50
     } = req.query;
 
+    const scopedIds = req.storeScope?.effectiveBillerIds ?? null;
     const result = await PurchasesModel.getPurchases({
       search,
       status,
       payment_status,
       supplier_id,
+      biller_id: scopedIds ? null : biller_id,
+      biller_ids: scopedIds,
       warehouse_id,
       start_date,
       end_date,
@@ -107,6 +111,10 @@ exports.createPurchase = async (req, res) => {
       });
     }
 
+    if (!purchaseData.biller_id && req.storeScope?.activeBillerId) {
+      purchaseData.biller_id = req.storeScope.activeBillerId;
+    }
+
     const newPurchase = await PurchasesModel.createPurchase(purchaseData, items, req.user || {});
 
     res.status(201).json({
@@ -136,13 +144,16 @@ exports.updatePurchase = async (req, res) => {
       data: updatedPurchase
     });
   } catch (err) {
+    if (err.statusCode === 400) {
+      return res.status(400).json({ status: false, message: err.message });
+    }
     logError('purchases.controller.updatePurchase', err, res);
   }
 };
 
 /**
  * PUT /api/admin/purchases/:id/status
- * Transition purchase workflow status (draft -> pending -> ordered -> cancelled)
+ * Transition purchase workflow status (draft -> pending -> ordered -> received -> cancelled)
  */
 exports.updateStatus = async (req, res) => {
   try {
@@ -164,6 +175,9 @@ exports.updateStatus = async (req, res) => {
       data: updated
     });
   } catch (err) {
+    if (err.statusCode === 400) {
+      return res.status(400).json({ status: false, message: err.message });
+    }
     logError('purchases.controller.updateStatus', err, res);
   }
 };
@@ -175,7 +189,8 @@ exports.updateStatus = async (req, res) => {
 exports.receiveGoods = async (req, res) => {
   try {
     const { id } = req.params;
-    const { items = [] } = req.body;
+    const body = req.body || {};
+    const items = Array.isArray(body) ? body : (body.items || []);
 
     if (!items || items.length === 0) {
       return res.status(400).json({
@@ -184,11 +199,11 @@ exports.receiveGoods = async (req, res) => {
       });
     }
 
-    const updated = await PurchasesModel.receiveGoods(id, items, req.user || {});
+    const updated = await PurchasesModel.receiveGoods(id, body, req.user || {});
 
     res.json({
       status: true,
-      message: 'Goods receipt processed and warehouse stock updated successfully',
+      message: 'Goods received via Stock Received voucher and stock movements synchronized successfully.',
       data: updated
     });
   } catch (err) {

@@ -49,8 +49,11 @@ import axios from 'axios';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { formatCurrency } from '../../utils/uiTheme';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -63,6 +66,7 @@ export default function BpasConsignmentsWorkspace({ embedded = false }) {
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
+  const consignmentSelection = useTableBulkSelection({ dataSource: records, rowKey: 'id' });
   const [summary, setSummary] = useState({
     total_count: 0,
     total_dispatched_qty: 0,
@@ -660,10 +664,28 @@ export default function BpasConsignmentsWorkspace({ embedded = false }) {
         bodyStyle={{ padding: 0 }}
         style={{ background: adminTheme.surface, borderRadius: 8, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}
       >
+        <div style={{ padding: consignmentSelection.selectedCount > 0 || records.length > 0 ? '12px 16px 0' : 0 }}>
+          <ListBulkActionsBar
+            selectedCount={consignmentSelection.selectedCount}
+            totalCount={pagination.total || records.length}
+            itemLabel="consignments"
+            onExportSelected={() => consignmentSelection.exportSelected({ columns, fileName: 'aura_consignments' })}
+            onBulkDelete={() =>
+              consignmentSelection.runBulkDelete(
+                (id) => axios.delete(`/api/admin/consignments/${id}`),
+                { onRefresh: () => fetchRecords(pagination.page), entityLabel: 'consignment' }
+              )
+            }
+            bulkDeleting={consignmentSelection.bulkDeleting}
+            onClear={consignmentSelection.clearSelection}
+          />
+        </div>
         <Table
           columns={columns}
           dataSource={records}
           rowKey="id"
+          rowSelection={consignmentSelection.rowSelection}
+          onRow={buildDetailRowProps((record) => handleOpenDetail(record))}
           loading={loading}
           pagination={{
             current: pagination.page,
@@ -725,7 +747,7 @@ export default function BpasConsignmentsWorkspace({ embedded = false }) {
         ) : selectedRecord ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             {/* Header info */}
-            <div style={{ border: `1px solid ${adminTheme.border}`, borderRadius: 8, padding: 16, background: '#f8fafc' }}>
+            <div style={{ border: `1px solid ${adminTheme.border}`, borderRadius: 8, padding: 16, background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f8fafc' }}>
               <Row gutter={[16, 12]}>
                 <Col span={8}>
                   <Text type="secondary" style={{ fontSize: 12 }}>Reference Number:</Text>
@@ -857,7 +879,7 @@ export default function BpasConsignmentsWorkspace({ embedded = false }) {
             )}
 
             {selectedRecord.note && (
-              <div style={{ background: '#f1f5f9', padding: '10px 14px', borderRadius: 6 }}>
+              <div style={{ background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f1f5f9', border: `1px solid ${adminTheme.border}`, padding: '10px 14px', borderRadius: 6 }}>
                 <Text type="secondary" style={{ fontSize: 12 }}>Notes / Terms:</Text>
                 <div>{selectedRecord.note}</div>
               </div>

@@ -1095,11 +1095,13 @@ const SaleDetailPage = () => {
         <div
           id="pos-thermal-receipt-container"
           style={{
-            background: '#ffffff',
+            background: isDark ? '#1e293b' : '#ffffff',
             padding: '16px',
+            borderRadius: 8,
+            border: `1px solid ${adminTheme.border}`,
             fontFamily: 'monospace, Courier New, sans-serif',
             fontSize: '12px',
-            color: '#111827',
+            color: isDark ? '#f8fafc' : '#111827',
             lineHeight: 1.4
           }}
         >

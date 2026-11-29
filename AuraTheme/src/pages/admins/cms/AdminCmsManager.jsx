@@ -17,6 +17,9 @@ import AdminFrontEndController from '../AdminFrontEndController';
 import AdminQrCodeGenerator from '../../../components/admins/AdminQrCodeGenerator';
 import { useAdminTheme } from '../../../hooks/useAdminTheme';
 import TableActionDropdown from '../../../components/common/TableActionDropdown';
+import AuraAssetUploader from '../../../components/common/AuraAssetUploader';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text, Paragraph } = Typography;
 const { TextArea } = Input;
@@ -56,6 +59,40 @@ export default function AdminCmsManager() {
   const [partners, setPartners] = useState([]);
   const [inquiries, setInquiries] = useState([]);
   const [subscribers, setSubscribers] = useState([]);
+
+  const CMS_DELETE_SEGMENTS = {
+    menu: 'menus',
+    hero: 'hero',
+    page: 'pages',
+    post: 'posts',
+    team: 'team',
+    testimonial: 'testimonials',
+    faq: 'faqs',
+    partner: 'partners',
+    inquiry: 'inquiries',
+    subscriber: 'subscribers',
+  };
+
+  const deleteCmsByType = async (type, id) => {
+    const seg = CMS_DELETE_SEGMENTS[type];
+    const res = await fetch(`/api/cms/${seg}/${id}`, { method: 'DELETE' });
+    const json = await res.json();
+    if (!json?.status) {
+      throw new Error(json?.message || `Failed to delete ${type} #${id}`);
+    }
+    return json;
+  };
+
+  const menuSelection = useTableBulkSelection({ dataSource: menus, rowKey: 'id' });
+  const heroSelection = useTableBulkSelection({ dataSource: heroSlides, rowKey: 'id' });
+  const pageSelection = useTableBulkSelection({ dataSource: pages, rowKey: 'id' });
+  const postSelection = useTableBulkSelection({ dataSource: posts, rowKey: 'id' });
+  const teamSelection = useTableBulkSelection({ dataSource: team, rowKey: 'id' });
+  const testimonialSelection = useTableBulkSelection({ dataSource: testimonials, rowKey: 'id' });
+  const faqSelection = useTableBulkSelection({ dataSource: faqs, rowKey: 'id' });
+  const partnerSelection = useTableBulkSelection({ dataSource: partners, rowKey: 'id' });
+  const inquirySelection = useTableBulkSelection({ dataSource: inquiries, rowKey: 'id' });
+  const subscriberSelection = useTableBulkSelection({ dataSource: subscribers, rowKey: 'id' });
   const [media, setMedia] = useState([]);
   const [dbStatus, setDbStatus] = useState(null);
 
@@ -187,7 +224,13 @@ export default function AdminCmsManager() {
         message.error(json.message || 'Error saving item');
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       console.error(err);
+      message.error('បរាជ័យក្នុងការរក្សាទុក');
     }
   };
 
@@ -298,13 +341,13 @@ export default function AdminCmsManager() {
 
         <Row gutter={24}>
           <Col xs={24} md={12}>
-            <Form.Item label="Header Logo Image URL" name="logo_url" rules={[{ required: true }]}>
-              <Input placeholder="https://..." />
+            <Form.Item label="Header Logo (assets/logos)" name="logo_url" rules={[{ required: true }]}>
+              <AuraAssetUploader section="logo" folder="logos" previewHeight={105} />
             </Form.Item>
           </Col>
           <Col xs={24} md={12}>
-            <Form.Item label="Favicon Icon URL" name="favicon_url">
-              <Input placeholder="/aura.ico" />
+            <Form.Item label="Favicon Icon (assets/logos)" name="favicon_url">
+              <AuraAssetUploader section="logo" folder="logos" previewHeight={105} />
             </Form.Item>
           </Col>
         </Row>
@@ -489,7 +532,18 @@ export default function AdminCmsManager() {
           </Button>
         }
       >
-        <Table dataSource={menus} columns={columns} rowKey="id" pagination={false} />
+        <>
+  <ListBulkActionsBar
+    selectedCount={menuSelection.selectedCount}
+    totalCount={menus.length}
+    itemLabel="menus"
+    onExportSelected={() => menuSelection.exportSelected({ columns, fileName: 'cms_menus', fallbackRows: menus })}
+    onBulkDelete={() => menuSelection.runBulkDelete((id) => deleteCmsByType('menu', id), { onRefresh: fetchAllCmsData, entityLabel: 'menu' })}
+    bulkDeleting={menuSelection.bulkDeleting}
+    onClear={menuSelection.clearSelection}
+  />
+  <Table dataSource={menus} columns={columns} rowKey="id" rowSelection={menuSelection.rowSelection} pagination={false} />
+</>
       </Card>
     );
   };
@@ -541,7 +595,18 @@ export default function AdminCmsManager() {
           </Button>
         }
       >
-        <Table dataSource={heroSlides} columns={columns} rowKey="id" pagination={false} />
+        <>
+  <ListBulkActionsBar
+    selectedCount={heroSelection.selectedCount}
+    totalCount={heroSlides.length}
+    itemLabel="hero slides"
+    onExportSelected={() => heroSelection.exportSelected({ columns, fileName: 'cms_hero_slides', fallbackRows: heroSlides })}
+    onBulkDelete={() => heroSelection.runBulkDelete((id) => deleteCmsByType('hero', id), { onRefresh: fetchAllCmsData, entityLabel: 'hero slide' })}
+    bulkDeleting={heroSelection.bulkDeleting}
+    onClear={heroSelection.clearSelection}
+  />
+  <Table dataSource={heroSlides} columns={columns} rowKey="id" rowSelection={heroSelection.rowSelection} pagination={false} />
+</>
       </Card>
     );
   };
@@ -572,7 +637,18 @@ export default function AdminCmsManager() {
           </Button>
         }
       >
-        <Table dataSource={pages} columns={columns} rowKey="id" />
+        <>
+  <ListBulkActionsBar
+    selectedCount={pageSelection.selectedCount}
+    totalCount={pages.length}
+    itemLabel="pages"
+    onExportSelected={() => pageSelection.exportSelected({ columns, fileName: 'cms_pages', fallbackRows: pages })}
+    onBulkDelete={() => pageSelection.runBulkDelete((id) => deleteCmsByType('page', id), { onRefresh: fetchAllCmsData, entityLabel: 'page' })}
+    bulkDeleting={pageSelection.bulkDeleting}
+    onClear={pageSelection.clearSelection}
+  />
+  <Table dataSource={pages} columns={columns} rowKey="id" rowSelection={pageSelection.rowSelection} />
+</>
       </Card>
     );
   };
@@ -613,7 +689,18 @@ export default function AdminCmsManager() {
           </Button>
         }
       >
-        <Table dataSource={posts} columns={columns} rowKey="id" />
+        <>
+  <ListBulkActionsBar
+    selectedCount={postSelection.selectedCount}
+    totalCount={posts.length}
+    itemLabel="posts"
+    onExportSelected={() => postSelection.exportSelected({ columns, fileName: 'cms_posts', fallbackRows: posts })}
+    onBulkDelete={() => postSelection.runBulkDelete((id) => deleteCmsByType('post', id), { onRefresh: fetchAllCmsData, entityLabel: 'post' })}
+    bulkDeleting={postSelection.bulkDeleting}
+    onClear={postSelection.clearSelection}
+  />
+  <Table dataSource={posts} columns={columns} rowKey="id" rowSelection={postSelection.rowSelection} />
+</>
       </Card>
     );
   };
@@ -653,7 +740,18 @@ export default function AdminCmsManager() {
           </Button>
         }
       >
-        <Table dataSource={team} columns={columns} rowKey="id" />
+        <>
+  <ListBulkActionsBar
+    selectedCount={teamSelection.selectedCount}
+    totalCount={team.length}
+    itemLabel="team members"
+    onExportSelected={() => teamSelection.exportSelected({ columns, fileName: 'cms_team', fallbackRows: team })}
+    onBulkDelete={() => teamSelection.runBulkDelete((id) => deleteCmsByType('team', id), { onRefresh: fetchAllCmsData, entityLabel: 'team member' })}
+    bulkDeleting={teamSelection.bulkDeleting}
+    onClear={teamSelection.clearSelection}
+  />
+  <Table dataSource={team} columns={columns} rowKey="id" rowSelection={teamSelection.rowSelection} />
+</>
       </Card>
     );
   };
@@ -690,7 +788,18 @@ export default function AdminCmsManager() {
           </Button>
         }
       >
-        <Table dataSource={testimonials} columns={columns} rowKey="id" />
+        <>
+  <ListBulkActionsBar
+    selectedCount={testimonialSelection.selectedCount}
+    totalCount={testimonials.length}
+    itemLabel="testimonials"
+    onExportSelected={() => testimonialSelection.exportSelected({ columns, fileName: 'cms_testimonials', fallbackRows: testimonials })}
+    onBulkDelete={() => testimonialSelection.runBulkDelete((id) => deleteCmsByType('testimonial', id), { onRefresh: fetchAllCmsData, entityLabel: 'testimonial' })}
+    bulkDeleting={testimonialSelection.bulkDeleting}
+    onClear={testimonialSelection.clearSelection}
+  />
+  <Table dataSource={testimonials} columns={columns} rowKey="id" rowSelection={testimonialSelection.rowSelection} />
+</>
       </Card>
     );
   };
@@ -722,7 +831,18 @@ export default function AdminCmsManager() {
           </Button>
         }
       >
-        <Table dataSource={faqs} columns={columns} rowKey="id" />
+        <>
+  <ListBulkActionsBar
+    selectedCount={faqSelection.selectedCount}
+    totalCount={faqs.length}
+    itemLabel="FAQs"
+    onExportSelected={() => faqSelection.exportSelected({ columns, fileName: 'cms_faqs', fallbackRows: faqs })}
+    onBulkDelete={() => faqSelection.runBulkDelete((id) => deleteCmsByType('faq', id), { onRefresh: fetchAllCmsData, entityLabel: 'FAQ' })}
+    bulkDeleting={faqSelection.bulkDeleting}
+    onClear={faqSelection.clearSelection}
+  />
+  <Table dataSource={faqs} columns={columns} rowKey="id" rowSelection={faqSelection.rowSelection} />
+</>
       </Card>
     );
   };
@@ -759,7 +879,18 @@ export default function AdminCmsManager() {
           </Button>
         }
       >
-        <Table dataSource={partners} columns={columns} rowKey="id" />
+        <>
+  <ListBulkActionsBar
+    selectedCount={partnerSelection.selectedCount}
+    totalCount={partners.length}
+    itemLabel="partners"
+    onExportSelected={() => partnerSelection.exportSelected({ columns, fileName: 'cms_partners', fallbackRows: partners })}
+    onBulkDelete={() => partnerSelection.runBulkDelete((id) => deleteCmsByType('partner', id), { onRefresh: fetchAllCmsData, entityLabel: 'partner' })}
+    bulkDeleting={partnerSelection.bulkDeleting}
+    onClear={partnerSelection.clearSelection}
+  />
+  <Table dataSource={partners} columns={columns} rowKey="id" rowSelection={partnerSelection.rowSelection} />
+</>
       </Card>
     );
   };
@@ -849,7 +980,18 @@ export default function AdminCmsManager() {
           </Button>
         }
       >
-        <Table dataSource={inquiries} columns={columns} rowKey="id" />
+        <>
+  <ListBulkActionsBar
+    selectedCount={inquirySelection.selectedCount}
+    totalCount={inquiries.length}
+    itemLabel="inquiries"
+    onExportSelected={() => inquirySelection.exportSelected({ columns, fileName: 'contact_inquiries', fallbackRows: inquiries })}
+    onBulkDelete={() => inquirySelection.runBulkDelete((id) => deleteCmsByType('inquiry', id), { onRefresh: fetchAllCmsData, entityLabel: 'inquiry' })}
+    bulkDeleting={inquirySelection.bulkDeleting}
+    onClear={inquirySelection.clearSelection}
+  />
+  <Table dataSource={inquiries} columns={columns} rowKey="id" rowSelection={inquirySelection.rowSelection} />
+</>
       </Card>
     );
   };
@@ -906,7 +1048,18 @@ export default function AdminCmsManager() {
           </Button>
         }
       >
-        <Table dataSource={subscribers} columns={columns} rowKey="id" />
+        <>
+  <ListBulkActionsBar
+    selectedCount={subscriberSelection.selectedCount}
+    totalCount={subscribers.length}
+    itemLabel="subscribers"
+    onExportSelected={() => subscriberSelection.exportSelected({ columns, fileName: 'newsletter_subscribers', fallbackRows: subscribers })}
+    onBulkDelete={() => subscriberSelection.runBulkDelete((id) => deleteCmsByType('subscriber', id), { onRefresh: fetchAllCmsData, entityLabel: 'subscriber' })}
+    bulkDeleting={subscriberSelection.bulkDeleting}
+    onClear={subscriberSelection.clearSelection}
+  />
+  <Table dataSource={subscribers} columns={columns} rowKey="id" rowSelection={subscriberSelection.rowSelection} />
+</>
       </Card>
     );
   };
@@ -1098,8 +1251,8 @@ export default function AdminCmsManager() {
               <Form.Item label="Subtitle (Khmer)" name="subtitle_km">
                 <TextArea rows={2} placeholder="ការពិពណ៌នា..." />
               </Form.Item>
-              <Form.Item label="Background Image URL" name="image_url" rules={[{ required: true }]}>
-                <Input placeholder="https://... or /assets/uploads/banner.jpg" />
+              <Form.Item label="Background Image (assets/banners)" name="image_url" rules={[{ required: true }]}>
+                <AuraAssetUploader section="banner" folder="banners" compact previewHeight={100} />
               </Form.Item>
               <Row gutter={16}>
                 <Col span={12}>
@@ -1165,8 +1318,8 @@ export default function AdminCmsManager() {
               <Form.Item label="URL Slug" name="slug" rules={[{ required: true }]}>
                 <Input placeholder="e.g. art-of-pour-over" />
               </Form.Item>
-              <Form.Item label="Cover Image URL" name="cover_image">
-                <Input placeholder="https://..." />
+              <Form.Item label="Cover Image (assets/banners)" name="cover_image">
+                <AuraAssetUploader section="banner" folder="banners" compact previewHeight={100} />
               </Form.Item>
               <Form.Item label="Excerpt (EN)" name="excerpt_en">
                 <TextArea rows={2} placeholder="Brief summary..." />
@@ -1203,8 +1356,8 @@ export default function AdminCmsManager() {
               <Form.Item label="Position (Khmer)" name="position_km">
                 <Input placeholder="ឧទាហរណ៍៖ ប្រធានអ្នកឆុងកាហ្វេ" />
               </Form.Item>
-              <Form.Item label="Photo URL" name="photo_url" rules={[{ required: true }]}>
-                <Input placeholder="https://..." />
+              <Form.Item label="Member Photo (assets/avatars)" name="photo_url" rules={[{ required: true }]}>
+                <AuraAssetUploader section="avatar" folder="avatars" compact previewHeight={95} />
               </Form.Item>
               <Form.Item label="Bio / Description" name="bio_en">
                 <TextArea rows={2} />
@@ -1263,8 +1416,8 @@ export default function AdminCmsManager() {
               <Form.Item label="Partner / Brand Name" name="name" rules={[{ required: true }]}>
                 <Input placeholder="e.g. ABA Bank" />
               </Form.Item>
-              <Form.Item label="Logo Image URL" name="logo_url" rules={[{ required: true }]}>
-                <Input placeholder="https://..." />
+              <Form.Item label="Partner Logo (assets/logos)" name="logo_url" rules={[{ required: true }]}>
+                <AuraAssetUploader section="logo" folder="logos" compact previewHeight={95} />
               </Form.Item>
               <Form.Item label="Website Link" name="website_url">
                 <Input placeholder="https://..." />
@@ -1277,8 +1430,8 @@ export default function AdminCmsManager() {
               <Form.Item label="Asset File Name" name="file_name" rules={[{ required: true }]}>
                 <Input placeholder="e.g. cold-brew-banner.jpg" />
               </Form.Item>
-              <Form.Item label="Image File URL" name="file_path" rules={[{ required: true }]}>
-                <Input placeholder="https://... or /assets/uploads/image.png" />
+              <Form.Item label="Asset File (Browse from Computer — assets)" name="file_path" rules={[{ required: true }]}>
+                <AuraAssetUploader section="product" folder="products" compact previewHeight={100} />
               </Form.Item>
               <Form.Item label="Alt Text / Caption" name="alt_text">
                 <Input placeholder="e.g. Fresh iced cold brew" />
@@ -1307,8 +1460,11 @@ export default function AdminCmsManager() {
           <Button icon={<ReloadOutlined />} onClick={fetchAllCmsData} loading={loading}>
             Refresh
           </Button>
-          <Button href="/shop/sbc-store" target="_blank" icon={<MobileOutlined style={{ color: '#0284c7' }} />}>
-            Open E-Menu
+          <Button href="/menu" target="_blank" icon={<MobileOutlined style={{ color: '#0284c7' }} />}>
+            Open Web eMenu
+          </Button>
+          <Button href="/tma/sbc-store" target="_blank" icon={<MobileOutlined style={{ color: '#0088cc' }} />}>
+            Telegram Mini App
           </Button>
           <Button type="primary" href="/" target="_blank" icon={<EyeOutlined />} style={{ background: adminTheme.primary, borderColor: adminTheme.primary }}>
             View Public Website

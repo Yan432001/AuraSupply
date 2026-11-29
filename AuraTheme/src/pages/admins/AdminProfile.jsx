@@ -53,6 +53,8 @@ import { useLanguage, useTranslation, SUPPORTED_LANGUAGES } from '../../contexts
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { WALLPAPER_PRESETS } from '../../utils/uiTheme';
 import PasswordComplexityIndicator, { passwordComplexityRule } from '../../components/common/PasswordComplexityIndicator';
+import AuraAssetUploader from '../../components/common/AuraAssetUploader';
+import SessionManagementPanel from '../../components/common/SessionManagementPanel';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -525,8 +527,8 @@ export default function AdminProfile() {
                     </Col>
                   </Row>
 
-                  <Form.Item label={t('avatar_image_url', 'Avatar Image URL')} name="avatar" extra={t('avatar_help', 'Provide an image URL or leave empty for default avatar')}>
-                    <Input placeholder="https://example.com/avatar.png" prefix={<UserOutlined />} />
+                  <Form.Item label={t('avatar_image', 'Avatar Photo (assets/avatars)')} name="avatar">
+                    <AuraAssetUploader section="avatar" folder="avatars" previewHeight={110} />
                   </Form.Item>
 
                   <Form.Item style={{ marginBottom: 0 }}>
@@ -542,72 +544,76 @@ export default function AdminProfile() {
             key: 'security',
             label: (
               <span>
-                <KeyOutlined /> {t('change_password', 'Change Password')}
+                <KeyOutlined /> {t('security_and_sessions', 'Security & Sessions')}
               </span>
             ),
             children: (
-              <Card
-                title={<strong>{t('security_password_update', 'Security & Password Update')}</strong>}
-                style={{ borderRadius: 12, maxWidth: 600, background: adminTheme.cardBg }}
-              >
-                <Alert
-                  type="info"
-                  showIcon
-                  message={t('secure_bcrypt_upgrade', 'Secure Bcrypt Password Upgrade')}
-                  description={t('secure_bcrypt_desc', 'When you change your password, it will be automatically hashed with high-security Bcrypt with salt rounds.')}
-                  style={{ marginBottom: 20, borderRadius: 8 }}
-                />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+                <Card
+                  title={<strong>{t('security_password_update', 'Security & Password Update')}</strong>}
+                  style={{ borderRadius: 12, maxWidth: 680, background: adminTheme.cardBg }}
+                >
+                  <Alert
+                    type="info"
+                    showIcon
+                    message={t('secure_bcrypt_upgrade', 'Secure Bcrypt Password Upgrade')}
+                    description={t('secure_bcrypt_desc', 'When you change your password, it will be automatically hashed with high-security Bcrypt with salt rounds.')}
+                    style={{ marginBottom: 20, borderRadius: 8 }}
+                  />
 
-                <Form form={passwordForm} layout="vertical" onFinish={handleChangePassword}>
-                  <Form.Item
-                    label={t('current_password', 'Current Password')}
-                    name="current_password"
-                    rules={[{ required: true, message: t('enter_current_password', 'Please enter your current password') }]}
-                  >
-                    <Input.Password prefix={<LockOutlined />} placeholder={t('enter_current_password', 'Enter current password')} />
-                  </Form.Item>
+                  <Form form={passwordForm} layout="vertical" onFinish={handleChangePassword}>
+                    <Form.Item
+                      label={t('current_password', 'Current Password')}
+                      name="current_password"
+                      rules={[{ required: true, message: t('enter_current_password', 'Please enter your current password') }]}
+                    >
+                      <Input.Password prefix={<LockOutlined />} placeholder={t('enter_current_password', 'Enter current password')} />
+                    </Form.Item>
 
-                  <Form.Item
-                    label={t('new_password', 'New Password')}
-                    name="new_password"
-                    rules={[
-                      { required: true, message: t('enter_new_password', 'Please enter a new password') },
-                      passwordComplexityRule(t),
-                    ]}
-                  >
-                    <Input.Password prefix={<KeyOutlined />} placeholder={t('enter_new_password_placeholder', 'Enter new password (min. 8 characters)')} />
-                  </Form.Item>
+                    <Form.Item
+                      label={t('new_password', 'New Password')}
+                      name="new_password"
+                      rules={[
+                        { required: true, message: t('enter_new_password', 'Please enter a new password') },
+                        passwordComplexityRule(t),
+                      ]}
+                    >
+                      <Input.Password prefix={<KeyOutlined />} placeholder={t('enter_new_password_placeholder', 'Enter new password (min. 8 characters)')} />
+                    </Form.Item>
 
-                  <div style={{ marginBottom: 18 }}>
-                    <PasswordComplexityIndicator password={newPasswordAdmin} t={t} />
-                  </div>
+                    <div style={{ marginBottom: 18 }}>
+                      <PasswordComplexityIndicator password={newPasswordAdmin} t={t} />
+                    </div>
 
-                  <Form.Item
-                    label={t('confirm_new_password', 'Confirm New Password')}
-                    name="confirm_password"
-                    dependencies={['new_password']}
-                    rules={[
-                      { required: true, message: t('confirm_password_required', 'Please confirm your new password') },
-                      ({ getFieldValue }) => ({
-                        validator(_, value) {
-                          if (!value || getFieldValue('new_password') === value) {
-                            return Promise.resolve();
-                          }
-                          return Promise.reject(new Error(t('passwords_do_not_match', 'The two passwords do not match!')));
-                        },
-                      }),
-                    ]}
-                  >
-                    <Input.Password prefix={<LockOutlined />} placeholder={t('confirm_new_password', 'Confirm new password')} />
-                  </Form.Item>
+                    <Form.Item
+                      label={t('confirm_new_password', 'Confirm New Password')}
+                      name="confirm_password"
+                      dependencies={['new_password']}
+                      rules={[
+                        { required: true, message: t('confirm_password_required', 'Please confirm your new password') },
+                        ({ getFieldValue }) => ({
+                          validator(_, value) {
+                            if (!value || getFieldValue('new_password') === value) {
+                              return Promise.resolve();
+                            }
+                            return Promise.reject(new Error(t('passwords_do_not_match', 'The two passwords do not match!')));
+                          },
+                        }),
+                      ]}
+                    >
+                      <Input.Password prefix={<LockOutlined />} placeholder={t('confirm_new_password', 'Confirm new password')} />
+                    </Form.Item>
 
-                  <Form.Item style={{ marginBottom: 0 }}>
-                    <Button type="primary" danger htmlType="submit" icon={<KeyOutlined />} loading={updatingPassword}>
-                      {t('update_password', 'Update Password')}
-                    </Button>
-                  </Form.Item>
-                </Form>
-              </Card>
+                    <Form.Item style={{ marginBottom: 0 }}>
+                      <Button type="primary" danger htmlType="submit" icon={<KeyOutlined />} loading={updatingPassword}>
+                        {t('update_password', 'Update Password')}
+                      </Button>
+                    </Form.Item>
+                  </Form>
+                </Card>
+
+                <SessionManagementPanel showPolicyEditor={false} />
+              </div>
             ),
           },
           {
@@ -985,7 +991,7 @@ export default function AdminProfile() {
                   </Row>
                 </div>
 
-                {/* 4. Custom Wallpaper Image URL */}
+                {/* 4. Custom Wallpaper Image from Computer (assets/banners) */}
                 <div
                   style={{
                     padding: '14px 16px',
@@ -996,37 +1002,24 @@ export default function AdminProfile() {
                   }}
                 >
                   <Text strong style={{ fontSize: 12, color: adminTheme.text, display: 'block', marginBottom: 6 }}>
-                    {t('custom_wallpaper_url', 'Custom Wallpaper Image URL (Optional)')}
+                    {t('custom_wallpaper_url', 'Custom Wallpaper Background (Browse from Computer — assets/banners)')}
                   </Text>
-                  <Space orientation="horizontal" style={{ width: '100%', display: 'flex' }}>
-                    <Input
-                      placeholder="https://images.unsplash.com/photo-... or local path"
-                      value={customWallpaperInput}
-                      onChange={(e) => setCustomWallpaperInput(e.target.value)}
-                      allowClear
-                      style={{ flex: 1, minWidth: 260 }}
-                    />
-                    <Button
-                      type="primary"
-                      onClick={() => {
-                        updateTransparentSystem({ customWallpaperUrl: customWallpaperInput, enabled: true });
+                  <AuraAssetUploader
+                    section="wallpaper"
+                    folder="banners"
+                    previewHeight={100}
+                    value={customWallpaperInput}
+                    onChange={(uploadedUrl) => {
+                      setCustomWallpaperInput(uploadedUrl || '');
+                      updateTransparentSystem({
+                        customWallpaperUrl: uploadedUrl || '',
+                        enabled: Boolean(uploadedUrl)
+                      });
+                      if (uploadedUrl) {
                         message.success(t('custom_wallpaper_applied', 'Custom wallpaper applied!'));
-                      }}
-                    >
-                      {t('apply', 'Apply')}
-                    </Button>
-                    {transparentSystem.customWallpaperUrl && (
-                      <Button
-                        onClick={() => {
-                          setCustomWallpaperInput('');
-                          updateTransparentSystem({ customWallpaperUrl: '' });
-                          message.info(t('custom_wallpaper_cleared', 'Custom wallpaper cleared'));
-                        }}
-                      >
-                        {t('clear', 'Clear')}
-                      </Button>
-                    )}
-                  </Space>
+                      }
+                    }}
+                  />
                 </div>
 
                 <Divider style={{ margin: '20px 0' }} />

@@ -28,7 +28,8 @@ const PosCloseRegisterModal = ({
   adminTheme,
   t,
 }) => {
-  const isDark = themeMode === 'dark';
+  // POS modals strictly run in clean default light theme
+  const isDark = false;
   const [submittedCash, setSubmittedCash] = useState('');
   const [closingNote, setClosingNote] = useState('');
 
@@ -68,11 +69,10 @@ const PosCloseRegisterModal = ({
       open={visible}
       onCancel={onClose}
       footer={null}
-      width={600}
+      width="min(600px, 96vw)"
       centered
       destroyOnClose
-      style={{ borderRadius: 20, overflow: 'hidden' }}
-      styles={{ body: { padding: '24px 28px' } }}
+      className="pos-modal pos-responsive-modal"
     >
       {loadingSummary ? (
         <div style={{ padding: 40, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
@@ -82,19 +82,29 @@ const PosCloseRegisterModal = ({
       ) : (
         <div>
           {/* Header */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <div>
-              <div style={{ fontSize: 18, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
-                Close Cash Register Shift
+          <div className="pos-modal-header">
+            <div className="pos-modal-header-main">
+              <div
+                className="pos-modal-header-icon"
+                style={{ background: 'rgba(239, 68, 68, 0.12)', color: '#ef4444' }}
+              >
+                <LockOutlined />
               </div>
-              <div style={{ fontSize: 12, color: '#94a3b8' }}>
-                Shift #{shiftSummary?.register_id || 'Active'} • {shiftSummary?.open_time ? new Date(shiftSummary.open_time).toLocaleString() : 'Now'}
+              <div style={{ minWidth: 0 }}>
+                <div className="pos-modal-header-title">
+                  Close Cash Register Shift
+                </div>
+                <div className="pos-modal-header-sub">
+                  Shift #{shiftSummary?.register_id || 'Active'} • {shiftSummary?.open_time ? new Date(shiftSummary.open_time).toLocaleString() : 'Now'}
+                </div>
               </div>
             </div>
 
-            <Button icon={<PrinterOutlined />} onClick={handlePrint} size="middle" style={{ borderRadius: 8 }}>
-              Print Summary
-            </Button>
+            <div className="pos-modal-header-actions">
+              <Button icon={<PrinterOutlined />} onClick={handlePrint} size="middle" style={{ borderRadius: 10 }}>
+                Print Summary
+              </Button>
+            </div>
           </div>
 
           {/* Tender Breakdown Table (from close_register.php) */}
@@ -217,8 +227,8 @@ const PosCloseRegisterModal = ({
           </div>
 
           {/* Actions */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 10 }}>
-            <Button size="large" onClick={onClose} style={{ borderRadius: 12, height: 48, fontWeight: 700 }}>
+          <div className="pos-modal-form-grid-2">
+            <Button size="large" onClick={onClose} style={{ borderRadius: 12, height: 'clamp(42px, 5.5vh, 48px)', fontWeight: 700 }}>
               Cancel
             </Button>
 
@@ -230,9 +240,9 @@ const PosCloseRegisterModal = ({
               onClick={handleCloseSubmit}
               loading={isClosing}
               style={{
-                height: 48,
+                height: 'clamp(42px, 5.5vh, 48px)',
                 borderRadius: 12,
-                fontSize: 15,
+                fontSize: 'clamp(13px, 1.2vw, 15px)',
                 fontWeight: 800,
                 boxShadow: '0 4px 16px rgba(239, 68, 68, 0.35)',
               }}

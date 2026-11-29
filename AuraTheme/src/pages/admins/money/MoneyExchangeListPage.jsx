@@ -40,9 +40,11 @@ import {
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import TableActionDropdown from '../../../components/common/TableActionDropdown';
+import { buildDetailRowProps } from '../../../utils/tableRowClick';
 import { useAdminTheme } from '../../../hooks/useAdminTheme';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import MoneyModuleNav from './MoneyModuleNav';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -432,9 +434,12 @@ const MoneyExchangeListPage = () => {
       'Balance',
       'Payment Status'
     ];
+    const exportList = selectedRowKeys.length > 0
+      ? exchanges.filter((r) => selectedRowKeys.includes(r.id))
+      : exchanges;
     const csvRows = [
       headers.join(','),
-      ...exchanges.map((r) =>
+      ...exportList.map((r) =>
         [
           `"${r.date ? new Date(r.date).toLocaleString() : ''}"`,
           `"${r.reference_no || ''}"`,
@@ -449,7 +454,7 @@ const MoneyExchangeListPage = () => {
         ].join(',')
       )
     ];
-    const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const blob = new Blob([`\uFEFF${csvRows.join('\n')}`], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -949,11 +954,21 @@ const MoneyExchangeListPage = () => {
           <Button onClick={handleApplyFilters}>{t('search', 'Search')}</Button>
         </div>
 
+        <ListBulkActionsBar
+          selectedCount={selectedRowKeys.length}
+          totalCount={pagination.totalRecords || exchanges.length}
+          itemLabel="money exchanges"
+          onExportSelected={handleExportCsv}
+          onBulkDelete={handleBulkDelete}
+          onClear={() => setSelectedRowKeys([])}
+        />
+
         <Table
           rowKey="id"
           loading={loading}
           columns={columns}
           dataSource={exchanges}
+          onRow={buildDetailRowProps((record) => handleViewDetails(record.id))}
           scroll={{ x: 1200 }}
           rowSelection={{
             selectedRowKeys,

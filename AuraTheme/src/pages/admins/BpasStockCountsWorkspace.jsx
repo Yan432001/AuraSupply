@@ -55,7 +55,10 @@ import {
 import axios from 'axios';
 import jsQR from 'jsqr';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Option } = Select;
 const { Text, Title } = Typography;
@@ -74,6 +77,7 @@ export default function BpasStockCountsWorkspace({ onNavigateAdjustment = null }
     total_matches: 0,
   });
   const [pagination, setPagination] = useState({ current_page: 1, limit: 15, total_records: 0 });
+  const stockCountSelection = useTableBulkSelection({ dataSource: countsList, rowKey: 'id' });
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -1079,18 +1083,19 @@ export default function BpasStockCountsWorkspace({ onNavigateAdjustment = null }
                 width: 42,
                 height: 42,
                 borderRadius: 12,
-                background: '#eff6ff',
+                background: adminTheme.isDark ? 'rgba(47, 111, 237, 0.16)' : '#eff6ff',
+                border: `1px solid ${adminTheme.isDark ? 'rgba(47, 111, 237, 0.30)' : 'rgba(47, 111, 237, 0.14)'}`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#2F6FED',
+                color: adminTheme.isDark ? '#60a5fa' : '#2F6FED',
                 fontSize: 20,
               }}
             >
               <BarcodeOutlined />
             </div>
             <div>
-              <Title level={4} style={{ margin: 0, fontWeight: 900, color: '#0f172a' }}>
+              <Title level={4} style={{ margin: 0, fontWeight: 900, color: adminTheme.text }}>
                 Stock Counts & Physical Inventory Audits
               </Title>
               <Text type="secondary" style={{ fontSize: 12 }}>
@@ -1138,7 +1143,8 @@ export default function BpasStockCountsWorkspace({ onNavigateAdjustment = null }
           borderRadius: 14,
           boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
           marginBottom: 16,
-          background: '#ffffff',
+          background: adminTheme.card,
+          border: `1px solid ${adminTheme.border}`,
         }}
         bodyStyle={{ padding: '14px 18px' }}
       >
@@ -1236,10 +1242,28 @@ export default function BpasStockCountsWorkspace({ onNavigateAdjustment = null }
         style={{ borderRadius: 14, boxShadow: isDark ? '0 2px 10px rgba(0,0,0,0.3)' : '0 2px 10px rgba(0,0,0,0.03)', background: isDark ? '#1e293b' : '#ffffff', border: isDark ? '1px solid rgba(255, 255, 255, 0.08)' : '1px solid #e2e8f0' }}
         bodyStyle={{ padding: 0 }}
       >
+        <div style={{ padding: stockCountSelection.selectedCount > 0 || countsList.length > 0 ? '12px 16px 0' : 0 }}>
+          <ListBulkActionsBar
+            selectedCount={stockCountSelection.selectedCount}
+            totalCount={pagination.total_records || countsList.length}
+            itemLabel="stock counts"
+            onExportSelected={() => stockCountSelection.exportSelected({ columns, fileName: 'aura_stock_counts' })}
+            onBulkDelete={() =>
+              stockCountSelection.runBulkDelete(
+                (id) => axios.delete(`/api/admin/products/stock-counts/${id}`),
+                { onRefresh: () => fetchStockCounts(pagination.current_page), entityLabel: 'stock count' }
+              )
+            }
+            bulkDeleting={stockCountSelection.bulkDeleting}
+            onClear={stockCountSelection.clearSelection}
+          />
+        </div>
         <Table
           rowKey="id"
+          rowSelection={stockCountSelection.rowSelection}
           columns={columns}
           dataSource={countsList}
+          onRow={buildDetailRowProps((record) => handleOpenDetails(record))}
           loading={loading}
           pagination={{
             current: pagination.current_page,
@@ -1337,9 +1361,18 @@ export default function BpasStockCountsWorkspace({ onNavigateAdjustment = null }
 
           {/* Conditional Category / Brand Filters for Partial Counts */}
           {countTypeChoice === 'partial' && (
-            <Row gutter={[14, 0]} style={{ background: '#eff6ff', padding: '12px 14px 4px 14px', borderRadius: 12, marginBottom: 16 }}>
+            <Row
+              gutter={[14, 0]}
+              style={{
+                background: adminTheme.isDark ? 'rgba(47, 111, 237, 0.12)' : '#eff6ff',
+                border: `1px solid ${adminTheme.border}`,
+                padding: '12px 14px 4px 14px',
+                borderRadius: 12,
+                marginBottom: 16
+              }}
+            >
               <Col xs={24} sm={12}>
-                <Form.Item name="categories" label={<span style={{ fontWeight: 700, color: '#1e40af' }}>Select Categories</span>}>
+                <Form.Item name="categories" label={<span style={{ fontWeight: 700, color: adminTheme.isDark ? '#93c5fd' : '#1e40af' }}>Select Categories</span>}>
                   <Select mode="multiple" placeholder="Select categories..." style={{ width: '100%' }}>
                     {metaOptions.categories.map((c) => (
                       <Option key={c.id} value={String(c.id)}>
@@ -1350,7 +1383,7 @@ export default function BpasStockCountsWorkspace({ onNavigateAdjustment = null }
                 </Form.Item>
               </Col>
               <Col xs={24} sm={12}>
-                <Form.Item name="brands" label={<span style={{ fontWeight: 700, color: '#1e40af' }}>Select Brands</span>}>
+                <Form.Item name="brands" label={<span style={{ fontWeight: 700, color: adminTheme.isDark ? '#93c5fd' : '#1e40af' }}>Select Brands</span>}>
                   <Select mode="multiple" placeholder="Select brands..." style={{ width: '100%' }}>
                     {metaOptions.brands.map((b) => (
                       <Option key={b.id} value={String(b.id)}>
@@ -2033,16 +2066,16 @@ export default function BpasStockCountsWorkspace({ onNavigateAdjustment = null }
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
-                      background: '#fff',
+                      background: adminTheme.cardMuted,
                       padding: '5px 10px',
                       borderRadius: 6,
-                      border: '1px solid #f1f5f9',
+                      border: `1px solid ${adminTheme.border}`,
                       fontSize: 12,
                     }}
                   >
                     <Space size={8}>
-                      <span style={{ color: '#94a3b8', fontSize: 11 }}>{scan.time}</span>
-                      <strong style={{ color: '#1e293b' }}>{scan.name}</strong>
+                      <span style={{ color: adminTheme.subtext, fontSize: 11 }}>{scan.time}</span>
+                      <strong style={{ color: adminTheme.text }}>{scan.name}</strong>
                       <Tag color="blue" style={{ fontSize: 10, margin: 0 }}>{scan.code}</Tag>
                     </Space>
                     <Space size={8}>
@@ -2145,7 +2178,7 @@ export default function BpasStockCountsWorkspace({ onNavigateAdjustment = null }
             {/* Reconciliation KPI Overview */}
             <Row gutter={[10, 10]} style={{ marginBottom: 16 }}>
               <Col span={6}>
-                <Card size="small" style={{ borderRadius: 10, textAlign: 'center', background: '#f0fdf4' }}>
+                <Card size="small" style={{ borderRadius: 10, textAlign: 'center', background: adminTheme.isDark ? 'rgba(22, 163, 74, 0.14)' : '#f0fdf4', borderColor: adminTheme.border }}>
                   <div style={{ fontSize: 11, color: '#16a34a', fontWeight: 700 }}>Accurate Matches</div>
                   <div style={{ fontSize: 18, fontWeight: 900, color: '#16a34a' }}>
                     {selectedCountDetails.summary?.matches_count || 0}
@@ -2153,23 +2186,23 @@ export default function BpasStockCountsWorkspace({ onNavigateAdjustment = null }
                 </Card>
               </Col>
               <Col span={6}>
-                <Card size="small" style={{ borderRadius: 10, textAlign: 'center', background: '#eff6ff' }}>
-                  <div style={{ fontSize: 11, color: '#2563eb', fontWeight: 700 }}>Over / Surplus (+)</div>
-                  <div style={{ fontSize: 18, fontWeight: 900, color: '#2563eb' }}>
+                <Card size="small" style={{ borderRadius: 10, textAlign: 'center', background: adminTheme.isDark ? 'rgba(37, 99, 235, 0.14)' : '#eff6ff', borderColor: adminTheme.border }}>
+                  <div style={{ fontSize: 11, color: '#3b82f6', fontWeight: 700 }}>Over / Surplus (+)</div>
+                  <div style={{ fontSize: 18, fontWeight: 900, color: '#3b82f6' }}>
                     +{selectedCountDetails.summary?.over_count || 0}
                   </div>
                 </Card>
               </Col>
               <Col span={6}>
-                <Card size="small" style={{ borderRadius: 10, textAlign: 'center', background: '#fef2f2' }}>
-                  <div style={{ fontSize: 11, color: '#dc2626', fontWeight: 700 }}>Shortage / Loss (-)</div>
-                  <div style={{ fontSize: 18, fontWeight: 900, color: '#dc2626' }}>
+                <Card size="small" style={{ borderRadius: 10, textAlign: 'center', background: adminTheme.isDark ? 'rgba(220, 38, 38, 0.14)' : '#fef2f2', borderColor: adminTheme.border }}>
+                  <div style={{ fontSize: 11, color: '#ef4444', fontWeight: 700 }}>Shortage / Loss (-)</div>
+                  <div style={{ fontSize: 18, fontWeight: 900, color: '#ef4444' }}>
                     -{selectedCountDetails.summary?.shortage_count || 0}
                   </div>
                 </Card>
               </Col>
               <Col span={6}>
-                <Card size="small" style={{ borderRadius: 10, textAlign: 'center', background: '#faf5ff' }}>
+                <Card size="small" style={{ borderRadius: 10, textAlign: 'center', background: adminTheme.isDark ? 'rgba(124, 58, 237, 0.16)' : '#faf5ff', borderColor: adminTheme.border }}>
                   <div style={{ fontSize: 11, color: '#7c3aed', fontWeight: 700 }}>Total Variance Value</div>
                   <div
                     style={{
@@ -2238,23 +2271,23 @@ export default function BpasStockCountsWorkspace({ onNavigateAdjustment = null }
                 style={{ marginTop: 14 }}
               />
             ) : selectedCountDetails.summary?.total_difference !== 0 ? (
-              <div
-                style={{
-                  marginTop: 16,
-                  padding: '12px 16px',
-                  background: '#fef3c7',
-                  borderRadius: 12,
-                  border: '1px solid #fde68a',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                }}
-              >
-                <div>
-                  <span style={{ fontWeight: 800, color: '#92400e' }}>
-                    Reconciliation Required: Discrepancies detected between physical count and system records.
-                  </span>
-                  <div style={{ fontSize: 12, color: '#b45309' }}>
+                <div
+                  style={{
+                    marginTop: 16,
+                    padding: '12px 16px',
+                    background: adminTheme.isDark ? 'rgba(217, 119, 6, 0.16)' : '#fef3c7',
+                    borderRadius: 12,
+                    border: adminTheme.isDark ? '1px solid rgba(251, 191, 36, 0.35)' : '1px solid #fde68a',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <div>
+                    <span style={{ fontWeight: 800, color: adminTheme.isDark ? '#fbbf24' : '#92400e' }}>
+                      Reconciliation Required: Discrepancies detected between physical count and system records.
+                    </span>
+                    <div style={{ fontSize: 12, color: adminTheme.isDark ? '#fcd34d' : '#b45309' }}>
                     Click to automatically create an official Inventory Adjustment voucher to adjust ledger balances.
                   </div>
                 </div>
@@ -2310,16 +2343,16 @@ export default function BpasStockCountsWorkspace({ onNavigateAdjustment = null }
                   <div style={{ padding: '10px 0' }}>
                     <div
                       style={{
-                        background: '#f8fafc',
+                        background: adminTheme.cardMuted,
                         padding: '14px',
                         borderRadius: 12,
-                        border: '1px solid #e2e8f0',
+                        border: `1px solid ${adminTheme.border}`,
                         marginBottom: 16,
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                         <span>Total Items to Finalize:</span>
-                        <strong style={{ color: '#0f172a' }}>{countToFinalize?.products_count || countToFinalize?.rows_count} items</strong>
+                        <strong style={{ color: adminTheme.text }}>{countToFinalize?.products_count || countToFinalize?.rows_count} items</strong>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                         <span>Warehouse:</span>

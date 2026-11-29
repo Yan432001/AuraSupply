@@ -53,7 +53,7 @@
     },
     "notificationTemplate": "compact",
     "stats": {
-      "totalOrdersRouted": 145,
+      "totalOrdersRouted": 146,
       "lastRoutedAt": "Just now"
     },
     "status": "connected",
@@ -85,7 +85,7 @@
     },
     "notificationTemplate": "detailed",
     "stats": {
-      "totalOrdersRouted": 100,
+      "totalOrdersRouted": 101,
       "lastRoutedAt": "Just now"
     }
   },
@@ -141,8 +141,8 @@
     },
     "notificationTemplate": "compact",
     "stats": {
-      "totalOrdersRouted": 41,
-      "lastRoutedAt": "2 hours ago"
+      "totalOrdersRouted": 42,
+      "lastRoutedAt": "Just now"
     }
   },
   {

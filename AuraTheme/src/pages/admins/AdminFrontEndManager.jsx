@@ -1,2840 +1,2874 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Card,
+  Tabs,
   Table,
   Button,
   Input,
   Select,
+  Switch,
   Tag,
   Space,
   Row,
   Col,
   Statistic,
-  Typography,
   Modal,
+  Drawer,
   Form,
   InputNumber,
-  Switch,
-  message,
-  Popconfirm,
-  Tooltip,
-  Badge,
   Divider,
+  Badge,
+  Tooltip,
+  Popconfirm,
   Alert,
-  Flex,
-  Tabs,
-  Rate,
-  Avatar,
-  Radio,
-  Drawer,
+  Typography,
+  Empty,
+  message,
 } from 'antd';
 import {
-  GlobalOutlined,
   ShopOutlined,
   AppstoreOutlined,
   PictureOutlined,
   FileTextOutlined,
-  CheckCircleOutlined,
-  CloseCircleOutlined,
-  EditOutlined,
+  SettingOutlined,
   PlusOutlined,
+  EditOutlined,
   DeleteOutlined,
+  EyeOutlined,
   ReloadOutlined,
+  GlobalOutlined,
+  CheckCircleOutlined,
+  RocketOutlined,
   SearchOutlined,
+  LinkOutlined,
+  SaveOutlined,
+  QrcodeOutlined,
+  BarcodeOutlined,
+  BookOutlined,
+  BankOutlined,
+  CalendarOutlined,
+  ShoppingOutlined,
   StarFilled,
   StarOutlined,
-  ExportOutlined,
-  CoffeeOutlined,
-  ThunderboltOutlined,
-  FireOutlined,
-  SettingOutlined,
-  DollarOutlined,
-  SlidersOutlined,
-  SendOutlined,
-  ShoppingOutlined,
-  CrownOutlined,
-  SaveOutlined,
+  ArrowRightOutlined,
+  MenuOutlined,
+  QuestionCircleOutlined,
+  LayoutOutlined,
   BgColorsOutlined,
-  LinkOutlined,
-  CheckOutlined,
-  BellOutlined,
-  CopyOutlined,
-  ThunderboltFilled,
+  DesktopOutlined,
+  UndoOutlined,
 } from '@ant-design/icons';
-import { useSearchParams, useNavigate } from 'react-router-dom';
-import {
-  getAllStoreTelegramConfigs,
-  getStoreTelegramConfig,
-  saveStoreTelegramConfig,
-  sendTestGroupNotification,
-  getTelegramRoutingLogs,
-  syncStoreTelegramConfigsWithServer,
-} from '../../data/telegramStoreGroupManager';
-import { fetchCategories, fetchBranches, fetchShops, fetchProducts, fetchBanners, fetchShopSettings } from '../../utils/apiconfig';
-import TableActionDropdown from '../../components/common/TableActionDropdown';
-
-const FRONTEND_STORES_KEY = 'aura_frontend_stores_v3';
-const FRONTEND_SETTINGS_KEY = 'aura_frontend_settings_v2';
-const FRONTEND_SLIDES_KEY = 'aura_frontend_slides_v2';
-const FRONTEND_PAGES_KEY = 'aura_frontend_pages_v2';
-const LIVE_PRODUCTS_KEY = 'aura_admin_live_products_v2';
-
-const getLiveStores = () => {
-  try {
-    const raw = localStorage.getItem(FRONTEND_STORES_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-};
-const saveLiveStores = (st) => {
-  try {
-    localStorage.setItem(FRONTEND_STORES_KEY, JSON.stringify(st));
-  } catch (_) {}
-};
-const getStorefrontSettings = () => {
-  try {
-    const raw = localStorage.getItem(FRONTEND_SETTINGS_KEY);
-    return raw ? JSON.parse(raw) : { announcement: { enabled: true, text: 'Aura Supply Storefront' }, branding: { siteTitle: 'Aura Supply' } };
-  } catch {
-    return { announcement: { enabled: true, text: 'Aura Supply Storefront' }, branding: { siteTitle: 'Aura Supply' } };
-  }
-};
-const saveStorefrontSettings = (s) => {
-  try {
-    localStorage.setItem(FRONTEND_SETTINGS_KEY, JSON.stringify(s));
-  } catch (_) {}
-};
-const getHeroSlides = () => {
-  try {
-    const raw = localStorage.getItem(FRONTEND_SLIDES_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-};
-const saveHeroSlides = (sl) => {
-  try {
-    localStorage.setItem(FRONTEND_SLIDES_KEY, JSON.stringify(sl));
-  } catch (_) {}
-};
-const getPublicPages = () => {
-  try {
-    const raw = localStorage.getItem(FRONTEND_PAGES_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-};
-const savePublicPages = (p) => {
-  try {
-    localStorage.setItem(FRONTEND_PAGES_KEY, JSON.stringify(p));
-  } catch (_) {}
-};
-const getLiveProducts = () => {
-  try {
-    const raw = localStorage.getItem(LIVE_PRODUCTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed;
-    if (Array.isArray(parsed?.products)) return parsed.products;
-    return [];
-  } catch {
-    return [];
-  }
-};
-const saveLiveProducts = (p) => {
-  try {
-    const list = Array.isArray(p) ? p : Array.isArray(p?.products) ? p.products : [];
-    localStorage.setItem(LIVE_PRODUCTS_KEY, JSON.stringify(list));
-    window.dispatchEvent(new CustomEvent('aura_live_products_updated', { detail: list }));
-  } catch (_) {}
-};
+import { useLocation, useNavigate } from 'react-router-dom';
+import axios from 'axios';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
+import { useAdminModules } from '../../contexts/AdminModulesContext';
 import { useTranslation } from '../../contexts/LanguageContext';
-import { formatCurrency } from '../../utils/uiTheme';
+import AuraAssetUploader from '../../components/common/AuraAssetUploader';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
+import ModernAuraLogin, {
+  DEFAULT_ADMIN_LOGIN_UI,
+  ADMIN_LOGIN_UI_PRESETS,
+  ADMIN_LOGIN_UI_STORAGE_KEY,
+} from './auth/ModernAuraLogin';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
 const { TextArea } = Input;
 
+// ============================================================================
+// STORAGE KEYS & SHARED HELPERS (Preserved for backward compatibility)
+// ============================================================================
+export const STOREFRONT_KEYS = {
+  SHOPS: 'aura_storefront_shops_v1',
+  BANNERS: 'aura_storefront_banners_v1',
+  PAGES: 'aura_storefront_pages_v1',
+  SETTINGS: 'aura_storefront_settings_v1',
+  LIVE_PRODUCTS: 'aura_admin_live_products_v2',
+};
+
+const DEFAULT_SHOPS = [
+  {
+    id: 3,
+    name: 'Aura Specialty Coffee',
+    company: 'Aura Specialty Coffee',
+    slug: 'aura-coffee',
+    category: 'Coffee & Roastery',
+    address: '#128 Norodom Blvd, Sangkat Tonle Bassac',
+    city: 'Phnom Penh',
+    phone: '+855 12 888 101',
+    email: 'coffee@aurasupply.com',
+    telegram_handle: '@aura_coffee_kh',
+    open_hours: '06:30 AM - 09:00 PM',
+    delivery_enabled: true,
+    pickup_enabled: true,
+    status: 'active',
+    featured: true,
+    banner: '/assets/banners/coffee-hero.svg',
+    logo: '/assets/logos/logo-main.svg',
+  },
+];
+
+const DEFAULT_BANNERS = [
+  {
+    id: 1,
+    title: 'Direct B2B Wholesale & Multi-Store Supply',
+    subtitle: 'Order directly from verified stores with real-time warehouse stock.',
+    badge: 'LIVE INVENTORY',
+    cta_text: 'Explore Catalog',
+    cta_link: '/products',
+    store_id: 'all',
+    image: '/assets/banners/coffee-hero.svg',
+    sort_order: 1,
+    status: 'active',
+  },
+];
+
+const DEFAULT_PAGES = [
+  {
+    id: 1,
+    title: 'About Aura Supply',
+    slug: 'about-us',
+    category: 'Company',
+    status: 'published',
+    show_in_footer: true,
+    updated_at: '2026-04-01',
+    content: 'Aura Supply connects retail branches, specialty stores, and wholesale distribution under one unified inventory platform.',
+  },
+];
+
+const DEFAULT_SHOP_SETTINGS = {
+  storefront_title: 'AURA B2B & Multi-Store Supply',
+  tagline: 'Unified Multi-Branch Storefront & Wholesale Supply Network',
+  online_ordering_enabled: true,
+  guest_checkout_enabled: true,
+  min_order_amount: 10.0,
+  free_delivery_threshold: 50.0,
+  default_delivery_fee: 2.0,
+  support_phone: '+855 12 345 678',
+  support_email: 'support@aurasupply.com',
+  address: 'Phnom Penh, Cambodia',
+  owner_telegram_phone: '+855 12 345 678',
+  owner_telegram_username: '@AuraOwner',
+  telegram_bot_username: '@AuraSupplyOrderBot',
+  facebook_url: 'https://facebook.com/aurasupply',
+  site_logo: '/assets/logos/logo-main.svg',
+  currency_display: 'USD_KHR',
+  exchange_rate_khr: 4100,
+  announcement_bar: '🚚 Free delivery on orders over $50 • All products synced live with Admin Inventory!',
+};
+
+export const LOAD_STOREFRONT_SHOPS = () => {
+  try {
+    const raw = localStorage.getItem(STOREFRONT_KEYS.SHOPS);
+    return raw ? JSON.parse(raw) : DEFAULT_SHOPS;
+  } catch {
+    return DEFAULT_SHOPS;
+  }
+};
+
+export const LOAD_STOREFRONT_BANNERS = () => {
+  try {
+    const raw = localStorage.getItem(STOREFRONT_KEYS.BANNERS);
+    return raw ? JSON.parse(raw) : DEFAULT_BANNERS;
+  } catch {
+    return DEFAULT_BANNERS;
+  }
+};
+
+export const LOAD_CUSTOM_PAGES = () => {
+  try {
+    const raw = localStorage.getItem(STOREFRONT_KEYS.PAGES);
+    return raw ? JSON.parse(raw) : DEFAULT_PAGES;
+  } catch {
+    return DEFAULT_PAGES;
+  }
+};
+
+export const LOAD_SHOP_SETTINGS = () => {
+  try {
+    const raw = localStorage.getItem(STOREFRONT_KEYS.SETTINGS);
+    return raw ? { ...DEFAULT_SHOP_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SHOP_SETTINGS;
+  } catch {
+    return DEFAULT_SHOP_SETTINGS;
+  }
+};
+
+export const LOAD_LIVE_PRODUCTS = () => {
+  try {
+    const raw = localStorage.getItem(STOREFRONT_KEYS.LIVE_PRODUCTS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.products) ? parsed.products : [];
+      if (arr.length > 0) return arr;
+    }
+  } catch (_) {}
+  return [];
+};
+
+const getAuthHeaders = () => {
+  const token =
+    localStorage.getItem('aura_admin_token') ||
+    localStorage.getItem('admin_token') ||
+    localStorage.getItem('token') ||
+    localStorage.getItem('auth_token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
+
+const mapMenuToTab = (menuKey) => {
+  if (!menuKey) return 'website-overview';
+  if (menuKey === 'shop-control' || menuKey === 'store-products') return 'shop-control';
+  if (menuKey === 'slider-settings') return 'slider-settings';
+  if (
+    menuKey === 'list-pages' ||
+    menuKey === 'cms-posts' ||
+    menuKey === 'cms-categories' ||
+    menuKey === 'cms-dashboard'
+  ) {
+    return 'list-pages';
+  }
+  if (
+    menuKey === 'shop-settings' ||
+    menuKey === 'cms-settings' ||
+    menuKey === 'cms-qrcode' ||
+    menuKey === 'telegram' ||
+    menuKey === 'telegram-groups'
+  ) {
+    return 'shop-settings';
+  }
+  if (menuKey === 'login-ui-settings' || menuKey === 'admin-login-ui') {
+    return 'login-ui-settings';
+  }
+  return 'website-overview';
+};
+
+// ============================================================================
+// MAIN COMPONENT: UNIFIED WEBSITE & STOREFRONT CONTROL CENTER
+// ============================================================================
 export default function AdminFrontEndManager({ initialTab }) {
-  const { t } = useTranslation();
-  const [shopCategories, setShopCategories] = useState([]);
-  const [branches, setBranches] = useState([]);
-
-  useEffect(() => {
-    fetchCategories().then(res => { if (res?.success && Array.isArray(res.data)) setShopCategories(res.data); });
-    fetchBranches().then(res => { if (res?.success && Array.isArray(res.data)) setBranches(res.data); });
-    fetchShops().then(res => { if (res?.success && Array.isArray(res.data) && res.data.length > 0) setStores(res.data); });
-    fetchProducts({ limit: 100 }).then(res => { if (res?.success && Array.isArray(res.data) && res.data.length > 0) setProducts(res.data); });
-    fetchBanners().then(res => { if (res?.success && Array.isArray(res.data) && res.data.length > 0) setSlides(res.data); });
-  }, []);
   const adminTheme = useAdminTheme();
-  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const { isModuleOpen, toggleModule, isWebsiteOnline } = useAdminModules();
+  const { t, currentLanguage } = useTranslation();
+  const isKh = currentLanguage === 'khmer' || currentLanguage === 'kh';
 
-  // Active Tab handling
-  const tabFromQuery = searchParams.get('menu');
-  const getEffectiveTab = () => {
-    if (tabFromQuery === 'shop-control' || tabFromQuery === 'stores') return 'stores';
-    if (tabFromQuery === 'store-products' || tabFromQuery === 'products') return 'products';
-    if (tabFromQuery === 'telegram-groups' || tabFromQuery === 'telegram') return 'telegram';
-    if (tabFromQuery === 'website-display' || tabFromQuery === 'display') return 'display';
-    if (tabFromQuery === 'slider-settings' || tabFromQuery === 'sliders') return 'sliders';
-    if (tabFromQuery === 'list-pages' || tabFromQuery === 'pages') return 'pages';
-    return initialTab || 'stores';
-  };
+  const searchParams = new URLSearchParams(location.search);
+  const menuFromUrl = searchParams.get('menu') || searchParams.get('tab') || initialTab;
 
-  const [activeTab, setActiveTab] = useState(getEffectiveTab);
+  const [activeTab, setActiveTab] = useState(() => mapMenuToTab(menuFromUrl));
+  const [cmsSubTab, setCmsSubTab] = useState('pages');
+  const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    const eff = getEffectiveTab();
-    if (eff !== activeTab) {
-      setActiveTab(eff);
+  // Live Data States (Single Source of Truth from MySQL API)
+  const [shops, setShops] = useState(() => LOAD_STOREFRONT_SHOPS());
+  const [products, setProducts] = useState(() => LOAD_LIVE_PRODUCTS());
+  const [banners, setBanners] = useState(() => LOAD_STOREFRONT_BANNERS());
+  const [pages, setPages] = useState(() => LOAD_CUSTOM_PAGES());
+  const [menus, setMenus] = useState([]);
+  const [posts, setPosts] = useState([]);
+  const [faqs, setFaqs] = useState([]);
+
+  const shopSelection = useTableBulkSelection({ dataSource: shops, rowKey: 'id' });
+  const bannerSelection = useTableBulkSelection({ dataSource: banners, rowKey: 'id' });
+  const pageSelection = useTableBulkSelection({ dataSource: pages, rowKey: 'id' });
+  const menuSelection = useTableBulkSelection({ dataSource: menus, rowKey: 'id' });
+  const postSelection = useTableBulkSelection({ dataSource: posts, rowKey: 'id' });
+  const faqSelection = useTableBulkSelection({ dataSource: faqs, rowKey: 'id' });
+  const storeProdSelection = useTableBulkSelection({ dataSource: products, rowKey: 'id' });
+  const [shopSettings, setShopSettings] = useState(() => LOAD_SHOP_SETTINGS());
+  const [loginUi, setLoginUi] = useState(() => {
+    try {
+      const raw = localStorage.getItem(ADMIN_LOGIN_UI_STORAGE_KEY);
+      return raw ? { ...DEFAULT_ADMIN_LOGIN_UI, ...JSON.parse(raw) } : DEFAULT_ADMIN_LOGIN_UI;
+    } catch {
+      return DEFAULT_ADMIN_LOGIN_UI;
     }
-  }, [tabFromQuery]);
-
-  const handleTabChange = (key) => {
-    setActiveTab(key);
-    const newParams = new URLSearchParams(searchParams);
-    newParams.set('module', 'front-end');
-    if (key === 'stores') newParams.set('menu', 'shop-control');
-    else if (key === 'products') newParams.set('menu', 'store-products');
-    else if (key === 'telegram') newParams.set('menu', 'telegram-groups');
-    else if (key === 'display') newParams.set('menu', 'website-display');
-    else if (key === 'sliders') newParams.set('menu', 'slider-settings');
-    else if (key === 'pages') newParams.set('menu', 'list-pages');
-    setSearchParams(newParams);
-  };
-
-  // State
-  const [stores, setStores] = useState(getLiveStores);
-  const [products, setProducts] = useState(getLiveProducts);
-  const [settings, setSettings] = useState(getStorefrontSettings);
-  const [telegramConfigs, setTelegramConfigs] = useState(getAllStoreTelegramConfigs);
-  const [routingLogs, setRoutingLogs] = useState(() => getTelegramRoutingLogs('all'));
-  const [slides, setSlides] = useState(getHeroSlides);
-  const [pages, setPages] = useState(getPublicPages);
-
-  // Modals & Drawers
-  const [storeModalVisible, setStoreModalVisible] = useState(false);
-  const [editingStore, setEditingStore] = useState(null);
-  const [storeForm] = Form.useForm();
-
-  const [productModalVisible, setProductModalVisible] = useState(false);
-  const [editingProduct, setEditingProduct] = useState(null);
-  const [productForm] = Form.useForm();
-
-  const [slideModalVisible, setSlideModalVisible] = useState(false);
-  const [editingSlide, setEditingSlide] = useState(null);
-  const [slideForm] = Form.useForm();
-
-  // Filters for Products Tab
-  const [selectedStoreFilter, setSelectedStoreFilter] = useState('all');
-  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('all');
-  const [productSearchText, setProductSearchText] = useState('');
-  const [stockStatusFilter, setStockStatusFilter] = useState('all');
-
-  // Search for Stores Tab
-  const [storeSearchText, setStoreSearchText] = useState('');
-
-  // Synchronize on external changes
-  useEffect(() => {
-    // Sync store telegram configs with server on mount
-    syncStoreTelegramConfigsWithServer().then((serverConfigs) => {
-      if (serverConfigs && Array.isArray(serverConfigs)) {
-        setTelegramConfigs(serverConfigs);
-      }
-    });
-
-    const handleStoresUpdated = (e) => {
-      const data = Array.isArray(e?.detail) ? e.detail : Array.isArray(e?.detail?.stores) ? e.detail.stores : getLiveStores();
-      setStores(Array.isArray(data) ? data : []);
-    };
-    const handleProductsUpdated = (e) => {
-      const data = Array.isArray(e?.detail) ? e.detail : Array.isArray(e?.detail?.products) ? e.detail.products : getLiveProducts();
-      setProducts(Array.isArray(data) ? data : []);
-    };
-    const handleSettingsUpdated = (e) => setSettings(e?.detail || getStorefrontSettings());
-    const handleSlidesUpdated = (e) => {
-      const data = Array.isArray(e?.detail) ? e.detail : Array.isArray(e?.detail?.slides) ? e.detail.slides : getHeroSlides();
-      setSlides(Array.isArray(data) ? data : []);
-    };
-    const handlePagesUpdated = (e) => {
-      const data = Array.isArray(e?.detail) ? e.detail : Array.isArray(e?.detail?.pages) ? e.detail.pages : getPublicPages();
-      setPages(Array.isArray(data) ? data : []);
-    };
-    const handleTelegramUpdated = (e) => {
-      if (e.detail?.configs) {
-        setTelegramConfigs(e.detail.configs);
-      } else {
-        setTelegramConfigs(getAllStoreTelegramConfigs());
-      }
-      setRoutingLogs(getTelegramRoutingLogs('all'));
-    };
-
-    window.addEventListener('aura_frontend_stores_updated', handleStoresUpdated);
-    window.addEventListener('aura_live_products_updated', handleProductsUpdated);
-    window.addEventListener('aura_frontend_settings_updated', handleSettingsUpdated);
-    window.addEventListener('aura_frontend_slides_updated', handleSlidesUpdated);
-    window.addEventListener('aura_frontend_pages_updated', handlePagesUpdated);
-    window.addEventListener('aura_telegram_groups_updated', handleTelegramUpdated);
-
-    // Fetch live MySQL data on mount
-    fetch('/api/shops')
-      .then((r) => r.json())
-      .then((j) => {
-        if (j.success && Array.isArray(j.data) && j.data.length > 0) {
-          const live = j.data.map((s, idx) => ({
-            ...s,
-            activeOnWebsite: s.is_active !== false && s.status !== 'inactive',
-            featuredOnHome: s.is_featured || idx < 4,
-            isFlagship: idx === 0,
-            order: idx + 1,
-            openHours: '07:00 AM - 10:00 PM',
-            deliveryAvailable: true,
-            telegramBot: '@auraglobal_bot',
-            contactPhone: s.phone || '+855 12 345 678',
-          }));
-          setStores(live);
-          saveLiveStores(live);
-        }
-      })
-      .catch((err) => console.warn('FrontEndManager live shops notice:', err.message));
-
-    fetch('/api/products?limit=250')
-      .then((r) => r.json())
-      .then((j) => {
-        if (j.success && Array.isArray(j.data?.products) && j.data.products.length > 0) {
-          setProducts(j.data.products);
-          saveLiveProducts(j.data.products);
-        }
-      })
-      .catch((err) => console.warn('FrontEndManager live products notice:', err.message));
-
-    fetch('/api/banners')
-      .then((r) => r.json())
-      .then((j) => {
-        if (j.success && Array.isArray(j.data) && j.data.length > 0) {
-          setSlides(j.data);
-          saveHeroSlides(j.data);
-        }
-      })
-      .catch((err) => console.warn('FrontEndManager live banners notice:', err.message));
-
-    return () => {
-      window.removeEventListener('aura_frontend_stores_updated', handleStoresUpdated);
-      window.removeEventListener('aura_live_products_updated', handleProductsUpdated);
-      window.removeEventListener('aura_frontend_settings_updated', handleSettingsUpdated);
-      window.removeEventListener('aura_frontend_slides_updated', handleSlidesUpdated);
-      window.removeEventListener('aura_frontend_pages_updated', handlePagesUpdated);
-      window.removeEventListener('aura_telegram_groups_updated', handleTelegramUpdated);
-    };
-  }, []);
-
-  // ==========================================
-  // STORE CONTROLLER ACTIONS
-  // ==========================================
-  const handleToggleStoreActive = (storeId, active) => {
-    const updated = stores.map((s) => (s.id === storeId ? { ...s, activeOnWebsite: active } : s));
-    setStores(updated);
-    saveLiveStores(updated);
-    message.success(`Store ${active ? 'activated on' : 'hidden from'} customer website`);
-  };
-
-  const handleToggleStoreFeatured = (storeId, featured) => {
-    const updated = stores.map((s) => (s.id === storeId ? { ...s, featuredOnHome: featured } : s));
-    setStores(updated);
-    saveLiveStores(updated);
-    message.success(`Store ${featured ? 'marked as Featured on Homepage' : 'unfeatured'}`);
-  };
-
-  const handleOpenStoreModal = (store = null) => {
-    setEditingStore(store);
-    if (store) {
-      storeForm.setFieldsValue({
-        name: store.name,
-        slug: store.slug || store.id,
-        branch: store.branch || 'phnom-penh',
-        summary: store.summary,
-        specialties: (store.specialties || []).join(', '),
-        logo: store.logo,
-        heroImage: store.heroImage,
-        openHours: store.openHours || '07:00 AM - 10:00 PM',
-        contactPhone: store.contactPhone || '+855 23 888 101',
-        telegramBot: store.telegramBot || '@auraglobal_bot',
-        activeOnWebsite: store.activeOnWebsite !== false,
-        featuredOnHome: !!store.featuredOnHome,
-        isFlagship: !!store.isFlagship,
-      });
-    } else {
-      storeForm.resetFields();
-      storeForm.setFieldsValue({
-        activeOnWebsite: true,
-        featuredOnHome: false,
-        isFlagship: false,
-        branch: 'phnom-penh',
-        openHours: '07:30 AM - 09:30 PM',
-        telegramBot: '@auraglobal_bot',
-      });
-    }
-    setStoreModalVisible(true);
-  };
-
-  const handleSaveStore = () => {
-    storeForm.validateFields().then((vals) => {
-      const specArray = vals.specialties
-        ? vals.specialties.split(',').map((s) => s.trim()).filter(Boolean)
-        : [];
-      if (editingStore) {
-        const updated = stores.map((s) =>
-          s.id === editingStore.id
-            ? {
-                ...s,
-                ...vals,
-                specialties: specArray,
-              }
-            : s
-        );
-        setStores(updated);
-        saveLiveStores(updated);
-        message.success('Store details updated successfully');
-      } else {
-        const newId = vals.slug || `store-${Date.now()}`;
-        const newStore = {
-          id: newId,
-          slug: vals.slug || newId,
-          ...vals,
-          specialties: specArray,
-          rating: 5.0,
-          reviews: 1,
-          followers: 120,
-          responseTime: 'within 5 min',
-        };
-        const updated = [newStore, ...stores];
-        setStores(updated);
-        saveLiveStores(updated);
-        message.success('New Store created and added to Front End directory');
-      }
-      setStoreModalVisible(false);
-    });
-  };
-
-  const handleDeleteStore = (storeId) => {
-    const updated = stores.filter((s) => s.id !== storeId);
-    setStores(updated);
-    saveLiveStores(updated);
-    message.success('Store removed from website');
-  };
-
-  // Jump from Store card directly to Products tab filtered by that store
-  const handleInspectStoreProducts = (storeId) => {
-    setSelectedStoreFilter(storeId);
-    setActiveTab('products');
-    const newParams = new URLSearchParams(searchParams);
-    newParams.set('module', 'front-end');
-    newParams.set('menu', 'store-products');
-    setSearchParams(newParams);
-  };
-
-  // ==========================================
-  // PRODUCTS OF STORE ACTIONS
-  // ==========================================
-  const handleToggleProductVisibility = (productId, visible) => {
-    const updated = products.map((p) =>
-      p.id === productId ? { ...p, visibleOnWebsite: visible } : p
-    );
-    setProducts(updated);
-    saveLiveProducts(updated);
-    message.success(`Product ${visible ? 'now visible' : 'hidden'} on storefront`);
-  };
-
-  const handleToggleProductFeatured = (productId, featured) => {
-    const updated = products.map((p) =>
-      p.id === productId ? { ...p, featured: featured } : p
-    );
-    setProducts(updated);
-    saveLiveProducts(updated);
-    message.success(`Product ${featured ? 'featured on website homepage' : 'unfeatured'}`);
-  };
-
-  const handleToggleProductStock = (productId, inStock) => {
-    const updated = products.map((p) =>
-      p.id === productId ? { ...p, inStock: inStock } : p
-    );
-    setProducts(updated);
-    saveLiveProducts(updated);
-    message.success(`Product status marked as ${inStock ? 'In Stock' : 'Out of Stock'}`);
-  };
-
-  const handleOpenProductModal = (product = null) => {
-    setEditingProduct(product);
-    if (product) {
-      productForm.setFieldsValue({
-        name: product.name,
-        seller: product.seller || product.shopId,
-        category: product.category,
-        price: product.price,
-        originalPrice: product.originalPrice || product.price,
-        badge: product.badge || '',
-        image: product.image,
-        inStock: product.inStock !== false,
-        visibleOnWebsite: product.visibleOnWebsite !== false,
-        featured: !!product.featured,
-        description: product.description,
-      });
-    } else {
-      productForm.resetFields();
-      productForm.setFieldsValue({
-        seller: selectedStoreFilter !== 'all' ? selectedStoreFilter : stores[0]?.id || 'sbc-store',
-        category: 'coffee',
-        price: 4.5,
-        inStock: true,
-        visibleOnWebsite: true,
-        featured: false,
-        badge: '✨ New Arrival',
-      });
-    }
-    setProductModalVisible(true);
-  };
-
-  const handleSaveProduct = () => {
-    productForm.validateFields().then((vals) => {
-      const linkedStore = stores.find((s) => s.id === vals.seller);
-      if (editingProduct) {
-        const updated = products.map((p) =>
-          p.id === editingProduct.id
-            ? {
-                ...p,
-                ...vals,
-                shopId: vals.seller,
-                shopName: linkedStore?.name || p.shopName,
-              }
-            : p
-        );
-        setProducts(updated);
-        saveLiveProducts(updated);
-        message.success('Store product updated successfully');
-      } else {
-        const newProduct = {
-          id: `prod-${Date.now()}`,
-          ...vals,
-          shopId: vals.seller,
-          shopName: linkedStore?.name || 'Aura Verified Store',
-          rating: 5.0,
-          reviews: 1,
-          features: ['Storefront exclusive', 'Guaranteed quality'],
-        };
-        const updated = [newProduct, ...products];
-        setProducts(updated);
-        saveLiveProducts(updated);
-        message.success('New product assigned to store catalog and published');
-      }
-      setProductModalVisible(false);
-    });
-  };
-
-  const handleDeleteProduct = (productId) => {
-    const updated = products.filter((p) => p.id !== productId);
-    setProducts(updated);
-    saveLiveProducts(updated);
-    message.success('Product deleted from catalog');
-  };
-
-  // ==========================================
-  // WEBSITE DISPLAY SETTINGS
-  // ==========================================
-  const handleSaveDisplaySettings = () => {
-    saveStorefrontSettings(settings);
-    message.success('Website display and theme settings saved!');
-  };
-
-  // ==========================================
-  // HERO SLIDERS ACTIONS
-  // ==========================================
-  const handleOpenSlideModal = (slide = null) => {
-    setEditingSlide(slide);
-    if (slide) {
-      slideForm.setFieldsValue({
-        title: slide.title,
-        subtitle: slide.subtitle,
-        badge: slide.badge,
-        image: slide.image,
-        buttonText: slide.buttonText,
-        link: slide.link,
-        targetShop: slide.targetShop,
-        active: slide.active !== false,
-      });
-    } else {
-      slideForm.resetFields();
-      slideForm.setFieldsValue({
-        active: true,
-        buttonText: 'Order Now',
-        link: '/shops',
-        badge: 'Featured Special',
-      });
-    }
-    setSlideModalVisible(true);
-  };
-
-  const handleSaveSlide = () => {
-    slideForm.validateFields().then((vals) => {
-      if (editingSlide) {
-        const updated = slides.map((s) =>
-          s.id === editingSlide.id ? { ...s, ...vals } : s
-        );
-        setSlides(updated);
-        saveHeroSlides(updated);
-        message.success('Hero slide updated');
-      } else {
-        const newSlide = {
-          id: Date.now(),
-          order: slides.length + 1,
-          ...vals,
-        };
-        const updated = [...slides, newSlide];
-        setSlides(updated);
-        saveHeroSlides(updated);
-        message.success('New hero slide added to homepage');
-      }
-      setSlideModalVisible(false);
-    });
-  };
-
-  const handleDeleteSlide = (slideId) => {
-    const updated = slides.filter((s) => s.id !== slideId);
-    setSlides(updated);
-    saveHeroSlides(updated);
-    message.success('Slide removed');
-  };
-
-  const handleToggleSlideActive = (slideId, active) => {
-    const updated = slides.map((s) => (s.id === slideId ? { ...s, active } : s));
-    setSlides(updated);
-    saveHeroSlides(updated);
-  };
-
-  // Filtered Products
-  const filteredProducts = useMemo(() => {
-    const list = Array.isArray(products) ? products : [];
-    return list.filter((p) => {
-      const matchStore =
-        selectedStoreFilter === 'all' ||
-        p.seller === selectedStoreFilter ||
-        p.shopId === selectedStoreFilter;
-      const matchCategory =
-        selectedCategoryFilter === 'all' || p.category === selectedCategoryFilter;
-      const matchSearch =
-        !productSearchText ||
-        (p.name && p.name.toLowerCase().includes(productSearchText.toLowerCase())) ||
-        (p.id && String(p.id).toLowerCase().includes(productSearchText.toLowerCase()));
-      const matchStock =
-        stockStatusFilter === 'all' ||
-        (stockStatusFilter === 'in_stock' && p.inStock !== false) ||
-        (stockStatusFilter === 'out_of_stock' && p.inStock === false);
-      return matchStore && matchCategory && matchSearch && matchStock;
-    });
-  }, [products, selectedStoreFilter, selectedCategoryFilter, productSearchText, stockStatusFilter]);
-
-  // Filtered Stores
-  const filteredStores = useMemo(() => {
-    const list = Array.isArray(stores) ? stores : [];
-    return list.filter((s) => {
-      if (!storeSearchText) return true;
-      const q = storeSearchText.toLowerCase();
-      return (
-        (s.name && s.name.toLowerCase().includes(q)) ||
-        (s.id && String(s.id).toLowerCase().includes(q)) ||
-        (s.summary && s.summary.toLowerCase().includes(q))
-      );
-    });
-  }, [stores, storeSearchText]);
-
-  // Statistics
-  const totalStoresCount = (Array.isArray(stores) ? stores : []).length;
-  const activeStoresCount = (Array.isArray(stores) ? stores : []).filter((s) => s.activeOnWebsite !== false).length;
-  const featuredStoresCount = (Array.isArray(stores) ? stores : []).filter((s) => s.featuredOnHome).length;
-  const totalProductsCount = (Array.isArray(products) ? products : []).length;
-  const activeProductsCount = (Array.isArray(products) ? products : []).filter((p) => p.visibleOnWebsite !== false).length;
-  const featuredProductsCount = (Array.isArray(products) ? products : []).filter((p) => p.featured).length;
-
-  return (
-    <Space direction="vertical" size={20} style={{ width: '100%' }}>
-      {/* Top Banner / Header Control Room */}
-      <Card
-        style={{
-          borderRadius: 16,
-          background: 'linear-gradient(135deg, #1e1b4b 0%, #312e81 60%, #4338ca 100%)',
-          border: 'none',
-          boxShadow: '0 8px 24px rgba(30, 27, 75, 0.25)',
-          color: '#ffffff',
-        }}
-        styles={{ body: { padding: '24px 28px' } }}
-      >
-        <Row gutter={[24, 20]} align="middle" justify="space-between">
-          <Col xs={24} lg={14}>
-            <Flex align="center" gap={12} wrap="wrap" style={{ marginBottom: 8 }}>
-              <Tag
-                color="gold"
-                style={{
-                  padding: '4px 12px',
-                  borderRadius: 20,
-                  fontSize: 12,
-                  fontWeight: 700,
-                  letterSpacing: 0.5,
-                }}
-              >
-                <CrownOutlined style={{ marginRight: 6 }} />
-                {t('owner_storefront_control_room', 'OWNER STOREFRONT CONTROL ROOM')}
-              </Tag>
-              <Tag color="cyan" style={{ borderRadius: 20, padding: '2px 10px' }}>
-                <CheckCircleOutlined style={{ marginRight: 4 }} />
-                {t('live_website_sync_active', 'Live Website Sync Active')}
-              </Tag>
-            </Flex>
-            <Title level={2} style={{ color: '#ffffff', margin: '4px 0 8px', fontWeight: 800 }}>
-              {t('frontend_website_management', 'Front End Website & Multi-Store Management')}
-            </Title>
-            <Paragraph style={{ color: 'rgba(255,255,255,0.85)', fontSize: 14, maxWidth: 640, margin: 0 }}>
-              {t('frontend_website_desc', 'Full master controller for the public customer website. Manage which stores appear on the storefront, control products and prices per store, configure homepage hero sliders, announcement banners, and test live storefronts.')}
-            </Paragraph>
-          </Col>
-
-          <Col xs={24} lg={10}>
-            <Flex justify="flex-end" gap={12} wrap="wrap">
-              <Button
-                type="primary"
-                size="large"
-                icon={<GlobalOutlined />}
-                onClick={() => window.open('/', '_blank')}
-                style={{
-                  borderRadius: 12,
-                  height: 44,
-                  fontWeight: 700,
-                  background: 'linear-gradient(135deg, #10b981, #059669)',
-                  border: 'none',
-                  boxShadow: '0 4px 14px rgba(16, 185, 129, 0.4)',
-                }}
-              >
-                {t('visit_public_website', 'Visit Public Website')} <ExportOutlined style={{ fontSize: 12 }} />
-              </Button>
-            </Flex>
-          </Col>
-        </Row>
-
-        <Divider style={{ borderColor: 'rgba(255,255,255,0.15)', margin: '20px 0' }} />
-
-        {/* Realtime KPI Bar */}
-        <Row gutter={[16, 16]}>
-          <Col xs={12} sm={8} md={4}>
-            <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '12px 16px' }}>
-              <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12 }}>{t('total_stores', 'Total Stores')}</Text>
-              <div style={{ fontSize: 22, fontWeight: 800, color: '#ffffff', marginTop: 4 }}>
-                {totalStoresCount}
-              </div>
-            </div>
-          </Col>
-          <Col xs={12} sm={8} md={4}>
-            <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '12px 16px' }}>
-              <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12 }}>{t('active_on_web', 'Active on Web')}</Text>
-              <div style={{ fontSize: 22, fontWeight: 800, color: '#4ade80', marginTop: 4 }}>
-                {activeStoresCount} <span style={{ fontSize: 12, fontWeight: 500, color: 'rgba(255,255,255,0.6)' }}>/ {totalStoresCount}</span>
-              </div>
-            </div>
-          </Col>
-          <Col xs={12} sm={8} md={4}>
-            <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '12px 16px' }}>
-              <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12 }}>{t('featured_stores', 'Featured Stores')}</Text>
-              <div style={{ fontSize: 22, fontWeight: 800, color: '#fbbf24', marginTop: 4 }}>
-                {featuredStoresCount}
-              </div>
-            </div>
-          </Col>
-          <Col xs={12} sm={8} md={4}>
-            <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '12px 16px' }}>
-              <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12 }}>{t('catalog_skus', 'Catalog SKUs')}</Text>
-              <div style={{ fontSize: 22, fontWeight: 800, color: '#ffffff', marginTop: 4 }}>
-                {totalProductsCount}
-              </div>
-            </div>
-          </Col>
-          <Col xs={12} sm={8} md={4}>
-            <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '12px 16px' }}>
-              <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12 }}>{t('active_web_skus', 'Active Web SKUs')}</Text>
-              <div style={{ fontSize: 22, fontWeight: 800, color: '#60a5fa', marginTop: 4 }}>
-                {activeProductsCount}
-              </div>
-            </div>
-          </Col>
-          <Col xs={12} sm={8} md={4}>
-            <div style={{ background: 'rgba(255,255,255,0.08)', borderRadius: 12, padding: '12px 16px' }}>
-              <Text style={{ color: 'rgba(255,255,255,0.7)', fontSize: 12 }}>{t('featured_products', 'Featured Products')}</Text>
-              <div style={{ fontSize: 22, fontWeight: 800, color: '#f472b6', marginTop: 4 }}>
-                {featuredProductsCount}
-              </div>
-            </div>
-          </Col>
-        </Row>
-      </Card>
-
-      {/* Main Tabs Navigation */}
-      <Tabs
-        activeKey={activeTab}
-        onChange={handleTabChange}
-        type="card"
-        size="large"
-        style={{
-          background: adminTheme.card,
-          borderRadius: 16,
-          padding: '16px 20px',
-          border: `1px solid ${adminTheme.border}`,
-        }}
-        items={[
-          {
-            key: 'stores',
-            label: (
-              <span>
-                <ShopOutlined style={{ marginRight: 6 }} />
-                {t('stores_controller', 'Stores Controller')} ({stores.length})
-              </span>
-            ),
-            children: (
-              <StoresControllerTab
-                stores={filteredStores}
-                searchText={storeSearchText}
-                onSearchChange={setStoreSearchText}
-                onToggleActive={handleToggleStoreActive}
-                onToggleFeatured={handleToggleStoreFeatured}
-                onEditStore={handleOpenStoreModal}
-                onDeleteStore={handleDeleteStore}
-                onInspectProducts={handleInspectStoreProducts}
-                onAddStore={() => handleOpenStoreModal(null)}
-                adminTheme={adminTheme}
-              />
-            ),
-          },
-          {
-            key: 'products',
-            label: (
-              <span>
-                <AppstoreOutlined style={{ marginRight: 6 }} />
-                {t('products_of_store', 'Products of Store')} ({filteredProducts.length})
-              </span>
-            ),
-            children: (
-              <ProductsControllerTab
-                products={filteredProducts}
-                stores={stores}
-                selectedStoreFilter={selectedStoreFilter}
-                onSelectStoreFilter={setSelectedStoreFilter}
-                selectedCategoryFilter={selectedCategoryFilter}
-                onSelectCategoryFilter={setSelectedCategoryFilter}
-                searchText={productSearchText}
-                onSearchChange={setProductSearchText}
-                stockStatusFilter={stockStatusFilter}
-                onStockStatusFilterChange={setStockStatusFilter}
-                onToggleVisibility={handleToggleProductVisibility}
-                onToggleFeatured={handleToggleProductFeatured}
-                onToggleStock={handleToggleProductStock}
-                onEditProduct={handleOpenProductModal}
-                onDeleteProduct={handleDeleteProduct}
-                onAddProduct={() => handleOpenProductModal(null)}
-                adminTheme={adminTheme}
-              />
-            ),
-          },
-          {
-            key: 'telegram',
-            label: (
-              <span>
-                <SendOutlined style={{ marginRight: 6, color: '#0284c7' }} />
-                {t('telegram_groups_bots', 'Telegram Groups & Bots')} ({telegramConfigs.length})
-              </span>
-            ),
-            children: (
-              <TelegramGroupsControllerTab
-                configs={telegramConfigs}
-                onRefreshConfigs={() => setTelegramConfigs(getAllStoreTelegramConfigs())}
-                routingLogs={routingLogs}
-                adminTheme={adminTheme}
-              />
-            ),
-          },
-          {
-            key: 'display',
-            label: (
-              <span>
-                <BgColorsOutlined style={{ marginRight: 6 }} />
-                {t('website_display_themes', 'Website Display & Themes')}
-              </span>
-            ),
-            children: (
-              <WebsiteDisplayTab
-                settings={settings}
-                setSettings={setSettings}
-                onSave={handleSaveDisplaySettings}
-                adminTheme={adminTheme}
-              />
-            ),
-          },
-          {
-            key: 'sliders',
-            label: (
-              <span>
-                <PictureOutlined style={{ marginRight: 6 }} />
-                {t('hero_sliders_banners', 'Hero Sliders & Banners')} ({slides.length})
-              </span>
-            ),
-            children: (
-              <HeroSlidersTab
-                slides={slides}
-                onToggleActive={handleToggleSlideActive}
-                onEditSlide={handleOpenSlideModal}
-                onDeleteSlide={handleDeleteSlide}
-                onAddSlide={() => handleOpenSlideModal(null)}
-                adminTheme={adminTheme}
-              />
-            ),
-          },
-          {
-            key: 'pages',
-            label: (
-              <span>
-                <FileTextOutlined style={{ marginRight: 6 }} />
-                {t('website_pages_info', 'Website Pages & Info')} ({pages.length})
-              </span>
-            ),
-            children: (
-              <WebsitePagesTab
-                pages={pages}
-                setPages={setPages}
-                adminTheme={adminTheme}
-              />
-            ),
-          },
-        ]}
-      />
-
-      {/* ======================================================== */}
-      {/* STORE CREATE / EDIT MODAL */}
-      {/* ======================================================== */}
-      <Modal
-        title={
-          <Flex align="center" gap={8}>
-            <ShopOutlined style={{ color: '#2563eb', fontSize: 18 }} />
-            <span>{editingStore ? 'Edit Store Channel' : 'Add New Store / Branch Storefront'}</span>
-          </Flex>
-        }
-        open={storeModalVisible}
-        onCancel={() => setStoreModalVisible(false)}
-        onOk={handleSaveStore}
-        okText={editingStore ? 'Save Store' : 'Create Store'}
-        width={720}
-        destroyOnHidden={false}
-      >
-        <Form form={storeForm} layout="vertical" style={{ marginTop: 16 }}>
-          <Row gutter={16}>
-            <Col span={14}>
-              <Form.Item
-                name="name"
-                label="Store Display Name"
-                rules={[{ required: true, message: 'Please enter store name' }]}
-              >
-                <Input placeholder="e.g. Aura Specialty Coffee Roasters" />
-              </Form.Item>
-            </Col>
-            <Col span={10}>
-              <Form.Item
-                name="slug"
-                label="Store Slug (URL Identifier)"
-                rules={[{ required: true, message: 'Please enter unique slug' }]}
-              >
-                <Input placeholder="e.g. aura-specialty-coffee" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="branch" label="Linked Branch Location">
-                <Select>
-                  {branches.map((b) => (
-                    <Option key={b.id} value={b.id}>
-                      {b.name}
-                    </Option>
-                  ))}
-                </Select>
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="openHours" label="Operating Hours">
-                <Input placeholder="e.g. 07:00 AM - 10:00 PM" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Form.Item name="summary" label="Store Description / Tagline">
-            <TextArea rows={2} placeholder="Direct-trade highland espresso roasts, iced lattes, and bakery pairings." />
-          </Form.Item>
-
-          <Form.Item name="specialties" label="Specialty Badges (comma separated)">
-            <Input placeholder="e.g. Highland Roasts, Pour-Over V60, Cold Brews" />
-          </Form.Item>
-
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="logo" label="Logo Image URL">
-                <Input placeholder="https://..." />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="heroImage" label="Hero Banner Image URL">
-                <Input placeholder="https://..." />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="contactPhone" label="Contact Phone">
-                <Input placeholder="+855 12 345 678" />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="telegramBot" label="Telegram Bot Handle">
-                <Input placeholder="@auraglobal_bot" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Divider style={{ margin: '12px 0 16px' }} />
-
-          <Row gutter={16}>
-            <Col span={8}>
-              <Form.Item name="activeOnWebsite" label="Show on Website" valuePropName="checked">
-                <Switch checkedChildren="Live" unCheckedChildren="Hidden" />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="featuredOnHome" label="Featured on Homepage" valuePropName="checked">
-                <Switch checkedChildren="Yes" unCheckedChildren="No" />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="isFlagship" label="Flagship Store" valuePropName="checked">
-                <Switch checkedChildren="Yes" unCheckedChildren="No" />
-              </Form.Item>
-            </Col>
-          </Row>
-        </Form>
-      </Modal>
-
-      {/* ======================================================== */}
-      {/* PRODUCT CREATE / EDIT MODAL */}
-      {/* ======================================================== */}
-      <Modal
-        title={
-          <Flex align="center" gap={8}>
-            <AppstoreOutlined style={{ color: '#10b981', fontSize: 18 }} />
-            <span>{editingProduct ? 'Edit Store Product' : 'Add Product to Store Catalog'}</span>
-          </Flex>
-        }
-        open={productModalVisible}
-        onCancel={() => setProductModalVisible(false)}
-        onOk={handleSaveProduct}
-        okText={editingProduct ? 'Save Product' : 'Create Product'}
-        width={680}
-        destroyOnHidden={false}
-      >
-        <Form form={productForm} layout="vertical" style={{ marginTop: 16 }}>
-          <Row gutter={16}>
-            <Col span={14}>
-              <Form.Item
-                name="name"
-                label="Product Title"
-                rules={[{ required: true, message: 'Please enter product title' }]}
-              >
-                <Input placeholder="e.g. Highland Arabica Whole Beans 250g" />
-              </Form.Item>
-            </Col>
-            <Col span={10}>
-              <Form.Item
-                name="seller"
-                label="Assigned Store / Seller"
-                rules={[{ required: true, message: 'Please select store' }]}
-              >
-                <Select placeholder="Select store">
-                  {stores.map((s) => (
-                    <Option key={s.id} value={s.id}>
-                      {s.name}
-                    </Option>
-                  ))}
-                </Select>
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Row gutter={16}>
-            <Col span={8}>
-              <Form.Item name="category" label="Category" rules={[{ required: true }]}>
-                <Select>
-                  {shopCategories.map((c) => (
-                    <Option key={c.id} value={c.id}>
-                      {c.name}
-                    </Option>
-                  ))}
-                </Select>
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="price" label="Selling Price ($)" rules={[{ required: true }]}>
-                <InputNumber min={0.1} step={0.5} style={{ width: '100%' }} prefix="$" />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="originalPrice" label="Original Price (Before discount)">
-                <InputNumber min={0.1} step={0.5} style={{ width: '100%' }} prefix="$" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="badge" label="Promotional Badge Tag">
-                <Select allowClear placeholder="Select badge">
-                  <Option value="✨ New Arrival">✨ New Arrival</Option>
-                  <Option value="🔥 Hot Deal">🔥 Hot Deal</Option>
-                  <Option value="👑 Bestseller">👑 Bestseller</Option>
-                  <Option value="🌿 Organic">🌿 Organic</Option>
-                  <Option value="⚡ 20% OFF">⚡ 20% OFF</Option>
-                  <Option value="🏆 Award Winning">🏆 Award Winning</Option>
-                </Select>
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="image" label="Image URL">
-                <Input placeholder="/assets/uploads/image.png or https://..." />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Form.Item name="description" label="Product Description">
-            <TextArea rows={2} placeholder="Tasting notes, provenance, ingredients, warranty, etc." />
-          </Form.Item>
-
-          <Divider style={{ margin: '12px 0 16px' }} />
-
-          <Row gutter={16}>
-            <Col span={8}>
-              <Form.Item name="visibleOnWebsite" label="Storefront Visible" valuePropName="checked">
-                <Switch checkedChildren="Live" unCheckedChildren="Hidden" />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="featured" label="Feature on Homepage" valuePropName="checked">
-                <Switch checkedChildren="Yes" unCheckedChildren="No" />
-              </Form.Item>
-            </Col>
-            <Col span={8}>
-              <Form.Item name="inStock" label="Stock Available" valuePropName="checked">
-                <Switch checkedChildren="In Stock" unCheckedChildren="Sold Out" />
-              </Form.Item>
-            </Col>
-          </Row>
-        </Form>
-      </Modal>
-
-      {/* ======================================================== */}
-      {/* HERO SLIDE MODAL */}
-      {/* ======================================================== */}
-      <Modal
-        title={
-          <Flex align="center" gap={8}>
-            <PictureOutlined style={{ color: '#8b5cf6', fontSize: 18 }} />
-            <span>{editingSlide ? 'Edit Hero Slider Slide' : 'Add New Homepage Slide'}</span>
-          </Flex>
-        }
-        open={slideModalVisible}
-        onCancel={() => setSlideModalVisible(false)}
-        onOk={handleSaveSlide}
-        okText={editingSlide ? 'Save Slide' : 'Add Slide'}
-        width={680}
-        destroyOnHidden={false}
-      >
-        <Form form={slideForm} layout="vertical" style={{ marginTop: 16 }}>
-          <Form.Item name="title" label="Headline / Main Title" rules={[{ required: true }]}>
-            <Input placeholder="e.g. Artisanal Specialty Coffee & Roastery" />
-          </Form.Item>
-
-          <Form.Item name="subtitle" label="Subtitle / Description">
-            <TextArea rows={2} placeholder="Direct-trade highland Arabica, signature espresso roasts..." />
-          </Form.Item>
-
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="badge" label="Badge Tag">
-                <Input placeholder="e.g. ☕ Single Origin Roastery" />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="buttonText" label="Call to Action Button Text">
-                <Input placeholder="e.g. Order Coffee Online" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Row gutter={16}>
-            <Col span={12}>
-              <Form.Item name="image" label="Slide Background Image URL" rules={[{ required: true }]}>
-                <Input placeholder="/assets/uploads/image.png or https://..." />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="link" label="Target Link URL">
-                <Input placeholder="/shops/sbc-store or /products" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Form.Item name="active" label="Slide Active on Homepage" valuePropName="checked">
-            <Switch checkedChildren="Active" unCheckedChildren="Draft" />
-          </Form.Item>
-        </Form>
-      </Modal>
-    </Space>
-  );
-}
-
-// ========================================================
-// TAB 1: STORES CONTROLLER COMPONENT
-// ========================================================
-function StoresControllerTab({
-  stores,
-  searchText,
-  onSearchChange,
-  onToggleActive,
-  onToggleFeatured,
-  onEditStore,
-  onDeleteStore,
-  onInspectProducts,
-  onAddStore,
-  adminTheme,
-}) {
-  const { t } = useTranslation();
-  const columns = [
-    {
-      title: t('store_brand', 'Store / Brand'),
-      key: 'store',
-      render: (_, record) => (
-        <Flex align="center" gap={12}>
-          <Avatar
-            src={record.logo}
-            shape="square"
-            size={46}
-            style={{
-              background: '#3b82f6',
-              borderRadius: 10,
-              fontWeight: 700,
-              fontSize: 16,
-            }}
-          >
-            {record.logoText || (record.name ? record.name.slice(0, 2).toUpperCase() : 'ST')}
-          </Avatar>
-          <div>
-            <Flex align="center" gap={6}>
-              <Text strong style={{ fontSize: 14.5, color: adminTheme.text }}>
-                {record.name}
-              </Text>
-              {record.isFlagship && (
-                <Tag color="gold" style={{ margin: 0, fontSize: 10.5, fontWeight: 700 }}>
-                  👑 FLAGSHIP
-                </Tag>
-              )}
-            </Flex>
-            <Text style={{ fontSize: 11.5, color: adminTheme.subtext, display: 'block' }}>
-              Slug: <code style={{ color: '#2563eb' }}>{record.slug || record.id}</code> &bull;{' '}
-              {record.branch}
-            </Text>
-          </div>
-        </Flex>
-      ),
-    },
-    {
-      title: t('specialties_tagline', 'Specialties & Tagline'),
-      key: 'summary',
-      render: (_, record) => (
-        <div>
-          <Text style={{ fontSize: 12, color: adminTheme.subtext, display: 'block', maxWidth: 280 }} ellipsis>
-            {record.summary}
-          </Text>
-          <div style={{ marginTop: 4 }}>
-            {(record.specialties || []).slice(0, 2).map((sp) => (
-              <Tag key={sp} color="blue" style={{ fontSize: 10.5, borderRadius: 6, margin: '2px 4px 2px 0' }}>
-                {sp}
-              </Tag>
-            ))}
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: t('hours_and_bot', 'Hours & Bot'),
-      key: 'hours',
-      render: (_, record) => (
-        <div>
-          <Text style={{ fontSize: 12, color: adminTheme.text, display: 'block' }}>
-            ⏰ {record.openHours || '07:00 AM - 10:00 PM'}
-          </Text>
-          <Text style={{ fontSize: 11, color: '#0284c7' }}>
-            🤖 {record.telegramBot || '@auraglobal_bot'}
-          </Text>
-        </div>
-      ),
-    },
-    {
-      title: t('website_live_status', 'Website Live Status'),
-      key: 'activeOnWebsite',
-      render: (_, record) => (
-        <Space direction="vertical" size={2}>
-          <Switch
-            checked={record.activeOnWebsite !== false}
-            onChange={(checked) => onToggleActive(record.id, checked)}
-            checkedChildren={t('visible', 'Visible')}
-            unCheckedChildren={t('hidden', 'Hidden')}
-            style={{
-              background: record.activeOnWebsite !== false ? '#10b981' : undefined,
-            }}
-          />
-          <Text style={{ fontSize: 11, color: adminTheme.subtext }}>
-            {record.activeOnWebsite !== false ? t('live_on_shops', 'Live on /shops') : t('hidden_from_public', 'Hidden from public')}
-          </Text>
-        </Space>
-      ),
-    },
-    {
-      title: t('featured_on_homepage', 'Featured on Homepage'),
-      key: 'featuredOnHome',
-      render: (_, record) => (
-        <Tooltip title={t('toggle_featured_tooltip', 'Toggle whether this store appears in the Homepage Featured Carousel')}>
-          <Button
-            type={record.featuredOnHome ? 'primary' : 'default'}
-            size="small"
-            icon={record.featuredOnHome ? <StarFilled style={{ color: '#fbbf24' }} /> : <StarOutlined />}
-            onClick={() => onToggleFeatured(record.id, !record.featuredOnHome)}
-            style={{
-              borderRadius: 8,
-              fontWeight: 600,
-              background: record.featuredOnHome ? '#fef3c7' : undefined,
-              borderColor: record.featuredOnHome ? '#f59e0b' : undefined,
-              color: record.featuredOnHome ? '#b45309' : undefined,
-            }}
-          >
-            {record.featuredOnHome ? t('featured', 'Featured') : t('standard', 'Standard')}
-          </Button>
-        </Tooltip>
-      ),
-    },
-    {
-      title: t('actions', 'Actions'),
-      key: 'actions',
-      width: 100,
-      align: 'center',
-      render: (_, record) => {
-        const actionItems = [
-          {
-            key: 'catalog',
-            icon: <AppstoreOutlined style={{ color: '#2563eb' }} />,
-            label: t('catalog', 'Catalog Products'),
-            onClick: () => onInspectProducts(record.id),
-          },
-          {
-            key: 'e_menu',
-            icon: <CoffeeOutlined style={{ color: '#A31D1D' }} />,
-            label: t('e_menu', 'Digital E-Menu'),
-            onClick: () => window.open(`/shop/menu/${record.slug || record.id}`, '_blank'),
-          },
-          {
-            key: 'telegram',
-            icon: <SendOutlined style={{ color: '#0284c7' }} />,
-            label: t('telegram', 'Telegram Mini App'),
-            onClick: () => window.open(`https://t.me/aura_emenu_order_bot/menu?startapp=shop_${record.slug || record.id}`, '_blank'),
-          },
-          {
-            key: 'open_store',
-            icon: <ExportOutlined />,
-            label: t('open_store', 'Open Store Page'),
-            onClick: () => window.open(`/shops/${record.id}`, '_blank'),
-          },
-          {
-            key: 'edit',
-            icon: <EditOutlined style={{ color: '#059669' }} />,
-            label: t('edit_store', 'Edit Store'),
-            onClick: () => onEditStore(record),
-          },
-          {
-            type: 'divider',
-          },
-          {
-            key: 'delete',
-            icon: <DeleteOutlined style={{ color: '#dc2626' }} />,
-            danger: true,
-            label: t('remove_store', 'Remove Store'),
-            onClick: () => {
-              Modal.confirm({
-                title: t('remove_store_title', 'Remove store from website?'),
-                content: t('remove_store_desc', 'This will remove the store showcase from the public directory.'),
-                okText: t('delete', 'Delete'),
-                okType: 'danger',
-                cancelText: t('cancel', 'Cancel'),
-                onOk: () => onDeleteStore(record.id),
-              });
-            },
-          },
-        ];
-
-        return <TableActionDropdown items={actionItems} />;
-      },
-    },
-  ];
-
-  return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
-        <Flex align="center" gap={12}>
-          <Input
-            prefix={<SearchOutlined style={{ color: adminTheme.subtext }} />}
-            placeholder={t('search_stores_placeholder', 'Search stores by name, slug, specialty...')}
-            value={searchText}
-            onChange={(e) => onSearchChange(e.target.value)}
-            style={{ width: 320, borderRadius: 10 }}
-            allowClear
-          />
-          <Text style={{ fontSize: 13, color: adminTheme.subtext }}>
-            {t('showing_stores_count', 'Showing {count} stores & brand channels').replace('{count}', stores.length)}
-          </Text>
-        </Flex>
-
-        <Space>
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={onAddStore}
-            style={{
-              borderRadius: 10,
-              background: '#2563eb',
-              border: 'none',
-              fontWeight: 600,
-            }}
-          >
-            {t('add_new_store_channel', 'Add New Store Channel')}
-          </Button>
-        </Space>
-      </Flex>
-
-      <Table
-        columns={columns}
-        dataSource={stores}
-        rowKey="id"
-        pagination={{ pageSize: 8, showSizeChanger: true }}
-        size="middle"
-        scroll={{ x: 800 }}
-      />
-    </Space>
-  );
-}
-
-// ========================================================
-// TAB 2: PRODUCTS OF STORE CONTROLLER COMPONENT
-// ========================================================
-function ProductsControllerTab({
-  products,
-  stores,
-  selectedStoreFilter,
-  onSelectStoreFilter,
-  selectedCategoryFilter,
-  onSelectCategoryFilter,
-  searchText,
-  onSearchChange,
-  stockStatusFilter,
-  onStockStatusFilterChange,
-  onToggleVisibility,
-  onToggleFeatured,
-  onToggleStock,
-  onEditProduct,
-  onDeleteProduct,
-  onAddProduct,
-  adminTheme,
-}) {
-  const { t } = useTranslation();
-  const columns = [
-    {
-      title: t('product_title_sku', 'Product Title & SKU'),
-      key: 'name',
-      render: (_, record) => (
-        <Flex align="center" gap={12}>
-          <Avatar
-            src={record.image}
-            shape="square"
-            size={48}
-            style={{ borderRadius: 10, border: '1px solid #e2e8f0', objectFit: 'cover' }}
-          />
-          <div>
-            <Text strong style={{ fontSize: 14, color: adminTheme.text, display: 'block' }}>
-              {record.name}
-            </Text>
-            <Flex align="center" gap={6} style={{ marginTop: 2 }}>
-              <Tag style={{ fontSize: 10.5, borderRadius: 4, margin: 0 }}>
-                {record.id}
-              </Tag>
-              {record.badge && (
-                <Tag color="orange" style={{ fontSize: 10.5, borderRadius: 4, margin: 0, fontWeight: 600 }}>
-                  {record.badge}
-                </Tag>
-              )}
-            </Flex>
-          </div>
-        </Flex>
-      ),
-    },
-    {
-      title: t('assigned_store', 'Assigned Store'),
-      key: 'store',
-      render: (_, record) => {
-        const store = stores.find((s) => s.id === record.seller || s.id === record.shopId);
-        return (
-          <div>
-            <Tag color="purple" style={{ fontSize: 12, borderRadius: 6, fontWeight: 600 }}>
-              <ShopOutlined style={{ marginRight: 4 }} />
-              {store?.name || record.shopName || t('global_catalog', 'Global Catalog')}
-            </Tag>
-            <div style={{ fontSize: 11, color: adminTheme.subtext, marginTop: 2 }}>
-              {t('category', 'Category')}: <b>{record.category}</b>
-            </div>
-          </div>
-        );
-      },
-    },
-    {
-      title: t('store_price', 'Store Price'),
-      key: 'price',
-      render: (_, record) => (
-        <div>
-          <Text strong style={{ fontSize: 14.5, color: '#16a34a' }}>
-            {formatCurrency(record.price)}
-          </Text>
-          {record.originalPrice && record.originalPrice > record.price && (
-            <Text delete style={{ fontSize: 11, color: adminTheme.subtext, marginLeft: 6 }}>
-              {formatCurrency(record.originalPrice)}
-            </Text>
-          )}
-        </div>
-      ),
-    },
-    {
-      title: t('storefront_visible', 'Storefront Visible'),
-      key: 'visible',
-      render: (_, record) => (
-        <Switch
-          checked={record.visibleOnWebsite !== false}
-          onChange={(checked) => onToggleVisibility(record.id, checked)}
-          checkedChildren={t('live', 'Live')}
-          unCheckedChildren={t('hidden', 'Hidden')}
-          size="small"
-        />
-      ),
-    },
-    {
-      title: t('featured_home', 'Featured (Home)'),
-      key: 'featured',
-      render: (_, record) => (
-        <Tooltip title={t('toggle_trending_deals', 'Toggle feature on website homepage Trending / Deals rail')}>
-          <Button
-            type="text"
-            icon={
-              record.featured ? (
-                <StarFilled style={{ color: '#fbbf24', fontSize: 18 }} />
-              ) : (
-                <StarOutlined style={{ color: adminTheme.subtext, fontSize: 18 }} />
-              )
-            }
-            onClick={() => onToggleFeatured(record.id, !record.featured)}
-          />
-        </Tooltip>
-      ),
-    },
-    {
-      title: t('inventory_stock', 'Inventory Stock'),
-      key: 'stock',
-      render: (_, record) => (
-        <Switch
-          checked={record.inStock !== false}
-          onChange={(checked) => onToggleStock(record.id, checked)}
-          checkedChildren={t('in_stock', 'In Stock')}
-          unCheckedChildren={t('sold_out', 'Sold Out')}
-          size="small"
-          style={{
-            background: record.inStock !== false ? '#10b981' : '#ef4444',
-          }}
-        />
-      ),
-    },
-    {
-      title: t('actions', 'Actions'),
-      key: 'actions',
-      width: 100,
-      align: 'center',
-      render: (_, record) => {
-        const actionItems = [
-          {
-            key: 'edit',
-            icon: <EditOutlined style={{ color: '#2563eb' }} />,
-            label: t('edit_product', 'Edit Price & Description'),
-            onClick: () => onEditProduct(record),
-          },
-          {
-            type: 'divider',
-          },
-          {
-            key: 'delete',
-            icon: <DeleteOutlined style={{ color: '#dc2626' }} />,
-            danger: true,
-            label: t('delete_product', 'Delete Product'),
-            onClick: () => {
-              Modal.confirm({
-                title: t('delete_product_confirm', 'Delete product from store catalog?'),
-                okText: t('delete', 'Delete'),
-                okType: 'danger',
-                cancelText: t('cancel', 'Cancel'),
-                onOk: () => onDeleteProduct(record.id),
-              });
-            },
-          },
-        ];
-
-        return <TableActionDropdown items={actionItems} />;
-      },
-    },
-  ];
-
-  return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      {/* Filters Bar */}
-      <Card
-        style={{
-          borderRadius: 12,
-          background: adminTheme.cardMuted,
-          border: `1px solid ${adminTheme.border}`,
-        }}
-        styles={{ body: { padding: '14px 18px' } }}
-      >
-        <Row gutter={[16, 12]} align="middle">
-          <Col xs={24} sm={12} md={6}>
-            <Text style={{ fontSize: 12, color: adminTheme.subtext, display: 'block', marginBottom: 4 }}>
-              {t('filter_by_store', '🏬 Filter by Store Channel:')}
-            </Text>
-            <Select
-              value={selectedStoreFilter}
-              onChange={onSelectStoreFilter}
-              style={{ width: '100%' }}
-            >
-              <Option value="all">🌟 {t('all_stores_count', 'All Stores ({count} Products)').replace('{count}', products.length)}</Option>
-              {stores.map((s) => (
-                <Option key={s.id} value={s.id}>
-                  {s.name} ({products.filter((p) => p.seller === s.id || p.shopId === s.id).length})
-                </Option>
-              ))}
-            </Select>
-          </Col>
-
-          <Col xs={24} sm={12} md={5}>
-            <Text style={{ fontSize: 12, color: adminTheme.subtext, display: 'block', marginBottom: 4 }}>
-              {t('category_filter_label', '🏷️ Category:')}
-            </Text>
-            <Select
-              value={selectedCategoryFilter}
-              onChange={onSelectCategoryFilter}
-              style={{ width: '100%' }}
-            >
-              <Option value="all">{t('all_categories', 'All Categories')}</Option>
-              {shopCategories.map((c) => (
-                <Option key={c.id} value={c.id}>
-                  {c.name}
-                </Option>
-              ))}
-            </Select>
-          </Col>
-
-          <Col xs={24} sm={12} md={5}>
-            <Text style={{ fontSize: 12, color: adminTheme.subtext, display: 'block', marginBottom: 4 }}>
-              {t('stock_status_label', '📦 Stock Status:')}
-            </Text>
-            <Select
-              value={stockStatusFilter}
-              onChange={onStockStatusFilterChange}
-              style={{ width: '100%' }}
-            >
-              <Option value="all">{t('all_statuses', 'All Statuses')}</Option>
-              <Option value="in_stock">{t('in_stock_only', 'In Stock Only')}</Option>
-              <Option value="out_of_stock">{t('sold_out_only', 'Sold Out Only')}</Option>
-            </Select>
-          </Col>
-
-          <Col xs={24} sm={12} md={8}>
-            <Text style={{ fontSize: 12, color: adminTheme.subtext, display: 'block', marginBottom: 4 }}>
-              {t('search_product_label', '🔍 Search Product:')}
-            </Text>
-            <Flex gap={8}>
-              <Input
-                prefix={<SearchOutlined style={{ color: adminTheme.subtext }} />}
-                placeholder={t('search_product_placeholder', 'Product title, SKU...')}
-                value={searchText}
-                onChange={(e) => onSearchChange(e.target.value)}
-                allowClear
-              />
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={onAddProduct}
-                style={{
-                  borderRadius: 10,
-                  background: '#10b981',
-                  border: 'none',
-                  fontWeight: 600,
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {t('add_sku', 'Add SKU')}
-              </Button>
-            </Flex>
-          </Col>
-        </Row>
-      </Card>
-
-      <Table
-        columns={columns}
-        dataSource={products}
-        rowKey="id"
-        pagination={{ pageSize: 10, showSizeChanger: true }}
-        size="middle"
-        scroll={{ x: 860 }}
-      />
-    </Space>
-  );
-}
-
-// ========================================================
-// TAB 3: WEBSITE DISPLAY & THEMES COMPONENT
-// ========================================================
-function WebsiteDisplayTab({ settings, setSettings, onSave, adminTheme }) {
-  const { t } = useTranslation();
-  const handleAnnouncementChange = (key, value) => {
-    setSettings((prev) => ({
-      ...prev,
-      announcement: {
-        ...prev.announcement,
-        [key]: value,
-      },
-    }));
-  };
-
-  const handleSectionToggle = (key, checked) => {
-    setSettings((prev) => ({
-      ...prev,
-      sections: {
-        ...prev.sections,
-        [key]: checked,
-      },
-    }));
-  };
-
-  const handleThemeChange = (key, value) => {
-    setSettings((prev) => ({
-      ...prev,
-      theme: {
-        ...prev.theme,
-        [key]: value,
-      },
-    }));
-  };
-
-  return (
-    <Space direction="vertical" size={20} style={{ width: '100%' }}>
-      {/* Announcement Bar Settings */}
-      <Card
-        title={
-          <Flex align="center" gap={8}>
-            <ThunderboltOutlined style={{ color: '#f59e0b' }} />
-            <span>{t('website_header_announcement_banner', 'Website Header Announcement Banner')}</span>
-          </Flex>
-        }
-        extra={
-          <Switch
-            checked={settings.announcement?.enabled !== false}
-            onChange={(checked) => handleAnnouncementChange('enabled', checked)}
-            checkedChildren={t('active', 'Active')}
-            unCheckedChildren={t('disabled', 'Disabled')}
-          />
-        }
-        style={{ borderRadius: 14, border: `1px solid ${adminTheme.border}` }}
-      >
-        <Row gutter={[16, 16]}>
-          <Col xs={24} md={14}>
-            <Text style={{ fontSize: 13, color: adminTheme.text, display: 'block', marginBottom: 6 }}>
-              {t('announcement_message_desc', 'Announcement Message (Appears at the very top of customer website):')}
-            </Text>
-            <TextArea
-              rows={2}
-              value={settings.announcement?.text || ''}
-              onChange={(e) => handleAnnouncementChange('text', e.target.value)}
-              placeholder="e.g. Free Delivery on all orders over $25 | Order via Telegram Mini App"
-            />
-          </Col>
-
-          <Col xs={24} md={10}>
-            <Text style={{ fontSize: 13, color: adminTheme.text, display: 'block', marginBottom: 6 }}>
-              {t('banner_bg_color', 'Banner Background Color:')}
-            </Text>
-            <Space wrap>
-              {[
-                { label: 'Emerald Green', color: '#059669' },
-                { label: 'Royal Blue', color: '#2563eb' },
-                { label: 'Sunset Amber', color: '#d97706' },
-                { label: 'Velvet Purple', color: '#7c3aed' },
-                { label: 'Charcoal Black', color: '#18181b' },
-              ].map((c) => (
-                <Button
-                  key={c.color}
-                  size="small"
-                  onClick={() => handleAnnouncementChange('bgColor', c.color)}
-                  style={{
-                    borderRadius: 8,
-                    background: c.color,
-                    color: '#ffffff',
-                    border:
-                      settings.announcement?.bgColor === c.color ? '2px solid #ffffff' : 'none',
-                    fontWeight: settings.announcement?.bgColor === c.color ? 700 : 500,
-                  }}
-                >
-                  {c.label}
-                </Button>
-              ))}
-            </Space>
-
-            <div style={{ marginTop: 12 }}>
-              <Text style={{ fontSize: 12, color: adminTheme.subtext, display: 'block', marginBottom: 4 }}>
-                {t('target_link', 'Target Link:')}
-              </Text>
-              <Input
-                value={settings.announcement?.link || '/shops'}
-                onChange={(e) => handleAnnouncementChange('link', e.target.value)}
-                placeholder="/shops or /shop/menu"
-              />
-            </div>
-          </Col>
-        </Row>
-      </Card>
-
-      {/* Homepage Sections Controller */}
-      <Card
-        title={
-          <Flex align="center" gap={8}>
-            <SlidersOutlined style={{ color: '#2563eb' }} />
-            <span>{t('homepage_visibility_controls', 'Homepage Section Visibility Controls')}</span>
-          </Flex>
-        }
-        style={{ borderRadius: 14, border: `1px solid ${adminTheme.border}` }}
-      >
-        <Text style={{ color: adminTheme.subtext, fontSize: 13, display: 'block', marginBottom: 16 }}>
-          {t('enable_disable_content_blocks', 'Enable or disable specific content blocks on the customer homepage:')}
-        </Text>
-
-        <Row gutter={[20, 16]}>
-          {[
-            { key: 'heroSlider', label: t('hero_slider_label', 'Hero Slides & Promo Carousel'), desc: t('hero_slider_desc', 'Top rotating banners with CTA buttons') },
-            { key: 'featuredStores', label: t('featured_stores_label', 'Featured Multi-Store Showcase'), desc: t('featured_stores_desc', 'Horizontal cards of flagship cafes & stores') },
-            { key: 'popularCategories', label: t('popular_categories_label', 'Popular Categories Rail'), desc: t('popular_categories_desc', 'Coffee, Bakery, Dining, Tech gadgets') },
-            { key: 'trendingProducts', label: t('trending_products_label', 'Trending Store Products'), desc: t('trending_products_desc', 'Featured SKUs from across all stores') },
-            { key: 'telegramBanner', label: t('telegram_banner_label', 'Telegram Mini App Bar'), desc: t('telegram_banner_desc', 'Direct QR code and 1-click bot ordering launch') },
-            { key: 'customerReviews', label: t('customer_reviews_label', 'Customer Testimonials'), desc: t('customer_reviews_desc', 'Verified customer feedback and star ratings') },
-            { key: 'branchLocations', label: t('branch_locations_label', 'Multi-Branch Map & Locations'), desc: t('branch_locations_desc', 'Store opening hours and physical addresses') },
-          ].map((sec) => (
-            <Col xs={24} sm={12} key={sec.key}>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  padding: '12px 16px',
-                  borderRadius: 12,
-                  background: adminTheme.cardMuted,
-                  border: `1px solid ${adminTheme.border}`,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600, color: adminTheme.text }}>{sec.label}</div>
-                  <div style={{ fontSize: 11, color: adminTheme.subtext }}>{sec.desc}</div>
-                </div>
-                <Switch
-                  checked={settings.sections?.[sec.key] !== false}
-                  onChange={(checked) => handleSectionToggle(sec.key, checked)}
-                />
-              </div>
-            </Col>
-          ))}
-        </Row>
-      </Card>
-
-      {/* Storefront Layout & Currency */}
-      <Card
-        title={
-          <Flex align="center" gap={8}>
-            <SettingOutlined style={{ color: '#10b981' }} />
-            <span>{t('storefront_layout_currency', 'Storefront Layout, Currency & Ordering Preferences')}</span>
-          </Flex>
-        }
-        style={{ borderRadius: 14, border: `1px solid ${adminTheme.border}` }}
-      >
-        <Row gutter={[20, 16]}>
-          <Col xs={24} md={8}>
-            <Text style={{ fontSize: 13, color: adminTheme.text, display: 'block', marginBottom: 6 }}>
-              {t('default_products_grid_mode', 'Default Products Grid Mode:')}
-            </Text>
-            <Radio.Group
-              value={settings.theme?.layoutMode || 'grid'}
-              onChange={(e) => handleThemeChange('layoutMode', e.target.value)}
-              buttonStyle="solid"
-            >
-              <Radio.Button value="grid">{t('grid_4_col', 'Grid (4 Columns)')}</Radio.Button>
-              <Radio.Button value="compact">{t('compact_list', 'Compact List')}</Radio.Button>
-            </Radio.Group>
-          </Col>
-
-          <Col xs={24} md={8}>
-            <Text style={{ fontSize: 13, color: adminTheme.text, display: 'block', marginBottom: 6 }}>
-              {t('currency_display', 'Currency Display:')}
-            </Text>
-            <Radio.Group
-              value={settings.theme?.currency || 'USD'}
-              onChange={(e) => handleThemeChange('currency', e.target.value)}
-              buttonStyle="solid"
-            >
-              <Radio.Button value="USD">USD ($)</Radio.Button>
-              <Radio.Button value="KHR">KHR (៛)</Radio.Button>
-              <Radio.Button value="DUAL">Dual ($ &amp; ៛)</Radio.Button>
-            </Radio.Group>
-          </Col>
-
-          <Col xs={24} md={8}>
-            <Text style={{ fontSize: 13, color: adminTheme.text, display: 'block', marginBottom: 6 }}>
-              {t('direct_telegram_ordering', 'Direct Telegram Bot Ordering:')}
-            </Text>
-            <Switch
-              checked={settings.theme?.directTelegramOrder !== false}
-              onChange={(checked) => handleThemeChange('directTelegramOrder', checked)}
-              checkedChildren={t('enabled', 'Enabled')}
-              unCheckedChildren={t('disabled', 'Disabled')}
-            />
-            <Text style={{ fontSize: 11, color: adminTheme.subtext, display: 'block', marginTop: 4 }}>
-              {t('direct_checkout_redirects', 'Direct checkout redirects cart to Telegram Bot')}
-            </Text>
-          </Col>
-        </Row>
-      </Card>
-
-      <Flex justify="flex-end">
-        <Button
-          type="primary"
-          size="large"
-          icon={<SaveOutlined />}
-          onClick={onSave}
-          style={{
-            borderRadius: 12,
-            height: 44,
-            fontWeight: 700,
-            background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
-            border: 'none',
-            boxShadow: '0 4px 14px rgba(37, 99, 235, 0.35)',
-            padding: '0 24px',
-          }}
-        >
-          {t('save_all_display_settings', 'Save All Display Settings')}
-        </Button>
-      </Flex>
-    </Space>
-  );
-}
-
-// ========================================================
-// TAB 4: HERO SLIDERS & BANNERS COMPONENT
-// ========================================================
-function HeroSlidersTab({
-  slides,
-  onToggleActive,
-  onEditSlide,
-  onDeleteSlide,
-  onAddSlide,
-  adminTheme,
-}) {
-  const { t } = useTranslation();
-  const columns = [
-    {
-      title: t('slide_preview_title', 'Slide Preview & Title'),
-      key: 'title',
-      render: (_, record) => (
-        <Flex align="center" gap={14}>
-          <img
-            src={record.image}
-            alt={record.title}
-            style={{
-              width: 90,
-              height: 54,
-              borderRadius: 8,
-              objectFit: 'cover',
-              border: '1px solid #cbd5e1',
-            }}
-          />
-          <div>
-            <Tag color="purple" style={{ fontSize: 10.5, borderRadius: 4, margin: '0 0 4px 0' }}>
-              {record.badge || 'Slide'}
-            </Tag>
-            <Text strong style={{ fontSize: 14, color: adminTheme.text, display: 'block' }}>
-              {record.title}
-            </Text>
-            <Text style={{ fontSize: 11.5, color: adminTheme.subtext }} ellipsis>
-              {record.subtitle}
-            </Text>
-          </div>
-        </Flex>
-      ),
-    },
-    {
-      title: t('call_to_action', 'Call to Action'),
-      key: 'cta',
-      render: (_, record) => (
-        <div>
-          <Tag color="blue" style={{ fontSize: 11.5, fontWeight: 600 }}>
-            {record.buttonText || 'Explore'}
-          </Tag>
-          <div style={{ fontSize: 11, color: adminTheme.subtext, marginTop: 4 }}>
-            Link: <code style={{ color: '#2563eb' }}>{record.link}</code>
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: t('active_status', 'Active Status'),
-      key: 'active',
-      render: (_, record) => (
-        <Switch
-          checked={record.active !== false}
-          onChange={(checked) => onToggleActive(record.id, checked)}
-          checkedChildren={t('live', 'Live')}
-          unCheckedChildren={t('draft', 'Draft')}
-          size="small"
-        />
-      ),
-    },
-    {
-      title: t('actions', 'Actions'),
-      key: 'actions',
-      width: 100,
-      align: 'center',
-      render: (_, record) => {
-        const actionItems = [
-          {
-            key: 'edit',
-            icon: <EditOutlined style={{ color: '#2563eb' }} />,
-            label: t('edit_slide', 'Edit Slide'),
-            onClick: () => onEditSlide(record),
-          },
-          {
-            type: 'divider',
-          },
-          {
-            key: 'delete',
-            icon: <DeleteOutlined style={{ color: '#dc2626' }} />,
-            danger: true,
-            label: t('delete_slide', 'Delete Slide'),
-            onClick: () => {
-              Modal.confirm({
-                title: t('delete_slide_confirm', 'Delete slide from hero carousel?'),
-                okText: t('delete', 'Delete'),
-                okType: 'danger',
-                cancelText: t('cancel', 'Cancel'),
-                onOk: () => onDeleteSlide(record.id),
-              });
-            },
-          },
-        ];
-
-        return <TableActionDropdown items={actionItems} />;
-      },
-    },
-  ];
-
-  return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Flex justify="space-between" align="center" wrap="wrap" gap={12}>
-        <Text style={{ color: adminTheme.subtext, fontSize: 13 }}>
-          {t('manage_hero_sliders_desc', 'Manage dynamic hero slider carousels and promotional campaign banners on the website homepage.')}
-        </Text>
-        <Button
-          type="primary"
-          icon={<PlusOutlined />}
-          onClick={onAddSlide}
-          style={{
-            borderRadius: 10,
-            background: '#8b5cf6',
-            border: 'none',
-            fontWeight: 600,
-          }}
-        >
-          {t('add_hero_slide', 'Add Hero Slide')}
-        </Button>
-      </Flex>
-
-      <Table
-        columns={columns}
-        dataSource={slides}
-        rowKey="id"
-        pagination={false}
-        size="middle"
-        scroll={{ x: 700 }}
-      />
-    </Space>
-  );
-}
-
-// ========================================================
-// TAB 5: WEBSITE PAGES COMPONENT
-// ========================================================
-function WebsitePagesTab({ pages, setPages, adminTheme }) {
-  const { t } = useTranslation();
+  });
+  const [savingLoginUi, setSavingLoginUi] = useState(false);
+
+  // Store Catalog Drawer State (Read-only view of Inventory products for a specific store)
+  const [catalogDrawerStore, setCatalogDrawerStore] = useState(null);
+  const [catalogSearch, setCatalogSearch] = useState('');
+
+  // Modals for Store, Banner, Page, Menu, Post, FAQ
+  const [shopModalOpen, setShopModalOpen] = useState(false);
+  const [editingShop, setEditingShop] = useState(null);
+  const [shopForm] = Form.useForm();
+
+  const [bannerModalOpen, setBannerModalOpen] = useState(false);
+  const [editingBanner, setEditingBanner] = useState(null);
+  const [bannerForm] = Form.useForm();
+
+  const [pageModalOpen, setPageModalOpen] = useState(false);
   const [editingPage, setEditingPage] = useState(null);
-  const [modalVisible, setModalVisible] = useState(false);
-  const [form] = Form.useForm();
+  const [pageForm] = Form.useForm();
 
-  const handleEdit = (page) => {
-    setEditingPage(page);
-    form.setFieldsValue(page);
-    setModalVisible(true);
-  };
+  const [menuModalOpen, setMenuModalOpen] = useState(false);
+  const [editingMenu, setEditingMenu] = useState(null);
+  const [menuForm] = Form.useForm();
 
-  const handleSave = () => {
-    form.validateFields().then((vals) => {
-      const updated = pages.map((p) =>
-        p.id === editingPage.id ? { ...p, ...vals, lastUpdated: new Date().toISOString().slice(0, 10) } : p
-      );
-      setPages(updated);
-      savePublicPages(updated);
-      message.success(t('page_saved', 'Page saved'));
-      setModalVisible(false);
-    });
-  };
+  const [postModalOpen, setPostModalOpen] = useState(false);
+  const [editingPost, setEditingPost] = useState(null);
+  const [postForm] = Form.useForm();
 
-  const columns = [
-    {
-      title: t('page_title_slug', 'Page Title & Slug'),
-      key: 'title',
-      render: (_, record) => (
-        <div>
-          <Text strong style={{ fontSize: 14, color: adminTheme.text }}>
-            {record.title}
-          </Text>
-          <div style={{ fontSize: 11, color: adminTheme.subtext, marginTop: 2 }}>
-            URL: <code style={{ color: '#2563eb' }}>/{record.slug}</code>
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: t('category', 'Category'),
-      dataIndex: 'category',
-      key: 'category',
-      render: (v) => <Tag color="blue">{v}</Tag>,
-    },
-    {
-      title: t('status', 'Status'),
-      dataIndex: 'status',
-      key: 'status',
-      render: (v) => (
-        <Tag color={v === 'published' ? 'green' : 'orange'} style={{ textTransform: 'capitalize' }}>
-          {v}
-        </Tag>
-      ),
-    },
-    {
-      title: t('views', 'Views'),
-      dataIndex: 'views',
-      key: 'views',
-      render: (v) => <Text style={{ fontWeight: 600 }}>{v?.toLocaleString() || 0}</Text>,
-    },
-    {
-      title: t('last_updated', 'Last Updated'),
-      dataIndex: 'lastUpdated',
-      key: 'lastUpdated',
-    },
-    {
-      title: t('actions', 'Actions'),
-      key: 'actions',
-      width: 100,
-      align: 'center',
-      render: (_, record) => {
-        const actionItems = [
-          {
-            key: 'edit',
-            icon: <EditOutlined style={{ color: '#2563eb' }} />,
-            label: t('edit_page', 'Edit Page'),
-            onClick: () => handleEdit(record),
-          },
-          {
-            key: 'preview',
-            icon: <ExportOutlined style={{ color: '#059669' }} />,
-            label: t('open_page', 'Open Live Page'),
-            onClick: () => window.open(`/${record.slug}`, '_blank'),
-          },
-        ];
+  const [faqModalOpen, setFaqModalOpen] = useState(false);
+  const [editingFaq, setEditingFaq] = useState(null);
+  const [faqForm] = Form.useForm();
 
-        return <TableActionDropdown items={actionItems} />;
-      },
-    },
-  ];
+  const [settingsForm] = Form.useForm();
 
-  return (
-    <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Table columns={columns} dataSource={pages} rowKey="id" pagination={false} size="middle" scroll={{ x: 750 }} />
+  useEffect(() => {
+    setActiveTab(mapMenuToTab(menuFromUrl));
+  }, [menuFromUrl]);
 
-      <Modal
-        title={t('edit_content_page', 'Edit Content Page')}
-        open={modalVisible}
-        onCancel={() => setModalVisible(false)}
-        onOk={handleSave}
-        destroyOnHidden={false}
-      >
-        <Form form={form} layout="vertical" style={{ marginTop: 16 }}>
-          <Form.Item name="title" label={t('page_title', 'Page Title')} rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="slug" label={t('url_slug', 'URL Slug')} rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="category" label={t('category', 'Category')}>
-            <Input />
-          </Form.Item>
-          <Form.Item name="summary" label={t('summary_excerpt', 'Summary / Excerpt')}>
-            <TextArea rows={3} />
-          </Form.Item>
-        </Form>
-      </Modal>
-    </Space>
-  );
-}
-
-// ========================================================
-// TAB: TELEGRAM MULTI-STORE GROUP MANAGEMENT & BOT PERMISSIONS
-// ========================================================
-function TelegramGroupsControllerTab({ configs, onRefreshConfigs, routingLogs, adminTheme }) {
-  const { t } = useTranslation();
-  const [editModalVisible, setEditModalVisible] = useState(false);
-  const [editingConfig, setEditingConfig] = useState(null);
-  const [modalTestResult, setModalTestResult] = useState(null);
-  const [form] = Form.useForm();
-  const [sendingTestMap, setSendingTestMap] = useState({});
-
-  const handleOpenEdit = (config) => {
-    setEditingConfig(config);
-    setModalTestResult(null);
-    form.setFieldsValue({
-      storeName: config.storeName,
-      groupTitle: config.groupTitle,
-      groupId: config.groupId || config.telegram_group_chat_id,
-      botUsername: config.botUsername || config.telegram_bot_username || '@auraglobal_bot',
-      botToken: '', // Never display raw token
-      groupInviteLink: config.groupInviteLink || '',
-      telegram_enabled: config.telegram_enabled !== false,
-      canSendOrders: config.permissions?.canSendOrders !== false,
-      canUpdateStatus: config.permissions?.canUpdateStatus !== false,
-      notifySoundAlert: config.permissions?.notifySoundAlert !== false,
-      dailySummary: config.permissions?.dailySummary !== false,
-    });
-    setEditModalVisible(true);
-  };
-
-  const handleSaveModal = async () => {
+  // Fetch all live data from backend APIs
+  const fetchAllWebsiteData = useCallback(async () => {
+    setLoading(true);
     try {
-      const vals = await form.validateFields();
-      saveStoreTelegramConfig(editingConfig.storeSlug, {
-        groupTitle: vals.groupTitle?.trim(),
-        groupId: vals.groupId?.trim(),
-        telegram_group_chat_id: vals.groupId?.trim(),
-        botUsername: vals.botUsername?.trim(),
-        telegram_bot_username: vals.botUsername?.trim(),
-        botToken: vals.botToken?.trim() || undefined,
-        telegram_enabled: vals.telegram_enabled,
-        groupInviteLink: vals.groupInviteLink?.trim(),
-        permissions: {
-          canSendOrders: vals.canSendOrders,
-          canUpdateStatus: vals.canUpdateStatus,
-          notifySoundAlert: vals.notifySoundAlert,
-          dailySummary: vals.dailySummary,
-        },
-      });
-      message.success(`Dedicated Telegram settings saved for ${editingConfig.storeName}`);
-      setEditModalVisible(false);
-      onRefreshConfigs();
-    } catch (_) {}
-  };
+      const [shopsRes, prodsRes, bannersRes, settingsRes, cmsBootRes] = await Promise.allSettled([
+        axios.get('/api/shops'),
+        axios.get('/api/products?limit=500'),
+        axios.get('/api/banners'),
+        axios.get('/api/shop-settings'),
+        axios.get('/api/cms/bootstrap'),
+      ]);
 
-  const handleSendTest = async (storeSlug) => {
-    setSendingTestMap((prev) => ({ ...prev, [storeSlug]: true }));
-    try {
-      const res = await sendTestGroupNotification(storeSlug);
-      setSendingTestMap((prev) => ({ ...prev, [storeSlug]: false }));
-      if (res.success) {
-        message.success({
-          content: res.message,
-          duration: 6,
-        });
-      } else {
-        message.error({
-          content: res.message || res.error || 'Failed sending test ping to Telegram',
-          duration: 8,
-        });
+      // 1. Stores (aura_companies where group_name = 'biller')
+      if (shopsRes.status === 'fulfilled') {
+        const list = shopsRes.value.data?.data || shopsRes.value.data;
+        if (Array.isArray(list) && list.length > 0) {
+          setShops(list);
+          localStorage.setItem(STOREFRONT_KEYS.SHOPS, JSON.stringify(list));
+        }
       }
-      onRefreshConfigs();
+
+      // 2. Products (Strictly from InventoryModel / aura_products)
+      if (prodsRes.status === 'fulfilled') {
+        const list = Array.isArray(prodsRes.value.data?.data)
+          ? prodsRes.value.data.data
+          : Array.isArray(prodsRes.value.data?.data?.products)
+          ? prodsRes.value.data.data.products
+          : [];
+        setProducts(list);
+        localStorage.setItem(STOREFRONT_KEYS.LIVE_PRODUCTS, JSON.stringify(list));
+      }
+
+      // 3. Hero Banners
+      if (bannersRes.status === 'fulfilled') {
+        const list = bannersRes.value.data?.data || bannersRes.value.data;
+        if (Array.isArray(list)) {
+          setBanners(list);
+          localStorage.setItem(STOREFRONT_KEYS.BANNERS, JSON.stringify(list));
+        }
+      }
+
+      // 4. CMS Bootstrap (Pages, Menus, Posts, FAQs, Settings)
+      let mergedSettings = { ...LOAD_SHOP_SETTINGS() };
+      if (settingsRes.status === 'fulfilled' && settingsRes.value.data?.data) {
+        mergedSettings = { ...mergedSettings, ...settingsRes.value.data.data };
+      }
+      if (cmsBootRes.status === 'fulfilled' && cmsBootRes.value.data?.data) {
+        const cms = cmsBootRes.value.data.data;
+        if (Array.isArray(cms.pages) && cms.pages.length > 0) {
+          setPages(cms.pages);
+          localStorage.setItem(STOREFRONT_KEYS.PAGES, JSON.stringify(cms.pages));
+        }
+        if (Array.isArray(cms.menus)) setMenus(cms.menus);
+        if (Array.isArray(cms.posts)) setPosts(cms.posts);
+        if (Array.isArray(cms.faqs)) setFaqs(cms.faqs);
+        if (cms.settings) {
+          mergedSettings = {
+            ...mergedSettings,
+            storefront_title: cms.settings.site_name || mergedSettings.storefront_title,
+            tagline: cms.settings.tagline || mergedSettings.tagline,
+            support_phone: cms.settings.phone || mergedSettings.support_phone,
+            support_email: cms.settings.email || mergedSettings.support_email,
+            address: cms.settings.address || mergedSettings.address,
+            site_logo: cms.settings.site_logo || mergedSettings.site_logo,
+            facebook_url: cms.settings.facebook_url || mergedSettings.facebook_url,
+          };
+        }
+      }
+      setShopSettings(mergedSettings);
+      settingsForm.setFieldsValue(mergedSettings);
+      if (mergedSettings.admin_login_ui && typeof mergedSettings.admin_login_ui === 'object') {
+        const syncedUi = { ...DEFAULT_ADMIN_LOGIN_UI, ...mergedSettings.admin_login_ui };
+        setLoginUi(syncedUi);
+        try {
+          localStorage.setItem(ADMIN_LOGIN_UI_STORAGE_KEY, JSON.stringify(syncedUi));
+        } catch (_) {}
+      }
     } catch (err) {
-      setSendingTestMap((prev) => ({ ...prev, [storeSlug]: false }));
-      message.error(`Test connection error: ${err.message}`);
+      console.warn('Website data sync note:', err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [settingsForm]);
+
+  useEffect(() => {
+    fetchAllWebsiteData();
+    const onProductsUpdated = () => fetchAllWebsiteData();
+    window.addEventListener('aura_live_products_updated', onProductsUpdated);
+    return () => window.removeEventListener('aura_live_products_updated', onProductsUpdated);
+  }, [fetchAllWebsiteData]);
+
+  // Compute product count and stock count per store from Inventory products
+  const storeStatsMap = useMemo(() => {
+    const map = {};
+    shops.forEach((s) => {
+      map[Number(s.id)] = { totalProducts: 0, activeProducts: 0, featuredProducts: 0, totalStock: 0 };
+    });
+    products.forEach((p) => {
+      const bid = Number(p.biller_id || p.storeId || p.shop_id || 3);
+      if (!map[bid]) {
+        map[bid] = { totalProducts: 0, activeProducts: 0, featuredProducts: 0, totalStock: 0 };
+      }
+      map[bid].totalProducts += 1;
+      if (p.status !== 0 && p.status !== 'inactive') map[bid].activeProducts += 1;
+      if (p.featured) map[bid].featuredProducts += 1;
+      map[bid].totalStock += Number(p.quantity ?? p.stockCount ?? 0);
+    });
+    return map;
+  }, [shops, products]);
+
+  const handleToggleWebsiteOnline = async (checked) => {
+    toggleModule('ecommerce', checked);
+    toggleModule('shop', checked);
+    try {
+      await axios.post(
+        '/api/admin/modules/toggle-master',
+        { module_key: 'ecommerce', is_enabled: checked ? 1 : 0 },
+        { headers: getAuthHeaders() }
+      );
+    } catch (_) {}
+    message.success(
+      checked
+        ? 'Website ត្រូវបានបើកដំណើរការជាសាធារណៈ (Public Website is now ONLINE)'
+        : 'Website ត្រូវបានដាក់ក្នុងទម្រង់ជួសជុល (Maintenance Mode enabled)'
+    );
+  };
+
+  // Quick toggle product featured / status directly in Inventory
+  const handleQuickUpdateInventoryProduct = async (product, updates) => {
+    try {
+      await axios.put(
+        `/api/products/${product.id}`,
+        {
+          ...product,
+          ...updates,
+          biller_id: Number(product.biller_id || product.storeId || product.shop_id || 3),
+        },
+        { headers: getAuthHeaders() }
+      );
+      message.success(`បានកែប្រែស្ថានភាពទំនិញ "${product.name}" ក្នុង Inventory!`);
+      fetchAllWebsiteData();
+      window.dispatchEvent(new CustomEvent('aura_live_products_updated'));
+    } catch (err) {
+      message.error('បរាជ័យក្នុងការកែប្រែទំនិញ: ' + (err.response?.data?.message || err.message));
     }
   };
 
-  const handleTestFromModal = async () => {
-    if (!editingConfig) return;
+  // ============================================================================
+  // STORE CRUD (aura_companies where group_name = 'biller')
+  // ============================================================================
+  const handleToggleShopEmenu = async (shop, checked) => {
     try {
-      const vals = await form.validateFields();
-      const storeSlug = editingConfig.storeSlug;
-      setSendingTestMap((prev) => ({ ...prev, [storeSlug]: true }));
-      setModalTestResult(null);
-
-      // Save latest inputs first
-      saveStoreTelegramConfig(storeSlug, {
-        groupTitle: vals.groupTitle?.trim(),
-        groupId: vals.groupId?.trim(),
-        telegram_group_chat_id: vals.groupId?.trim(),
-        botUsername: vals.botUsername?.trim(),
-        telegram_bot_username: vals.botUsername?.trim(),
-        botToken: vals.botToken?.trim() || undefined,
-        telegram_enabled: vals.telegram_enabled,
-        groupInviteLink: vals.groupInviteLink?.trim(),
-      });
-
-      const res = await sendTestGroupNotification(storeSlug, {
-        groupId: vals.groupId?.trim(),
-        groupTitle: vals.groupTitle?.trim(),
-        botUsername: vals.botUsername?.trim(),
-        botToken: vals.botToken?.trim() || undefined,
-      });
-
-      setSendingTestMap((prev) => ({ ...prev, [storeSlug]: false }));
-      setModalTestResult(res);
-
-      if (res.success) {
-        message.success({
-          content: res.message,
-          duration: 6,
-        });
-      } else {
-        message.error({
-          content: res.message || res.error,
-          duration: 8,
-        });
+      const res = await axios.patch(
+        `/api/shops/${shop.id}/emenu`,
+        { emenu_enabled: checked },
+        { headers: getAuthHeaders() }
+      );
+      if (res.data?.success !== false) {
+        setShops((prev) =>
+          prev.map((item) => (Number(item.id) === Number(shop.id) ? { ...item, emenu_enabled: checked } : item))
+        );
+        message.success(
+          checked
+            ? `${shop.company || shop.name}: Web eMenu (/menu) enabled`
+            : `${shop.company || shop.name}: Web eMenu (/menu) disabled`
+        );
+        window.dispatchEvent(new CustomEvent('aura_storefront_updated'));
       }
-      onRefreshConfigs();
+    } catch (err) {
+      message.error('Failed to update eMenu setting: ' + (err.response?.data?.message || err.message));
+    }
+  };
+
+  const handleToggleShopTelegram = async (shop, checked) => {
+    try {
+      const res = await axios.patch(
+        `/api/shops/${shop.id}/telegram`,
+        { telegram_enabled: checked },
+        { headers: getAuthHeaders() }
+      );
+      if (res.data?.success !== false) {
+        setShops((prev) =>
+          prev.map((item) => (Number(item.id) === Number(shop.id) ? { ...item, telegram_enabled: checked } : item))
+        );
+        message.success(
+          checked
+            ? `${shop.company || shop.name}: Telegram Mini App (/tma & Bot) enabled`
+            : `${shop.company || shop.name}: Telegram Mini App (/tma & Bot) disabled`
+        );
+        window.dispatchEvent(new CustomEvent('aura_storefront_updated'));
+      }
+    } catch (err) {
+      message.error('Failed to update Telegram setting: ' + (err.response?.data?.message || err.message));
+    }
+  };
+
+  const handleOpenShopModal = (shop = null) => {
+    setEditingShop(shop);
+    if (shop) {
+      shopForm.setFieldsValue({
+        name: shop.company || shop.name,
+        slug: shop.slug || shop.store_slug || '',
+        category: shop.category || 'Retail & Wholesale Store',
+        city: shop.city || 'Phnom Penh',
+        address: shop.address || '',
+        phone: shop.phone || '',
+        email: shop.email || '',
+        open_hours: shop.open_hours || '08:00 AM - 08:00 PM',
+        logo: shop.logo || '',
+        banner: shop.banner || '',
+        status: shop.status || 'active',
+        emenu_enabled: Boolean(Number(shop.emenu_enabled)),
+        telegram_enabled: shop.telegram_enabled === undefined ? true : Boolean(Number(shop.telegram_enabled)),
+      });
+    } else {
+      shopForm.resetFields();
+      shopForm.setFieldsValue({
+        category: 'Retail & Wholesale Store',
+        city: 'Phnom Penh',
+        open_hours: '08:00 AM - 08:00 PM',
+        status: 'active',
+        emenu_enabled: false,
+        telegram_enabled: true,
+      });
+    }
+    setShopModalOpen(true);
+  };
+
+  const handleSaveShop = async () => {
+    try {
+      const vals = await shopForm.validateFields();
+      const payload = {
+        ...vals,
+        company: vals.name,
+        emenu_enabled: Boolean(vals.emenu_enabled),
+        telegram_enabled: vals.telegram_enabled !== false,
+        id: editingShop?.id,
+      };
+      if (editingShop?.id) {
+        await axios.put(`/api/shops/${editingShop.id}`, payload, { headers: getAuthHeaders() });
+        message.success(`បានរក្សាទុកព័ត៌មានហាង "${vals.name}" ដោយជោគជ័យ!`);
+      } else {
+        await axios.post('/api/shops', payload, { headers: getAuthHeaders() });
+        message.success(`បានបង្កើតហាងថ្មី "${vals.name}" ដោយជោគជ័យ!`);
+      }
+      setShopModalOpen(false);
+      fetchAllWebsiteData();
+      window.dispatchEvent(new CustomEvent('aura_storefront_updated'));
+    } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញគ្រប់ព័ត៌មានដែលចាំបាច់ (Required): ${missing.join(', ')}`);
+        return;
+      }
+      message.error(err.response?.data?.message || 'សូមពិនិត្យព័ត៌មានហាងឡើងវិញ');
+    }
+  };
+
+  // ============================================================================
+  // HERO BANNER CRUD (/api/banners)
+  // ============================================================================
+  const handleOpenBannerModal = (banner = null) => {
+    setEditingBanner(banner);
+    if (banner) {
+      bannerForm.setFieldsValue({
+        title: banner.title,
+        subtitle: banner.subtitle,
+        badge: banner.badge || 'FEATURED',
+        cta_text: banner.cta_text || 'Shop Now',
+        cta_link: banner.cta_link || '/products',
+        image: banner.image || banner.image_url || '',
+        sort_order: banner.sort_order || 1,
+        status: banner.status || 'active',
+      });
+    } else {
+      bannerForm.resetFields();
+      bannerForm.setFieldsValue({
+        badge: 'SPECIAL OFFER',
+        cta_text: 'Explore Products',
+        cta_link: '/products',
+        sort_order: banners.length + 1,
+        status: 'active',
+      });
+    }
+    setBannerModalOpen(true);
+  };
+
+  const handleSaveBanner = async () => {
+    try {
+      const vals = await bannerForm.validateFields();
+      if (editingBanner?.id) {
+        await axios.put(`/api/banners/${editingBanner.id}`, vals, { headers: getAuthHeaders() });
+        message.success('បានកែប្រែផ្ទាំងបដា (Hero Banner) ដោយជោគជ័យ!');
+      } else {
+        await axios.post('/api/banners', vals, { headers: getAuthHeaders() });
+        message.success('បានបន្ថែមផ្ទាំងបដាថ្មីដោយជោគជ័យ!');
+      }
+      setBannerModalOpen(false);
+      fetchAllWebsiteData();
+      window.dispatchEvent(new CustomEvent('aura_storefront_updated'));
+    } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញគ្រប់ព័ត៌មានផ្ទាំងបដាដែលចាំបាច់ (Required): ${missing.join(', ')}`);
+        return;
+      }
+      message.error(err.response?.data?.message || 'បរាជ័យក្នុងការរក្សាទុកផ្ទាំងបដា');
+    }
+  };
+
+  const handleDeleteBanner = async (id) => {
+    try {
+      await axios.delete(`/api/banners/${id}`, { headers: getAuthHeaders() });
+      message.success('បានលុបផ្ទាំងបដាដោយជោគជ័យ');
+      fetchAllWebsiteData();
+      window.dispatchEvent(new CustomEvent('aura_storefront_updated'));
+    } catch (err) {
+      message.error('បរាជ័យក្នុងការលុបផ្ទាំងបដា');
+    }
+  };
+
+  // ============================================================================
+  // CMS PAGES, MENUS, POSTS & FAQS CRUD (/api/cms/*)
+  // ============================================================================
+  const handleSavePage = async () => {
+    try {
+      const vals = await pageForm.validateFields();
+      const slug =
+        vals.slug ||
+        String(vals.title || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '');
+      const payload = { ...vals, slug, id: editingPage?.id };
+      if (editingPage?.id) {
+        await axios.put(`/api/cms/pages/${editingPage.id}`, payload, { headers: getAuthHeaders() });
+      } else {
+        await axios.post('/api/cms/pages', payload, { headers: getAuthHeaders() });
+      }
+      message.success('បានរក្សាទុកទំព័រ (Page) ដោយជោគជ័យ!');
+      setPageModalOpen(false);
+      fetchAllWebsiteData();
+    } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញគ្រប់ព័ត៌មានទំព័រដែលចាំបាច់ (Required): ${missing.join(', ')}`);
+        return;
+      }
+      message.error('បរាជ័យក្នុងការរក្សាទុកទំព័រ');
+    }
+  };
+
+  const handleDeletePage = async (id) => {
+    try {
+      await axios.delete(`/api/cms/pages/${id}`, { headers: getAuthHeaders() });
+      message.success('បានលុបទំព័រដោយជោគជ័យ');
+      fetchAllWebsiteData();
+    } catch (_) {
+      setPages((prev) => prev.filter((p) => p.id !== id));
+    }
+  };
+
+  const handleSaveMenu = async () => {
+    try {
+      const vals = await menuForm.validateFields();
+      if (editingMenu?.id) {
+        await axios.put(`/api/cms/menus/${editingMenu.id}`, vals, { headers: getAuthHeaders() });
+      } else {
+        await axios.post('/api/cms/menus', vals, { headers: getAuthHeaders() });
+      }
+      message.success('បានរក្សាទុកម៉ឺនុយ (Navigation Menu) ដោយជោគជ័យ!');
+      setMenuModalOpen(false);
+      fetchAllWebsiteData();
+    } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញគ្រប់ព័ត៌មានម៉ឺនុយដែលចាំបាច់ (Required): ${missing.join(', ')}`);
+        return;
+      }
+      message.error('បរាជ័យក្នុងការរក្សាទុកម៉ឺនុយ');
+    }
+  };
+
+  const handleDeleteMenu = async (id) => {
+    try {
+      await axios.delete(`/api/cms/menus/${id}`, { headers: getAuthHeaders() });
+      message.success('បានលុបម៉ឺនុយដោយជោគជ័យ');
+      fetchAllWebsiteData();
     } catch (_) {}
   };
 
-  const columns = [
-    {
-      title: t('store_channel', 'Store Channel'),
-      key: 'store',
-      render: (_, record) => (
-        <Flex align="center" gap={12}>
-          <div
-            style={{
-              width: 44,
-              height: 44,
-              borderRadius: 12,
-              background: '#eff6ff',
-              border: '1px solid #bfdbfe',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 20,
-            }}
-          >
-            {record.storeEmoji || '🏬'}
-          </div>
-          <div>
-            <Flex align="center" gap={6}>
-              <Text strong style={{ fontSize: 14.5, color: adminTheme.text }}>
-                {record.storeName}
-              </Text>
-              {record.telegram_enabled === false ? (
-                <Tag color="default" style={{ fontSize: 10, margin: 0 }}>{t('disabled', 'Disabled')}</Tag>
-              ) : (
-                <Tag color="success" style={{ fontSize: 10, margin: 0 }}>{t('active', 'Active')}</Tag>
-              )}
-            </Flex>
-            <Text style={{ fontSize: 11.5, color: adminTheme.subtext, display: 'block', marginTop: 2 }}>
-              Slug: <code style={{ color: '#2563eb' }}>{record.storeSlug}</code> &bull; Owner:{' '}
-              <b>{record.ownerName || 'Yin'}</b>
-            </Text>
-          </div>
-        </Flex>
-      ),
-    },
-    {
-      title: t('dedicated_telegram_group_chat', 'Dedicated Telegram Group Chat'),
-      key: 'group',
-      render: (_, record) => (
-        <div>
-          <Flex align="center" gap={6}>
-            <Text strong style={{ fontSize: 13, color: adminTheme.text }}>
-              {record.groupTitle || 'Group Not Named'}
-            </Text>
-          </Flex>
-          <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Tag
-              color="blue"
-              style={{
-                fontFamily: 'monospace',
-                fontWeight: 700,
-                fontSize: 11.5,
-                borderRadius: 6,
-                padding: '2px 8px',
-                margin: 0,
-              }}
-            >
-              ID: {record.groupId || record.telegram_group_chat_id || 'Not Set'}
-            </Tag>
-            <Tooltip title={t('copy_group_id', 'Copy Group ID')}>
-              <Button
-                type="text"
-                size="small"
-                icon={<CopyOutlined style={{ fontSize: 11 }} />}
-                onClick={() => {
-                  navigator.clipboard.writeText(record.groupId || record.telegram_group_chat_id);
-                  message.success(`Group ID copied!`);
-                }}
-              />
-            </Tooltip>
-          </div>
-        </div>
-      ),
-    },
-    {
-      title: t('dedicated_bot_status', 'Dedicated Bot & Status'),
-      key: 'bot',
-      render: (_, record) => {
-        const isConnected = record.status === 'connected' || record.botStatus === 'connected';
-        return (
-          <div>
-            <Text strong style={{ fontSize: 13, color: '#0284c7', display: 'block' }}>
-              🤖 {record.botUsername || record.telegram_bot_username || '@aura_emenu_order_bot'}
-            </Text>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-              <Tag
-                color={isConnected ? 'green' : 'error'}
-                style={{ fontSize: 10.5, borderRadius: 6, fontWeight: 700, margin: 0 }}
-              >
-                {isConnected ? (
-                  <>
-                    <CheckCircleOutlined style={{ marginRight: 4 }} />
-                    {t('connected', 'Connected')}
-                  </>
-                ) : (
-                  <>
-                    <CloseCircleOutlined style={{ marginRight: 4 }} />
-                    {t('connection_error', 'Connection Error')}
-                  </>
-                )}
-              </Tag>
-              <Tooltip title="Token encrypted with AES-256 at rest">
-                <Tag color="default" style={{ fontSize: 10, borderRadius: 6, margin: 0, fontFamily: 'monospace' }}>
-                  🔒 {record.botTokenPreview || '8613686...1lCw'}
-                </Tag>
-              </Tooltip>
-            </div>
-          </div>
-        );
-      },
-    },
-    {
-      title: t('bot_permissions', 'Bot Permissions'),
-      key: 'permissions',
-      render: (_, record) => (
-        <Space direction="vertical" size={2}>
-          <Tag color={record.permissions?.canSendOrders !== false ? 'cyan' : 'default'} style={{ fontSize: 10.5, borderRadius: 6, margin: 0 }}>
-            ✓ Kitchen Tickets
-          </Tag>
-          <Tag color={record.permissions?.canUpdateStatus !== false ? 'geekblue' : 'default'} style={{ fontSize: 10.5, borderRadius: 6, margin: 0 }}>
-            ✓ Group Status Actions
-          </Tag>
-          <Tag color={record.permissions?.notifySoundAlert !== false ? 'gold' : 'default'} style={{ fontSize: 10.5, borderRadius: 6, margin: 0 }}>
-            ✓ Sound Alerts
-          </Tag>
-        </Space>
-      ),
-    },
-    {
-      title: t('orders_routed', 'Orders Routed'),
-      key: 'stats',
-      render: (_, record) => (
-        <div>
-          <Text strong style={{ fontSize: 14, color: '#10b981', display: 'block' }}>
-            {record.stats?.totalOrdersRouted || 0} Tickets
-          </Text>
-          <Text style={{ fontSize: 11, color: adminTheme.subtext }}>
-            Last: {record.stats?.lastRoutedAt || 'Never'}
-          </Text>
-        </div>
-      ),
-    },
-    {
-      title: t('actions', 'Actions'),
-      key: 'actions',
-      width: 100,
-      align: 'center',
-      render: (_, record) => {
-        const botName = (record.botUsername || record.telegram_bot_username || '@aura_emenu_order_bot').replace('@', '');
-        const actionItems = [
-          {
-            key: 'test',
-            icon: <ThunderboltFilled style={{ color: '#0284c7' }} />,
-            label: t('test_connection', 'Test Connection'),
-            onClick: () => handleSendTest(record.storeSlug),
-          },
-          {
-            key: 'settings',
-            icon: <SettingOutlined style={{ color: '#2563eb' }} />,
-            label: t('settings', 'Configure Telegram Bot'),
-            onClick: () => handleOpenEdit(record),
-          },
-          {
-            key: 'open_bot',
-            icon: <ExportOutlined />,
-            label: 'Open Bot in Telegram',
-            onClick: () => window.open(`https://t.me/${botName}?startgroup=true`, '_blank'),
-          },
-        ];
+  const handleSavePost = async () => {
+    try {
+      const vals = await postForm.validateFields();
+      const slug =
+        vals.slug ||
+        String(vals.title || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '');
+      const payload = { ...vals, slug };
+      if (editingPost?.id) {
+        await axios.put(`/api/cms/posts/${editingPost.id}`, payload, { headers: getAuthHeaders() });
+      } else {
+        await axios.post('/api/cms/posts', payload, { headers: getAuthHeaders() });
+      }
+      message.success('បានរក្សាទុកអត្ថបទ (Article) ដោយជោគជ័យ!');
+      setPostModalOpen(false);
+      fetchAllWebsiteData();
+    } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញគ្រប់ព័ត៌មានអត្ថបទដែលចាំបាច់ (Required): ${missing.join(', ')}`);
+        return;
+      }
+      message.error('បរាជ័យក្នុងការរក្សាទុកអត្ថបទ');
+    }
+  };
 
-        return <TableActionDropdown items={actionItems} />;
-      },
-    },
-  ];
+  const handleDeletePost = async (id) => {
+    try {
+      await axios.delete(`/api/cms/posts/${id}`, { headers: getAuthHeaders() });
+      message.success('បានលុបអត្ថបទដោយជោគជ័យ');
+      fetchAllWebsiteData();
+    } catch (_) {}
+  };
+
+  const handleSaveFaq = async () => {
+    try {
+      const vals = await faqForm.validateFields();
+      if (editingFaq?.id) {
+        await axios.put(`/api/cms/faqs/${editingFaq.id}`, vals, { headers: getAuthHeaders() });
+      } else {
+        await axios.post('/api/cms/faqs', vals, { headers: getAuthHeaders() });
+      }
+      message.success('បានរក្សាទុកសំណួរចម្លើយ (FAQ) ដោយជោគជ័យ!');
+      setFaqModalOpen(false);
+      fetchAllWebsiteData();
+    } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញសំណួរនិងចម្លើយដែលចាំបាច់ (Required): ${missing.join(', ')}`);
+        return;
+      }
+      message.error('បរាជ័យក្នុងការរក្សាទុក FAQ');
+    }
+  };
+
+  const handleDeleteFaq = async (id) => {
+    try {
+      await axios.delete(`/api/cms/faqs/${id}`, { headers: getAuthHeaders() });
+      message.success('បានលុប FAQ ដោយជោគជ័យ');
+      fetchAllWebsiteData();
+    } catch (_) {}
+  };
+
+  // ============================================================================
+  // BRANDING & WEBSITE SETTINGS SAVE (/api/shop-settings & /api/cms/settings)
+  // ============================================================================
+  const handleSaveWebsiteSettings = async () => {
+    try {
+      const vals = await settingsForm.validateFields();
+      const nextSettings = { ...shopSettings, ...vals };
+      setShopSettings(nextSettings);
+      localStorage.setItem(STOREFRONT_KEYS.SETTINGS, JSON.stringify(nextSettings));
+
+      await Promise.allSettled([
+        axios.post('/api/shop-settings', nextSettings, { headers: getAuthHeaders() }),
+        axios.put(
+          '/api/cms/settings',
+          {
+            site_name: nextSettings.storefront_title,
+            tagline: nextSettings.tagline,
+            phone: nextSettings.support_phone,
+            email: nextSettings.support_email,
+            address: nextSettings.address,
+            site_logo: nextSettings.site_logo,
+            facebook_url: nextSettings.facebook_url,
+          },
+          { headers: getAuthHeaders() }
+        ),
+      ]);
+
+      window.dispatchEvent(new CustomEvent('aura_storefront_updated'));
+      window.dispatchEvent(
+        new CustomEvent('aura_cms_settings_updated', {
+          detail: {
+            site_name: nextSettings.storefront_title,
+            site_logo: nextSettings.site_logo,
+            phone: nextSettings.support_phone,
+          },
+        })
+      );
+      message.success('បានរក្សាទុកការកំណត់ Website & Branding ដោយជោគជ័យ!');
+    } catch (err) {
+      message.error('បរាជ័យក្នុងការរក្សាទុកការកំណត់');
+    }
+  };
+
+  // ============================================================================
+  // ADMIN LOGIN UI SETTINGS SAVE & RESET (/api/shop-settings -> admin_login_ui)
+  // ============================================================================
+  const handleSelectLoginPreset = (presetKey) => {
+    const p = ADMIN_LOGIN_UI_PRESETS[presetKey];
+    if (!p) return;
+    setLoginUi((prev) => ({
+      ...prev,
+      preset: p.key,
+      card_theme: p.defaultCardTheme,
+      accent_color: p.defaultAccent,
+      bg_mode: 'preset',
+      bg_gradient: p.bg,
+    }));
+  };
+
+  const handleSaveLoginUi = async (overrideUi = null) => {
+    const nextUi = { ...DEFAULT_ADMIN_LOGIN_UI, ...(overrideUi || loginUi) };
+    setSavingLoginUi(true);
+    try {
+      setLoginUi(nextUi);
+      setShopSettings((prev) => ({ ...prev, admin_login_ui: nextUi }));
+      localStorage.setItem(ADMIN_LOGIN_UI_STORAGE_KEY, JSON.stringify(nextUi));
+      await axios.post(
+        '/api/shop-settings',
+        { admin_login_ui: nextUi },
+        { headers: getAuthHeaders() }
+      );
+      window.dispatchEvent(new CustomEvent('aura_admin_login_ui_updated', { detail: nextUi }));
+      message.success(
+        isKh
+          ? 'បានរក្សាទុកការកំណត់ UI ផ្ទាំង Login Admin ដោយជោគជ័យ!'
+          : 'Admin Login UI settings saved and applied live!'
+      );
+    } catch (err) {
+      message.error(
+        isKh
+          ? 'បរាជ័យក្នុងការរក្សាទុកការកំណត់ UI ផ្ទាំង Login Admin'
+          : 'Failed to save Admin Login UI settings'
+      );
+    } finally {
+      setSavingLoginUi(false);
+    }
+  };
+
+  const handleResetLoginUi = async () => {
+    await handleSaveLoginUi({ ...DEFAULT_ADMIN_LOGIN_UI });
+  };
+
+  // Filtered products for Store Catalog Drawer
+  const storeDrawerProducts = useMemo(() => {
+    if (!catalogDrawerStore) return [];
+    const targetId = Number(catalogDrawerStore.id);
+    return products.filter((p) => {
+      const pBiller = Number(p.biller_id || p.storeId || p.shop_id || 3);
+      const matchStore = pBiller === targetId;
+      const matchQuery =
+        !catalogSearch ||
+        (p.name && p.name.toLowerCase().includes(catalogSearch.toLowerCase())) ||
+        (p.code && p.code.toLowerCase().includes(catalogSearch.toLowerCase()));
+      return matchStore && matchQuery;
+    });
+  }, [catalogDrawerStore, products, catalogSearch]);
 
   return (
-    <Space direction="vertical" size={20} style={{ width: '100%' }}>
-      {/* Intro Banner */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* TOP UNIFIED HEADER */}
       <Card
         style={{
           borderRadius: 14,
-          background: 'linear-gradient(135deg, #0284c7 0%, #0369a1 100%)',
-          color: '#ffffff',
-          border: 'none',
+          borderTop: `1px solid ${adminTheme.border}`,
+          borderRight: `1px solid ${adminTheme.border}`,
+          borderBottom: `1px solid ${adminTheme.border}`,
+          borderLeft: '5px solid #2563eb',
+          background: adminTheme.surface,
         }}
-        styles={{ body: { padding: '20px 24px' } }}
+        styles={{ body: { padding: '16px 22px' } }}
       >
-        <Row gutter={[20, 16]} align="middle" justify="space-between">
-          <Col xs={24} md={16}>
-            <Tag color="gold" style={{ fontWeight: 800, borderRadius: 20, padding: '2px 10px', marginBottom: 8 }}>
-              {t('dedicated_telegram_bots_title', 'DEDICATED TELEGRAM BOTS & MULTI-GROUP ROUTING')}
-            </Tag>
-            <Title level={3} style={{ color: '#ffffff', margin: '4px 0 6px', fontWeight: 800 }}>
-              {t('independent_store_bots', 'Independent Store Bots & Groups')}
-            </Title>
-            <Paragraph style={{ color: 'rgba(255,255,255,0.9)', fontSize: 13.5, margin: 0, maxWidth: 720 }}>
-              {t('independent_store_bots_desc', 'Each store has its own dedicated Telegram Bot token and dedicated Telegram staff Group Chat. When a customer submits an order, THAT store\'s bot dispatches the itemized invoice to the store group and directly to the customer.')}
-            </Paragraph>
-          </Col>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <Space align="center" size={10}>
+              <GlobalOutlined style={{ fontSize: 22, color: '#2563eb' }} />
+              <Title level={4} style={{ margin: 0, color: adminTheme.text }}>
+                {isKh ? 'ប្រព័ន្ធគ្រប់គ្រង Website & ហាងរួមតែមួយគត់' : 'Unified Website & Storefront Control Center'}
+              </Title>
+              <Tag color={isWebsiteOnline ? 'success' : 'error'} style={{ fontWeight: 700, borderRadius: 6 }}>
+                {isWebsiteOnline
+                  ? (isKh ? '🟢 WEBSITE ONLINE' : '🟢 WEBSITE ONLINE')
+                  : (isKh ? '🔴 ផ្អាកដំណើរការ (MAINTENANCE)' : '🔴 MAINTENANCE MODE')}
+              </Tag>
+            </Space>
+            <div style={{ fontSize: 13, color: adminTheme.subtext, marginTop: 4 }}>
+              {isKh ? (
+                <>
+                  រួមបញ្ចូលមុខងារ <strong>Front-End, Store-Front, E-commerce & Website, និង Website CMS</strong> មកក្នុងកន្លែងតែមួយ • ទំនិញទាំងអស់ត្រូវបានគ្រប់គ្រងផ្តាច់មុខនៅក្នុង{' '}
+                  <a onClick={() => navigate('/admins/products')} style={{ fontWeight: 700, color: '#2563eb' }}>
+                    Inventory → បញ្ជីទំនិញ
+                  </a>
+                </>
+              ) : (
+                <>
+                  Unified management of <strong>Front-End, Store-Front, E-commerce & Website, and Website CMS</strong> • All products are managed exclusively in{' '}
+                  <a onClick={() => navigate('/admins/products')} style={{ fontWeight: 700, color: '#2563eb' }}>
+                    Inventory → List Products
+                  </a>
+                </>
+              )}
+            </div>
+          </div>
 
-          <Col xs={24} md={8}>
-            <Flex justify="flex-end" gap={10} wrap="wrap">
-              <Button
-                type="primary"
-                icon={<LinkOutlined />}
-                onClick={() => window.open('https://t.me/BotFather', '_blank')}
-                style={{
-                  borderRadius: 10,
-                  height: 40,
-                  fontWeight: 700,
-                  background: '#ffffff',
-                  color: '#0284c7',
-                  border: 'none',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
-                }}
-              >
-                {t('create_bot_father', 'Create Bot on @BotFather')}
-              </Button>
-            </Flex>
-          </Col>
-        </Row>
+          <Space wrap>
+            <Button icon={<ReloadOutlined />} loading={loading} onClick={fetchAllWebsiteData}>
+              {isKh ? 'ធ្វើសមកាលកម្មទិន្នន័យ' : 'Sync Data'}
+            </Button>
+            <Button
+              icon={<BarcodeOutlined />}
+              onClick={() => navigate('/admins/products')}
+              style={{ fontWeight: 700, borderColor: '#2563eb', color: '#2563eb' }}
+            >
+              {isKh ? 'ទៅកាន់ Inventory' : 'Go to Inventory'}
+            </Button>
+            <Button
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => navigate('/admins/products?action=add')}
+              style={{ fontWeight: 700, background: '#16a34a', borderColor: '#16a34a' }}
+            >
+              {isKh ? 'បង្កើតទំនិញថ្មី' : 'Add Product'}
+            </Button>
+            <Button
+              type="primary"
+              icon={<RocketOutlined />}
+              onClick={() => window.open('/', '_blank')}
+              style={{ fontWeight: 700, background: '#2563eb' }}
+            >
+              {isKh ? 'មើល Website ផ្ទាល់' : 'Preview Live Website'}
+            </Button>
+          </Space>
+        </div>
       </Card>
 
-      {/* Stores & Groups Table */}
-      <Table
-        columns={columns}
-        dataSource={configs}
-        rowKey="storeSlug"
-        pagination={false}
-        size="middle"
-        scroll={{ x: 920 }}
-      />
-
-      {/* Real-time Order Routing Log */}
+      {/* MAIN 5-TAB WORKSPACE */}
       <Card
-        title={
-          <Flex align="center" gap={8}>
-            <ThunderboltFilled style={{ color: '#10b981' }} />
-            <span>{t('recent_telegram_invoice_activity', 'Recent Telegram Order Invoice Activity')}</span>
-          </Flex>
-        }
-        extra={
-          <Button size="small" icon={<ReloadOutlined />} onClick={onRefreshConfigs}>
-            {t('refresh_logs', 'Refresh Logs')}
-          </Button>
-        }
-        style={{ borderRadius: 14, border: `1px solid ${adminTheme.border}` }}
+        style={{ borderRadius: 14, border: `1px solid ${adminTheme.border}`, background: adminTheme.surface }}
+        styles={{ body: { padding: '16px 22px' } }}
       >
-        <Table
-          dataSource={routingLogs}
-          rowKey="id"
-          pagination={{ pageSize: 5 }}
-          size="small"
-          scroll={{ x: 750 }}
-          columns={[
+        <Tabs
+          activeKey={activeTab}
+          onChange={(key) => {
+            setActiveTab(key);
+            navigate(`/admins?module=front-end&menu=${key}`, { replace: true });
+          }}
+          type="card"
+          items={[
+            // =================================================================
+            // TAB 1: WEBSITE OVERVIEW, TEMPLATE & INVENTORY SYNC
+            // =================================================================
             {
-              title: 'Time',
-              dataIndex: 'timestamp',
-              key: 'timestamp',
-              render: (t) => <span style={{ fontFamily: 'monospace', fontSize: 12 }}>{t}</span>,
-            },
-            {
-              title: 'Order Ref',
-              dataIndex: 'orderRef',
-              key: 'orderRef',
-              render: (r, row) => (
-                <Tag color={row.type === 'TEST_ALERT' ? 'purple' : 'green'} style={{ fontWeight: 700 }}>
-                  {r}
-                </Tag>
+              key: 'website-overview',
+              label: (
+                <span style={{ fontWeight: 700 }}>
+                  <AppstoreOutlined style={{ marginRight: 6 }} />
+                  {isKh ? '១. ផ្ទាំងគ្រប់គ្រងរួម' : '1. Overview'}
+                </span>
               ),
-            },
-            {
-              title: 'Store Channel',
-              dataIndex: 'storeName',
-              key: 'storeName',
-              render: (n) => <Text strong>{n}</Text>,
-            },
-            {
-              title: 'Target Telegram Group ID',
-              key: 'group',
-              render: (_, row) => (
-                <div>
-                  <Text style={{ fontSize: 12, display: 'block' }}>{row.groupTitle}</Text>
-                  <Tag color="blue" style={{ fontFamily: 'monospace', fontSize: 11 }}>
-                    {row.groupId}
-                  </Tag>
+              children: (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 18, paddingTop: 8 }}>
+                  <Alert
+                    type="info"
+                    showIcon
+                    icon={<CheckCircleOutlined />}
+                    message={
+                      <strong>
+                        {isKh
+                          ? 'គោលការណ៍គ្រប់គ្រងទំនិញតែមួយគត់ (Single Source of Truth: Inventory → បញ្ជីទំនិញ)'
+                          : 'Single Source of Truth Catalog Policy: Inventory → Products'}
+                      </strong>
+                    }
+                    description={
+                      <span>
+                        {isKh
+                          ? <>ទំនិញដែលបង្ហាញនៅលើទំព័រដើម Website (<code>/</code>), ទំព័រទំនិញ (<code>/products</code>), និងតាមហាងនីមួយៗ (<code>/shops/:id</code>) គឺទាញចេញដោយផ្ទាល់ពីតារាង <strong>Inventory → List Products</strong> ១០០%។ នៅពេលអ្នកបង្កើត ឬកែប្រែទំនិញក្នុង Inventory ដោយជ្រើសរើសហាង (Store) វានឹងបង្ហាញនៅលើ Website ភ្លាមៗដោយស្វ័យប្រវត្តិ។</>
+                          : <>All products displayed on the homepage (<code>/</code>), product catalog (<code>/products</code>), and each store page (<code>/shops/:id</code>) are sourced 100% from <strong>Inventory → List Products</strong>. When you create or edit items in Inventory with a selected store, they appear live on the website automatically.</>}
+                      </span>
+                    }
+                  />
+
+                  {/* KPI Summary Row */}
+                  <Row gutter={[16, 16]}>
+                    <Col xs={24} sm={12} md={6}>
+                      <Card size="small" style={{ borderRadius: 10, borderColor: adminTheme.border }}>
+                        <Statistic
+                          title={isKh ? 'ទំនិញសរុបក្នុង Inventory' : 'Total Inventory Products'}
+                          value={products.length}
+                          prefix={<BarcodeOutlined style={{ color: '#2563eb' }} />}
+                          suffix={
+                            <Button type="link" size="small" onClick={() => navigate('/admins/products')}>
+                              {isKh ? 'គ្រប់គ្រង' : 'Manage'} <ArrowRightOutlined />
+                            </Button>
+                          }
+                        />
+                      </Card>
+                    </Col>
+                    <Col xs={24} sm={12} md={6}>
+                      <Card size="small" style={{ borderRadius: 10, borderColor: adminTheme.border }}>
+                        <Statistic
+                          title={isKh ? 'ហាង & សាខាសរុបលើ Website' : 'Total Stores & Branches'}
+                          value={shops.length}
+                          prefix={<ShopOutlined style={{ color: '#16a34a' }} />}
+                          suffix={
+                            <Button type="link" size="small" onClick={() => setActiveTab('shop-control')}>
+                              {isKh ? 'មើលហាង' : 'View Stores'} <ArrowRightOutlined />
+                            </Button>
+                          }
+                        />
+                      </Card>
+                    </Col>
+                    <Col xs={24} sm={12} md={6}>
+                      <Card size="small" style={{ borderRadius: 10, borderColor: adminTheme.border }}>
+                        <Statistic
+                          title={isKh ? 'ផ្ទាំងបដា & ស្លាយ' : 'Hero Banners & Sliders'}
+                          value={banners.length}
+                          prefix={<PictureOutlined style={{ color: '#d97706' }} />}
+                          suffix={
+                            <Button type="link" size="small" onClick={() => setActiveTab('slider-settings')}>
+                              {isKh ? 'កែប្រែ' : 'Edit'} <ArrowRightOutlined />
+                            </Button>
+                          }
+                        />
+                      </Card>
+                    </Col>
+                    <Col xs={24} sm={12} md={6}>
+                      <Card size="small" style={{ borderRadius: 10, borderColor: adminTheme.border }}>
+                        <Statistic
+                          title={isKh ? 'ទំព័រ CMS & អត្ថបទ' : 'CMS Pages & Posts'}
+                          value={pages.length + posts.length}
+                          prefix={<FileTextOutlined style={{ color: '#7c3aed' }} />}
+                          suffix={
+                            <Button type="link" size="small" onClick={() => setActiveTab('list-pages')}>
+                              {isKh ? 'គ្រប់គ្រង' : 'Manage'} <ArrowRightOutlined />
+                            </Button>
+                          }
+                        />
+                      </Card>
+                    </Col>
+                  </Row>
+
+                  {/* Master Website Online / Maintenance Status */}
+                  <Card
+                    size="small"
+                    style={{ borderRadius: 12, borderColor: adminTheme.border, background: adminTheme.cardMuted }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, padding: '6px 10px' }}>
+                      <Space size="middle">
+                        <GlobalOutlined style={{ color: isWebsiteOnline ? '#16a34a' : '#d97706', fontSize: 22 }} />
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 14, color: adminTheme.text }}>
+                            {isKh ? 'ស្ថានភាពដំណើរការ Website សាធារណៈ' : 'Public Website Online Status'}
+                          </div>
+                          <div style={{ fontSize: 12, color: adminTheme.subtext }}>
+                            {isWebsiteOnline
+                              ? (isKh ? 'Website កំពុងដំណើរការជាធម្មតា (Online Mode - អតិថិជនអាចចូលទស្សនា និងកម្ម៉ង់ទំនិញបាន)' : 'Website is operating normally (Online Mode - Visitors can browse and order)')
+                              : (isKh ? 'Website កំពុងផ្អាកបណ្តោះអាសន្ន (Maintenance Mode - ស្ថិតក្នុងការថែទាំប្រព័ន្ធ)' : 'Website is temporarily suspended (Maintenance Mode)')}
+                          </div>
+                        </div>
+                      </Space>
+                      <Space>
+                        <Text strong style={{ fontSize: 13, color: adminTheme.text }}>
+                          {isKh ? 'ដំណើរការ Website (Online Mode):' : 'Website Status (Online Mode):'}
+                        </Text>
+                        <Switch
+                          checked={isWebsiteOnline}
+                          onChange={handleToggleWebsiteOnline}
+                          checkedChildren="ONLINE"
+                          unCheckedChildren="MAINTENANCE"
+                        />
+                      </Space>
+                    </div>
+                  </Card>
+
+                  {/* Store-by-Store Inventory Summary */}
+                  <Card
+                    title={
+                      <Space>
+                        <ShopOutlined style={{ color: '#16a34a' }} />
+                        <strong>
+                          {isKh
+                            ? 'សង្ខេបចំនួនទំនិញតាមហាងនីមួយៗ (ភ្ជាប់ផ្ទាល់ជាមួយ Inventory → បញ្ជីទំនិញ)'
+                            : 'Store Inventory Summary (Directly linked with Inventory → List Products)'}
+                        </strong>
+                      </Space>
+                    }
+                    extra={
+                      <Button
+                        type="primary"
+                        size="small"
+                        icon={<PlusOutlined />}
+                        onClick={() => handleOpenShopModal(null)}
+                      >
+                        {isKh ? 'បន្ថែមហាងថ្មី' : 'Add Store'}
+                      </Button>
+                    }
+                    style={{ borderRadius: 12, borderColor: adminTheme.border }}
+                  >
+                    <ListBulkActionsBar
+                      selectedCount={shopSelection.selectedCount}
+                      totalCount={shops.length}
+                      itemLabel="stores"
+                      onExportSelected={() => shopSelection.exportSelected({ fileName: 'aura_storefront_stores' })}
+                      onClear={shopSelection.clearSelection}
+                    />
+                    <Table
+                      rowKey="id"
+                      rowSelection={shopSelection.rowSelection}
+                      dataSource={shops}
+                      pagination={false}
+                      size="middle"
+                      columns={[
+                        {
+                          title: isKh ? 'ហាង / សាខា' : 'Store / Branch',
+                          key: 'name',
+                          render: (_, r) => (
+                            <Space>
+                              <img
+                                src={r.logo || '/assets/logos/logo-main.svg'}
+                                alt={r.name}
+                                style={{ width: 36, height: 36, borderRadius: 8, objectFit: 'cover', border: '1px solid #e2e8f0' }}
+                                onError={(e) => {
+                                  e.currentTarget.onerror = null;
+                                  e.currentTarget.src = '/assets/logos/logo-main.svg';
+                                }}
+                              />
+                              <div>
+                                <div style={{ fontWeight: 700, color: adminTheme.text }}>{r.company || r.name}</div>
+                                <div style={{ fontSize: 11, color: adminTheme.subtext }}>
+                                  ID: #{r.id} • {r.city || 'Phnom Penh'}
+                                </div>
+                              </div>
+                            </Space>
+                          ),
+                        },
+                        {
+                          title: isKh ? 'ទំនិញសរុបក្នុងហាងនេះ' : 'Store Products Count',
+                          key: 'totalProducts',
+                          align: 'center',
+                          render: (_, r) => {
+                            const st = storeStatsMap[Number(r.id)] || { totalProducts: 0 };
+                            return (
+                              <Tag color="geekblue" style={{ fontWeight: 700, fontSize: 13, padding: '2px 10px' }}>
+                                {st.totalProducts} {isKh ? 'មុខទំនិញ' : 'Items'}
+                              </Tag>
+                            );
+                          },
+                        },
+                        {
+                          title: isKh ? 'ស្តុកសរុប' : 'Total Stock',
+                          key: 'totalStock',
+                          align: 'center',
+                          render: (_, r) => {
+                            const st = storeStatsMap[Number(r.id)] || { totalStock: 0 };
+                            return <strong style={{ color: '#16a34a' }}>{Number(st.totalStock || 0).toLocaleString()} {isKh ? 'ឯកតា' : 'Units'}</strong>;
+                          },
+                        },
+                        {
+                          title: 'eMenu (/menu)',
+                          key: 'emenu_enabled',
+                          align: 'center',
+                          width: 115,
+                          render: (_, r) => (
+                            <Space direction="vertical" size={2} style={{ alignItems: 'center' }}>
+                              <Switch
+                                size="small"
+                                checked={Boolean(Number(r.emenu_enabled))}
+                                onChange={(checked) => handleToggleShopEmenu(r, checked)}
+                                checkedChildren="ON"
+                                unCheckedChildren="OFF"
+                                style={{ background: Number(r.emenu_enabled) === 1 ? '#ea580c' : undefined }}
+                              />
+                              <span style={{ fontSize: 10.5, color: adminTheme.subtext }}>
+                                {Number(r.emenu_enabled) === 1 ? 'Enabled' : 'Disabled'}
+                              </span>
+                            </Space>
+                          ),
+                        },
+                        {
+                          title: 'Telegram Bot',
+                          key: 'telegram_enabled',
+                          align: 'center',
+                          width: 115,
+                          render: (_, r) => (
+                            <Space direction="vertical" size={2} style={{ alignItems: 'center' }}>
+                              <Switch
+                                size="small"
+                                checked={r.telegram_enabled === undefined ? true : Boolean(Number(r.telegram_enabled))}
+                                onChange={(checked) => handleToggleShopTelegram(r, checked)}
+                                checkedChildren="ON"
+                                unCheckedChildren="OFF"
+                                style={{ background: (r.telegram_enabled === undefined || Number(r.telegram_enabled) === 1) ? '#0284c7' : undefined }}
+                              />
+                              <span style={{ fontSize: 10.5, color: adminTheme.subtext }}>
+                                {(r.telegram_enabled === undefined || Number(r.telegram_enabled) === 1) ? 'Enabled' : 'Disabled'}
+                              </span>
+                            </Space>
+                          ),
+                        },
+                        {
+                          title: isKh ? 'សកម្មភាពគ្រប់គ្រងទំនិញ' : 'Inventory Actions',
+                          key: 'actions',
+                          align: 'right',
+                          render: (_, r) => (
+                            <Space wrap>
+                              <Button
+                                size="small"
+                                icon={<EyeOutlined />}
+                                onClick={() => setCatalogDrawerStore(r)}
+                              >
+                                {isKh ? `មើលទំនិញក្នុងហាង (${storeStatsMap[Number(r.id)]?.totalProducts || 0})` : `View Store Products (${storeStatsMap[Number(r.id)]?.totalProducts || 0})`}
+                              </Button>
+                              <Button
+                                size="small"
+                                type="primary"
+                                icon={<BarcodeOutlined />}
+                                style={{ background: '#2563eb', borderColor: '#2563eb', color: '#ffffff', fontWeight: 600 }}
+                                onClick={() => navigate(`/admins/products?biller_id=${r.id}`)}
+                              >
+                                {isKh ? 'បើកទៅកាន់ Inventory' : 'Go to Inventory'}
+                              </Button>
+                              <Button
+                                size="small"
+                                type="primary"
+                                icon={<PlusOutlined />}
+                                style={{ background: '#16a34a', borderColor: '#16a34a', color: '#ffffff', fontWeight: 600 }}
+                                onClick={() => navigate(`/admins/products?action=add&biller_id=${r.id}`)}
+                              >
+                                {isKh ? 'បញ្ចូលទំនិញចូលហាងនេះ' : 'Add Product to Store'}
+                              </Button>
+                            </Space>
+                          ),
+                        },
+                      ]}
+                    />
+                  </Card>
                 </div>
               ),
             },
+
+            // =================================================================
+            // TAB 2: STORES & BRANCHES DIRECTORY
+            // =================================================================
             {
-              title: 'Customer & Address',
-              key: 'cust',
-              render: (_, row) => (
-                <Text style={{ fontSize: 12 }}>
-                  {row.customerName} ({row.location})
-                </Text>
+              key: 'shop-control',
+              label: (
+                <span style={{ fontWeight: 700 }}>
+                  <ShopOutlined style={{ marginRight: 6 }} />
+                  {isKh ? `២. គ្រប់គ្រងហាង & សាខា (${shops.length})` : `2. Stores & Branches (${shops.length})`}
+                </span>
+              ),
+              children: (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                    <div>
+                      <Title level={5} style={{ margin: 0, color: adminTheme.text }}>
+                        {isKh ? 'បញ្ជីហាង និងសាខាទាំងអស់នៅលើ Website' : 'Stores & Branches Directory'}
+                      </Title>
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        {isKh
+                          ? <>ហាងនីមួយៗត្រូវបានភ្ជាប់ជាមួយ <code>biller_id</code> ក្នុងប្រព័ន្ធ Inventory។ អ្នកអាចបង្កើតទំនិញចូលហាងនីមួយៗតាមរយៈប៊ូតុងខាងក្រោម។</>
+                          : <>Each store is linked to a <code>biller_id</code> in the Inventory system. You can add products to each store using the buttons below.</>}
+                      </Text>
+                    </div>
+                    <Button type="primary" icon={<PlusOutlined />} onClick={() => handleOpenShopModal(null)}>
+                      {isKh ? 'បង្កើតហាងថ្មី' : 'Add Store'}
+                    </Button>
+                  </div>
+
+                  <Row gutter={[16, 16]}>
+                    {shops.map((shop) => {
+                      const stats = storeStatsMap[Number(shop.id)] || {
+                        totalProducts: 0,
+                        activeProducts: 0,
+                        featuredProducts: 0,
+                        totalStock: 0,
+                      };
+                      return (
+                        <Col xs={24} md={12} xl={8} key={shop.id}>
+                          <Card
+                            hoverable
+                            style={{ borderRadius: 12, border: `1px solid ${adminTheme.border}`, overflow: 'hidden', background: adminTheme.surface }}
+                            styles={{ body: { padding: 16 } }}
+                          >
+                            <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginBottom: 12 }}>
+                              <img
+                                src={shop.logo || '/assets/logos/logo-main.svg'}
+                                alt={shop.name}
+                                style={{
+                                  width: 52,
+                                  height: 52,
+                                  borderRadius: 10,
+                                  objectFit: 'cover',
+                                  border: `1px solid ${adminTheme.border}`,
+                                }}
+                                onError={(e) => {
+                                  e.currentTarget.onerror = null;
+                                  e.currentTarget.src = '/assets/logos/logo-main.svg';
+                                }}
+                              />
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                  <Text strong style={{ fontSize: 15, color: adminTheme.text }}>
+                                    {shop.company || shop.name}
+                                  </Text>
+                                  <Tag color="green">{isKh ? `ហាងលេខ #${shop.id}` : `Store #${shop.id}`}</Tag>
+                                </div>
+                                <div style={{ fontSize: 12, color: adminTheme.subtext }}>
+                                  📍 {shop.city || 'Phnom Penh'} • 📞 {shop.phone || 'N/A'}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: 'repeat(3, 1fr)',
+                                gap: 8,
+                                padding: 10,
+                                borderRadius: 8,
+                                background: adminTheme.cardMuted,
+                                marginBottom: 12,
+                                textAlign: 'center',
+                              }}
+                            >
+                              <div>
+                                <div style={{ fontSize: 11, color: adminTheme.subtext }}>
+                                  {isKh ? 'ទំនិញក្នុងហាង' : 'Store Products'}
+                                </div>
+                                <div style={{ fontWeight: 800, fontSize: 15, color: '#2563eb' }}>{stats.totalProducts}</div>
+                              </div>
+                              <div>
+                                <div style={{ fontSize: 11, color: adminTheme.subtext }}>
+                                  {isKh ? 'ទំនិញពេញនិយម' : 'Featured Items'}
+                                </div>
+                                <div style={{ fontWeight: 800, fontSize: 15, color: '#d97706' }}>{stats.featuredProducts}</div>
+                              </div>
+                              <div>
+                                <div style={{ fontSize: 11, color: adminTheme.subtext }}>
+                                  {isKh ? 'ស្តុកសរុប' : 'Total Stock'}
+                                </div>
+                                <div style={{ fontWeight: 800, fontSize: 15, color: '#16a34a' }}>
+                                  {Number(stats.totalStock || 0).toLocaleString()}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                padding: '6px 10px',
+                                borderRadius: 8,
+                                background: Number(shop.emenu_enabled) === 1 ? 'rgba(234, 88, 12, 0.08)' : adminTheme.cardMuted,
+                                border: Number(shop.emenu_enabled) === 1 ? '1px solid rgba(234, 88, 12, 0.25)' : `1px solid ${adminTheme.border}`,
+                                marginBottom: 6,
+                              }}
+                            >
+                              <span style={{ fontSize: 12, fontWeight: 600, color: adminTheme.text }}>
+                                🍽️ {isKh ? 'ម៉ឺនុយឌីជីថល eMenu (/menu)' : 'Digital eMenu (/menu)'}
+                              </span>
+                              <Switch
+                                size="small"
+                                checked={Boolean(Number(shop.emenu_enabled))}
+                                onChange={(checked) => handleToggleShopEmenu(shop, checked)}
+                                checkedChildren="ON"
+                                unCheckedChildren="OFF"
+                                style={{ background: Number(shop.emenu_enabled) === 1 ? '#ea580c' : undefined }}
+                              />
+                            </div>
+
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                padding: '6px 10px',
+                                borderRadius: 8,
+                                background: (shop.telegram_enabled === undefined || Number(shop.telegram_enabled) === 1) ? 'rgba(2, 132, 199, 0.08)' : adminTheme.cardMuted,
+                                border: (shop.telegram_enabled === undefined || Number(shop.telegram_enabled) === 1) ? '1px solid rgba(2, 132, 199, 0.25)' : `1px solid ${adminTheme.border}`,
+                                marginBottom: 10,
+                              }}
+                            >
+                              <span style={{ fontSize: 12, fontWeight: 600, color: adminTheme.text }}>
+                                ✈️ {isKh ? 'តេឡេក្រាមមីនីអាប់ (/tma)' : 'Telegram Mini App (/tma)'}
+                              </span>
+                              <Switch
+                                size="small"
+                                checked={shop.telegram_enabled === undefined ? true : Boolean(Number(shop.telegram_enabled))}
+                                onChange={(checked) => handleToggleShopTelegram(shop, checked)}
+                                checkedChildren="ON"
+                                unCheckedChildren="OFF"
+                                style={{ background: (shop.telegram_enabled === undefined || Number(shop.telegram_enabled) === 1) ? '#0284c7' : undefined }}
+                              />
+                            </div>
+
+                            <Space wrap style={{ width: '100%', justifyContent: 'space-between' }}>
+                              <Space size={6}>
+                                <Button
+                                  size="small"
+                                  icon={<EyeOutlined />}
+                                  onClick={() => setCatalogDrawerStore(shop)}
+                                >
+                                  {isKh ? 'មើលទំនិញ' : 'View Products'}
+                                </Button>
+                                <Button
+                                  size="small"
+                                  icon={<EditOutlined />}
+                                  onClick={() => handleOpenShopModal(shop)}
+                                >
+                                  {isKh ? 'កែប្រែហាង' : 'Edit Store'}
+                                </Button>
+                                <Tooltip title={isKh ? 'មើលទំព័រហាងលើ Website' : 'View Store on Website'}>
+                                  <Button
+                                    size="small"
+                                    icon={<LinkOutlined />}
+                                    onClick={() => window.open(`/shops/${shop.id}`, '_blank')}
+                                  />
+                                </Tooltip>
+                              </Space>
+
+                              <Button
+                                size="small"
+                                type="primary"
+                                icon={<PlusOutlined />}
+                                style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 600 }}
+                                onClick={() => navigate(`/admins/products?action=add&biller_id=${shop.id}`)}
+                              >
+                                {isKh ? 'បង្កើតទំនិញចូលហាងនេះ' : 'Add Product to Store'}
+                              </Button>
+                            </Space>
+                          </Card>
+                        </Col>
+                      );
+                    })}
+                  </Row>
+                </div>
               ),
             },
+
+            // =================================================================
+            // TAB 3: HERO BANNERS & SLIDERS
+            // =================================================================
             {
-              title: 'Grand Total',
-              dataIndex: 'grandTotal',
-              key: 'grandTotal',
-              render: (tot) => (
-                <Text strong style={{ color: '#10b981' }}>
-                  ${Number(tot).toFixed(2)}
-                </Text>
+              key: 'slider-settings',
+              label: (
+                <span style={{ fontWeight: 700 }}>
+                  <PictureOutlined style={{ marginRight: 6 }} />
+                  {isKh ? `៣. ផ្ទាំងបដា & ស្លាយ (${banners.length})` : `3. Banners & Sliders (${banners.length})`}
+                </span>
+              ),
+              children: (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16, paddingTop: 8 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                      <Title level={5} style={{ margin: 0 }}>
+                        គ្រប់គ្រងផ្ទាំងបដា និងស្លាយលើទំព័រដើម (Homepage Hero Banners & Sliders)
+                      </Title>
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        រូបភាពបដាទាំងអស់ត្រូវបានរក្សាទុកក្នុង <code>assets/banners</code> ជាមួយមុខងារកាត់រូបភាព (Image Cropper)។
+                      </Text>
+                    </div>
+                    <Button type="primary" icon={<PlusOutlined />} onClick={() => handleOpenBannerModal(null)}>
+                      បន្ថែមផ្ទាំងបដាថ្មី (Add Banner)
+                    </Button>
+                  </div>
+
+                  <ListBulkActionsBar
+                    selectedCount={bannerSelection.selectedCount}
+                    totalCount={banners.length}
+                    itemLabel="banners"
+                    onExportSelected={() => bannerSelection.exportSelected({ fileName: 'aura_banners' })}
+                    onBulkDelete={() =>
+                      bannerSelection.runBulkDelete(
+                        (id) => axios.delete(`/api/banners/${id}`, { headers: getAuthHeaders() }),
+                        {
+                          onRefresh: () => {
+                            fetchAllWebsiteData();
+                            window.dispatchEvent(new CustomEvent('aura_storefront_updated'));
+                          },
+                          entityLabel: 'banner',
+                        }
+                      )
+                    }
+                    bulkDeleting={bannerSelection.bulkDeleting}
+                    onClear={bannerSelection.clearSelection}
+                  />
+
+                  <Table
+                    rowKey="id"
+                    rowSelection={bannerSelection.rowSelection}
+                    dataSource={banners}
+                    pagination={false}
+                    columns={[
+                      {
+                        title: 'រូបភាពបដា (Banner)',
+                        key: 'image',
+                        width: 150,
+                        render: (_, r) => (
+                          <img
+                            src={r.image || r.image_url || '/assets/banners/coffee-hero.svg'}
+                            alt={r.title}
+                            style={{ width: 120, height: 56, objectFit: 'cover', borderRadius: 8, border: '1px solid #e2e8f0' }}
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = '/assets/banners/coffee-hero.svg';
+                            }}
+                          />
+                        ),
+                      },
+                      {
+                        title: 'ចំណងជើង & អត្ថបទពិពណ៌នា',
+                        key: 'title',
+                        render: (_, r) => (
+                          <div>
+                            <Space size={6}>
+                              <Tag color="blue">{r.badge || 'PROMO'}</Tag>
+                              <Text strong>{r.title}</Text>
+                            </Space>
+                            <div style={{ fontSize: 12, color: adminTheme.subtext, marginTop: 2 }}>{r.subtitle}</div>
+                          </div>
+                        ),
+                      },
+                      {
+                        title: 'ប៊ូតុងតំណភ្ជាប់ (CTA)',
+                        key: 'cta',
+                        width: 180,
+                        render: (_, r) => (
+                          <Tag color="geekblue">
+                            {r.cta_text || 'Shop Now'} → {r.cta_link || '/products'}
+                          </Tag>
+                        ),
+                      },
+                      {
+                        title: 'សកម្មភាព',
+                        key: 'actions',
+                        width: 140,
+                        align: 'right',
+                        render: (_, r) => (
+                          <Space>
+                            <Button size="small" icon={<EditOutlined />} onClick={() => handleOpenBannerModal(r)} />
+                            <Popconfirm title="លុបផ្ទាំងបដានេះមែនទេ?" onConfirm={() => handleDeleteBanner(r.id)}>
+                              <Button size="small" danger icon={<DeleteOutlined />} />
+                            </Popconfirm>
+                          </Space>
+                        ),
+                      },
+                    ]}
+                  />
+                </div>
               ),
             },
+
+            // =================================================================
+            // TAB 4: PAGES, MENUS, ARTICLES & FAQS (Unified CMS)
+            // =================================================================
             {
-              title: 'Status',
-              dataIndex: 'status',
-              key: 'status',
-              render: (st) => (
-                <Tag color="cyan" style={{ fontWeight: 600 }}>
-                  {st}
-                </Tag>
+              key: 'list-pages',
+              label: (
+                <span style={{ fontWeight: 700 }}>
+                  <FileTextOutlined style={{ marginRight: 6 }} />
+                  {isKh ? '៤. ទំព័រ, ម៉ឺនុយ & អត្ថបទ (CMS)' : '4. Pages, Menus & CMS'}
+                </span>
+              ),
+              children: (
+                <div style={{ paddingTop: 8 }}>
+                  <Tabs
+                    activeKey={cmsSubTab}
+                    onChange={setCmsSubTab}
+                    items={[
+                      {
+                        key: 'pages',
+                        label: (
+                          <span>
+                            <FileTextOutlined /> ទំព័រវេបសាយ (Custom Pages: {pages.length})
+                          </span>
+                        ),
+                        children: (
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+                              <Text type="secondary">គ្រប់គ្រងទំព័រព័ត៌មានដូចជា About Us, Terms, Privacy Policy, Shipping</Text>
+                              <Button
+                                type="primary"
+                                size="small"
+                                icon={<PlusOutlined />}
+                                onClick={() => {
+                                  setEditingPage(null);
+                                  pageForm.resetFields();
+                                  pageForm.setFieldsValue({ status: 'published' });
+                                  setPageModalOpen(true);
+                                }}
+                              >
+                                បង្កើតទំព័រថ្មី
+                              </Button>
+                            </div>
+                            <ListBulkActionsBar
+                              selectedCount={pageSelection.selectedCount}
+                              totalCount={pages.length}
+                              itemLabel="CMS pages"
+                              onExportSelected={() => pageSelection.exportSelected({ fileName: 'aura_cms_pages' })}
+                              onBulkDelete={() =>
+                                pageSelection.runBulkDelete(
+                                  (id) => axios.delete(`/api/cms/pages/${id}`, { headers: getAuthHeaders() }),
+                                  { onRefresh: fetchAllWebsiteData, entityLabel: 'page' }
+                                )
+                              }
+                              bulkDeleting={pageSelection.bulkDeleting}
+                              onClear={pageSelection.clearSelection}
+                            />
+                            <Table
+                              rowKey="id"
+                              rowSelection={pageSelection.rowSelection}
+                              dataSource={pages}
+                              size="small"
+                              pagination={false}
+                              columns={[
+                                { title: 'ចំណងជើងទំព័រ (Title)', dataIndex: 'title', render: (t) => <strong>{t}</strong> },
+                                { title: 'Slug', dataIndex: 'slug', render: (s) => <code>/{s}</code> },
+                                {
+                                  title: 'ស្ថានភាព',
+                                  dataIndex: 'status',
+                                  render: (st) => <Tag color={st === 'published' ? 'success' : 'default'}>{st || 'published'}</Tag>,
+                                },
+                                {
+                                  title: 'សកម្មភាព',
+                                  align: 'right',
+                                  render: (_, r) => (
+                                    <Space>
+                                      <Button
+                                        size="small"
+                                        icon={<EditOutlined />}
+                                        onClick={() => {
+                                          setEditingPage(r);
+                                          pageForm.setFieldsValue(r);
+                                          setPageModalOpen(true);
+                                        }}
+                                      />
+                                      <Popconfirm title="លុបទំព័រនេះ?" onConfirm={() => handleDeletePage(r.id)}>
+                                        <Button size="small" danger icon={<DeleteOutlined />} />
+                                      </Popconfirm>
+                                    </Space>
+                                  ),
+                                },
+                              ]}
+                            />
+                          </div>
+                        ),
+                      },
+                      {
+                        key: 'menus',
+                        label: (
+                          <span>
+                            <MenuOutlined /> ម៉ឺនុយវេបសាយ (Navigation Menus: {menus.length})
+                          </span>
+                        ),
+                        children: (
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+                              <Text type="secondary">គ្រប់គ្រងតំណភ្ជាប់ម៉ឺនុយនៅផ្នែក Header និង Footer របស់ Website</Text>
+                              <Button
+                                type="primary"
+                                size="small"
+                                icon={<PlusOutlined />}
+                                onClick={() => {
+                                  setEditingMenu(null);
+                                  menuForm.resetFields();
+                                  menuForm.setFieldsValue({ menu_location: 'header', sort_order: menus.length + 1, is_active: 1 });
+                                  setMenuModalOpen(true);
+                                }}
+                              >
+                                បន្ថែមម៉ឺនុយថ្មី
+                              </Button>
+                            </div>
+                            <ListBulkActionsBar
+                              selectedCount={menuSelection.selectedCount}
+                              totalCount={menus.length}
+                              itemLabel="menus"
+                              onExportSelected={() => menuSelection.exportSelected({ fileName: 'aura_cms_menus' })}
+                              onBulkDelete={() =>
+                                menuSelection.runBulkDelete(
+                                  (id) => axios.delete(`/api/cms/menus/${id}`, { headers: getAuthHeaders() }),
+                                  { onRefresh: fetchAllWebsiteData, entityLabel: 'menu' }
+                                )
+                              }
+                              bulkDeleting={menuSelection.bulkDeleting}
+                              onClear={menuSelection.clearSelection}
+                            />
+                            <Table
+                              rowKey="id"
+                              rowSelection={menuSelection.rowSelection}
+                              dataSource={menus}
+                              size="small"
+                              pagination={false}
+                              columns={[
+                                { title: 'ឈ្មោះម៉ឺនុយ (Label)', dataIndex: 'label', render: (t) => <strong>{t}</strong> },
+                                { title: 'URL Path', dataIndex: 'url', render: (u) => <code>{u}</code> },
+                                { title: 'ទីតាំង', dataIndex: 'menu_location', render: (loc) => <Tag color="blue">{loc || 'header'}</Tag> },
+                                {
+                                  title: 'សកម្មភាព',
+                                  align: 'right',
+                                  render: (_, r) => (
+                                    <Space>
+                                      <Button
+                                        size="small"
+                                        icon={<EditOutlined />}
+                                        onClick={() => {
+                                          setEditingMenu(r);
+                                          menuForm.setFieldsValue(r);
+                                          setMenuModalOpen(true);
+                                        }}
+                                      />
+                                      <Popconfirm title="លុបម៉ឺនុយនេះ?" onConfirm={() => handleDeleteMenu(r.id)}>
+                                        <Button size="small" danger icon={<DeleteOutlined />} />
+                                      </Popconfirm>
+                                    </Space>
+                                  ),
+                                },
+                              ]}
+                            />
+                          </div>
+                        ),
+                      },
+                      {
+                        key: 'posts',
+                        label: (
+                          <span>
+                            <BookOutlined /> អត្ថបទ & ព័ត៌មាន (Articles: {posts.length})
+                          </span>
+                        ),
+                        children: (
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+                              <Text type="secondary">គ្រប់គ្រងអត្ថបទចំណេះដឹង ព័ត៌មានថ្មីៗ និងការណែនាំលើ Website</Text>
+                              <Button
+                                type="primary"
+                                size="small"
+                                icon={<PlusOutlined />}
+                                onClick={() => {
+                                  setEditingPost(null);
+                                  postForm.resetFields();
+                                  postForm.setFieldsValue({ category: 'News', status: 'published' });
+                                  setPostModalOpen(true);
+                                }}
+                              >
+                                បង្កើតអត្ថបទថ្មី
+                              </Button>
+                            </div>
+                            <ListBulkActionsBar
+                              selectedCount={postSelection.selectedCount}
+                              totalCount={posts.length}
+                              itemLabel="articles"
+                              onExportSelected={() => postSelection.exportSelected({ fileName: 'aura_cms_posts' })}
+                              onBulkDelete={() =>
+                                postSelection.runBulkDelete(
+                                  (id) => axios.delete(`/api/cms/posts/${id}`, { headers: getAuthHeaders() }),
+                                  { onRefresh: fetchAllWebsiteData, entityLabel: 'article' }
+                                )
+                              }
+                              bulkDeleting={postSelection.bulkDeleting}
+                              onClear={postSelection.clearSelection}
+                            />
+                            <Table
+                              rowKey="id"
+                              rowSelection={postSelection.rowSelection}
+                              dataSource={posts}
+                              size="small"
+                              pagination={false}
+                              columns={[
+                                { title: 'ចំណងជើងអត្ថបទ', dataIndex: 'title', render: (t) => <strong>{t}</strong> },
+                                { title: 'ផ្នែក (Category)', dataIndex: 'category', render: (c) => <Tag color="cyan">{c || 'General'}</Tag> },
+                                { title: 'ស្ថានភាព', dataIndex: 'status', render: (s) => <Tag color="success">{s || 'published'}</Tag> },
+                                {
+                                  title: 'សកម្មភាព',
+                                  align: 'right',
+                                  render: (_, r) => (
+                                    <Space>
+                                      <Button
+                                        size="small"
+                                        icon={<EditOutlined />}
+                                        onClick={() => {
+                                          setEditingPost(r);
+                                          postForm.setFieldsValue(r);
+                                          setPostModalOpen(true);
+                                        }}
+                                      />
+                                      <Popconfirm title="លុបអត្ថបទនេះ?" onConfirm={() => handleDeletePost(r.id)}>
+                                        <Button size="small" danger icon={<DeleteOutlined />} />
+                                      </Popconfirm>
+                                    </Space>
+                                  ),
+                                },
+                              ]}
+                            />
+                          </div>
+                        ),
+                      },
+                      {
+                        key: 'faqs',
+                        label: (
+                          <span>
+                            <QuestionCircleOutlined /> សំណួរចម្លើយ (FAQs: {faqs.length})
+                          </span>
+                        ),
+                        children: (
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
+                              <Text type="secondary">គ្រប់គ្រងសំណួរដែលសួរញឹកញាប់ (Frequently Asked Questions)</Text>
+                              <Button
+                                type="primary"
+                                size="small"
+                                icon={<PlusOutlined />}
+                                onClick={() => {
+                                  setEditingFaq(null);
+                                  faqForm.resetFields();
+                                  faqForm.setFieldsValue({ category: 'General', sort_order: faqs.length + 1 });
+                                  setFaqModalOpen(true);
+                                }}
+                              >
+                                បន្ថែមសំណួរថ្មី
+                              </Button>
+                            </div>
+                            <ListBulkActionsBar
+                              selectedCount={faqSelection.selectedCount}
+                              totalCount={faqs.length}
+                              itemLabel="FAQs"
+                              onExportSelected={() => faqSelection.exportSelected({ fileName: 'aura_cms_faqs' })}
+                              onBulkDelete={() =>
+                                faqSelection.runBulkDelete(
+                                  (id) => axios.delete(`/api/cms/faqs/${id}`, { headers: getAuthHeaders() }),
+                                  { onRefresh: fetchAllWebsiteData, entityLabel: 'FAQ' }
+                                )
+                              }
+                              bulkDeleting={faqSelection.bulkDeleting}
+                              onClear={faqSelection.clearSelection}
+                            />
+                            <Table
+                              rowKey="id"
+                              rowSelection={faqSelection.rowSelection}
+                              dataSource={faqs}
+                              size="small"
+                              pagination={false}
+                              columns={[
+                                { title: 'សំណួរ (Question)', dataIndex: 'question', render: (q) => <strong>{q}</strong> },
+                                { title: 'ចម្លើយ (Answer)', dataIndex: 'answer' },
+                                {
+                                  title: 'សកម្មភាព',
+                                  align: 'right',
+                                  render: (_, r) => (
+                                    <Space>
+                                      <Button
+                                        size="small"
+                                        icon={<EditOutlined />}
+                                        onClick={() => {
+                                          setEditingFaq(r);
+                                          faqForm.setFieldsValue(r);
+                                          setFaqModalOpen(true);
+                                        }}
+                                      />
+                                      <Popconfirm title="លុប FAQ នេះ?" onConfirm={() => handleDeleteFaq(r.id)}>
+                                        <Button size="small" danger icon={<DeleteOutlined />} />
+                                      </Popconfirm>
+                                    </Space>
+                                  ),
+                                },
+                              ]}
+                            />
+                          </div>
+                        ),
+                      },
+                    ]}
+                  />
+                </div>
+              ),
+            },
+
+            // =================================================================
+            // TAB 5: BRANDING, CONTACT, ORDERING POLICIES & QR CODE
+            // =================================================================
+            {
+              key: 'shop-settings',
+              label: (
+                <span style={{ fontWeight: 700 }}>
+                  <SettingOutlined style={{ marginRight: 6 }} />
+                  {isKh ? '៥. អត្តសញ្ញាណវេបសាយ, ទំនាក់ទំនង & QR' : '5. Branding, Contact & QR'}
+                </span>
+              ),
+              children: (
+                <div style={{ paddingTop: 8 }}>
+                  <Form form={settingsForm} layout="vertical" initialValues={shopSettings}>
+                    <Row gutter={[20, 16]}>
+                      <Col xs={24} lg={16}>
+                        <Card
+                          title="ព័ត៌មានអត្តសញ្ញាណវេបសាយ, ទំនាក់ទំនង & គោលការណ៍បញ្ជាទិញ"
+                          size="small"
+                          style={{ borderRadius: 10, borderColor: adminTheme.border }}
+                        >
+                          <Row gutter={[16, 12]}>
+                            <Col xs={24} sm={12}>
+                              <Form.Item label="ឈ្មោះវេបសាយផ្លូវការ (Website Title)" name="storefront_title">
+                                <Input />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={12}>
+                              <Form.Item label="ពាក្យស្លោក (Tagline)" name="tagline">
+                                <Input />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={12}>
+                              <Form.Item label="លេខទូរស័ព្ទទំនាក់ទំនង (Support Phone)" name="support_phone">
+                                <Input />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={12}>
+                              <Form.Item label="អ៊ីមែលផ្លូវការ (Support Email)" name="support_email">
+                                <Input />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={12}>
+                              <Form.Item
+                                label={
+                                  <Space>
+                                    <span style={{ fontWeight: 700, color: '#0284c7' }}>📱 លេខទូរស័ព្ទ Telegram ផ្ទាល់របស់ Owner</span>
+                                    <Tag color="cyan">Owner Telegram Phone</Tag>
+                                  </Space>
+                                }
+                                name="owner_telegram_phone"
+                                tooltip="លេខទូរស័ព្ទ Telegram របស់ម្ចាស់អាជីវកម្ម សម្រាប់ទទួលការស្នើសុំសេវាកម្ម (Request Consultation) ពីអតិថិជនលើ Website"
+                              >
+                                <Input placeholder="+855 12 345 678" />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={12}>
+                              <Form.Item
+                                label={
+                                  <Space>
+                                    <span style={{ fontWeight: 700, color: '#0284c7' }}>💬 ឈ្មោះ Telegram Handle របស់ Owner</span>
+                                    <Tag color="blue">@username</Tag>
+                                  </Space>
+                                }
+                                name="owner_telegram_username"
+                                tooltip="Telegram Username របស់ Owner (ឧ. @AuraOwner) សម្រាប់បើក link https://t.me/<username> ទៅកាន់ Telegram ដោយស្វ័យប្រវត្តិ"
+                              >
+                                <Input placeholder="@AuraOwner" />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={12}>
+                              <Form.Item label="Telegram Order Bot / Group Handle" name="telegram_bot_username">
+                                <Input placeholder="@AuraSupplyOrderBot" />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={12}>
+                              <Form.Item label="Facebook Page URL" name="facebook_url">
+                                <Input />
+                              </Form.Item>
+                            </Col>
+                            <Col span={24}>
+                              <Form.Item label="អាសយដ្ឋានក្រុមហ៊ុន (Address)" name="address">
+                                <Input />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={8}>
+                              <Form.Item label="ការបញ្ជាទិញអប្បបរមា ($)" name="min_order_amount">
+                                <InputNumber min={0} step={1} style={{ width: '100%' }} />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={8}>
+                              <Form.Item label="ដឹកជញ្ជូនឥតគិតថ្លៃចាប់ពី ($)" name="free_delivery_threshold">
+                                <InputNumber min={0} step={5} style={{ width: '100%' }} />
+                              </Form.Item>
+                            </Col>
+                            <Col xs={24} sm={8}>
+                              <Form.Item label="អត្រាប្តូរប្រាក់ (1 USD = KHR)" name="exchange_rate_khr">
+                                <InputNumber min={3800} step={50} style={{ width: '100%' }} />
+                              </Form.Item>
+                            </Col>
+                            <Col span={24}>
+                              <Form.Item label="អត្ថបទជូនដំណឹងលើក្បាលវេបសាយ (Announcement Bar)" name="announcement_bar">
+                                <Input />
+                              </Form.Item>
+                            </Col>
+                          </Row>
+
+                          <Button
+                            type="primary"
+                            icon={<SaveOutlined />}
+                            size="large"
+                            onClick={handleSaveWebsiteSettings}
+                            style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+                          >
+                            រក្សាទុកការកំណត់ Website ទាំងអស់
+                          </Button>
+                        </Card>
+                      </Col>
+
+                      <Col xs={24} lg={8}>
+                        <Card
+                          title="ឡូហ្គោវេបសាយ (assets/logos)"
+                          size="small"
+                          style={{ borderRadius: 10, borderColor: adminTheme.border, marginBottom: 16 }}
+                        >
+                          <Form.Item name="site_logo" style={{ marginBottom: 0 }}>
+                            <AuraAssetUploader
+                              section="logo"
+                              folder="logos"
+                              previewHeight={130}
+                              helperText="រក្សាទុកក្នុង assets/logos ជាមួយ Owner Crop"
+                            />
+                          </Form.Item>
+                        </Card>
+
+                        <Card
+                          title={
+                            <Space>
+                              <QrcodeOutlined style={{ color: '#2563eb' }} />
+                              <span>QR Code សម្រាប់ហាង & E-Menu</span>
+                            </Space>
+                          }
+                          size="small"
+                          style={{ borderRadius: 10, borderColor: adminTheme.border }}
+                        >
+                          <Paragraph style={{ fontSize: 12, color: adminTheme.subtext }}>
+                            បង្កើត និងបោះពុម្ព QR Code សម្រាប់ដាក់តាមតុ ឬបញ្ជរគិតប្រាក់ ដើម្បីឱ្យអតិថិជនស្កេនមើលម៉ឺនុយ និងទំនិញតាមហាងនីមួយៗ។
+                          </Paragraph>
+                          <Button
+                            type="primary"
+                            block
+                            icon={<QrcodeOutlined />}
+                            onClick={() => navigate('/admins/qrcode')}
+                          >
+                            បើកកម្មវិធីបង្កើត QR Code តាមហាង
+                          </Button>
+                        </Card>
+                      </Col>
+                    </Row>
+                  </Form>
+                </div>
+              ),
+            },
+            // =================================================================
+            // TAB 6: ADMIN LOGIN UI CUSTOMIZER & ALL-MODULES SHOWCASE SETTINGS
+            // =================================================================
+            {
+              key: 'login-ui-settings',
+              label: (
+                <span style={{ fontWeight: 700 }}>
+                  <LayoutOutlined style={{ marginRight: 6 }} />
+                  {isKh ? '៦. រចនាផ្ទាំង Login Admin' : '6. Admin Login UI'}
+                </span>
+              ),
+              children: (
+                <div style={{ paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 18 }}>
+                  <Alert
+                    type="info"
+                    showIcon
+                    icon={<BgColorsOutlined />}
+                    message={
+                      <strong>
+                        {isKh
+                          ? 'កែសម្រួលរូបរាង ពណ៌ ផ្ទៃខាងក្រោយ និងការបង្ហាញ Modules នៅលើផ្ទាំង Login Admin (/admins/login)'
+                          : 'Customize Admin Login UI, Theme Preset, Background & System Modules Showcase (/admins/login)'}
+                      </strong>
+                    }
+                    description={
+                      <span>
+                        {isKh
+                          ? 'ផ្លាស់ប្តូរ Preset, ពណ៌ Accent, រូបភាព/ពណ៌ផ្ទៃខាងក្រោយ, ចំណងជើង និងបិទ/បើកការបង្ហាញ Modules ទាំងអស់ រួចមើលលទ្ធផល Preview ភ្លាមៗ មុនពេលរក្សាទុកទៅ Database។'
+                          : 'Select a layout preset, card contrast theme, custom background image or gradient, accent color, branding copy, and module display toggles with instant live preview.'}
+                      </span>
+                    }
+                    action={
+                      <Button
+                        size="small"
+                        icon={<EyeOutlined />}
+                        onClick={() => window.open('/admins/login', '_blank')}
+                      >
+                        {isKh ? 'បើកផ្ទាំង Login ផ្ទាល់' : 'Open /admins/login'}
+                      </Button>
+                    }
+                  />
+
+                  <Row gutter={[20, 16]}>
+                    {/* LEFT: DESIGN & DISPLAY CONTROLS */}
+                    <Col xs={24} xl={11}>
+                      <Card
+                        title={
+                          <Space>
+                            <LayoutOutlined style={{ color: '#2563eb' }} />
+                            <span>{isKh ? 'ជ្រើសរើស UI Preset & Layout' : '1. Layout & Theme Preset'}</span>
+                          </Space>
+                        }
+                        size="small"
+                        style={{ borderRadius: 12, borderColor: adminTheme.border, marginBottom: 16 }}
+                      >
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', gap: 10 }}>
+                          {Object.values(ADMIN_LOGIN_UI_PRESETS).map((preset) => {
+                            const selected = loginUi.preset === preset.key;
+                            return (
+                              <div
+                                key={preset.key}
+                                onClick={() => handleSelectLoginPreset(preset.key)}
+                                style={{
+                                  cursor: 'pointer',
+                                  borderRadius: 10,
+                                  padding: 10,
+                                  border: selected ? `2px solid ${loginUi.accent_color || '#2563eb'}` : `1px solid ${adminTheme.border}`,
+                                  background: selected ? (adminTheme.isDark ? 'rgba(37,99,235,0.16)' : '#eff6ff') : adminTheme.cardBg,
+                                  transition: 'all 0.15s ease',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    height: 36,
+                                    borderRadius: 6,
+                                    background: preset.bg,
+                                    marginBottom: 8,
+                                    border: '1px solid rgba(148,163,184,0.35)',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    padding: '0 8px',
+                                  }}
+                                >
+                                  <span style={{ width: 18, height: 10, borderRadius: 3, background: 'rgba(255,255,255,0.35)' }} />
+                                  <span style={{ width: 14, height: 18, borderRadius: 3, background: '#ffffff', boxShadow: '0 1px 4px rgba(0,0,0,0.2)' }} />
+                                </div>
+                                <div style={{ fontWeight: 700, fontSize: 12.5, color: adminTheme.colorTextHeading }}>{preset.label}</div>
+                                <div style={{ fontSize: 11, color: adminTheme.subtext, marginTop: 2, lineHeight: 1.35 }}>{preset.description}</div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </Card>
+
+                      <Card
+                        title={
+                          <Space>
+                            <BgColorsOutlined style={{ color: '#2563eb' }} />
+                            <span>{isKh ? 'ពណ៌ Card, ផ្ទៃខាងក្រោយ & Logo' : '2. Card Contrast, Colors & Background'}</span>
+                          </Space>
+                        }
+                        size="small"
+                        style={{ borderRadius: 12, borderColor: adminTheme.border, marginBottom: 16 }}
+                      >
+                        <Row gutter={[12, 12]}>
+                          <Col xs={24} sm={12}>
+                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                              {isKh ? 'ពណ៌ប្រអប់ Login (Card Theme)' : 'Login Card Surface'}
+                            </div>
+                            <Select
+                              value={loginUi.card_theme || 'light'}
+                              onChange={(val) => setLoginUi((prev) => ({ ...prev, card_theme: val }))}
+                              style={{ width: '100%' }}
+                            >
+                              <Option value="light">Light Crisp White (#ffffff)</Option>
+                              <Option value="dark">Dark Slate (#0f172a)</Option>
+                              <Option value="glass">Frosted Translucent Glass</Option>
+                            </Select>
+                          </Col>
+
+                          <Col xs={24} sm={12}>
+                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                              {isKh ? 'ពណ៌សំខាន់ (Accent Color)' : 'Primary Accent Color'}
+                            </div>
+                            <Space.Compact style={{ width: '100%' }}>
+                              <input
+                                type="color"
+                                value={loginUi.accent_color || '#2563eb'}
+                                onChange={(e) => setLoginUi((prev) => ({ ...prev, accent_color: e.target.value }))}
+                                style={{ width: 42, height: 32, padding: 2, border: `1px solid ${adminTheme.border}`, borderRadius: '6px 0 0 6px', cursor: 'pointer', background: 'transparent' }}
+                              />
+                              <Input
+                                value={loginUi.accent_color || '#2563eb'}
+                                onChange={(e) => setLoginUi((prev) => ({ ...prev, accent_color: e.target.value }))}
+                                placeholder="#2563eb"
+                              />
+                            </Space.Compact>
+                            <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                              {['#2563eb', '#059669', '#4f46e5', '#0284c7', '#d97706', '#dc2626', '#0f172a'].map((hex) => (
+                                <button
+                                  key={hex}
+                                  type="button"
+                                  onClick={() => setLoginUi((prev) => ({ ...prev, accent_color: hex }))}
+                                  style={{
+                                    width: 20,
+                                    height: 20,
+                                    borderRadius: '50%',
+                                    background: hex,
+                                    border: loginUi.accent_color === hex ? '2px solid #ffffff' : '1px solid rgba(148,163,184,0.5)',
+                                    boxShadow: loginUi.accent_color === hex ? `0 0 0 2px ${hex}` : 'none',
+                                    cursor: 'pointer',
+                                  }}
+                                />
+                              ))}
+                            </div>
+                          </Col>
+
+                          <Col xs={24} sm={12}>
+                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                              {isKh ? 'ប្រភេទផ្ទៃខាងក្រោយ (Background Mode)' : 'Background Mode'}
+                            </div>
+                            <Select
+                              value={loginUi.bg_mode || 'preset'}
+                              onChange={(val) => setLoginUi((prev) => ({ ...prev, bg_mode: val }))}
+                              style={{ width: '100%' }}
+                            >
+                              <Option value="preset">Preset Default Background</Option>
+                              <Option value="gradient">Custom CSS Gradient</Option>
+                              <Option value="solid">Solid Color</Option>
+                              <Option value="image">Custom Background Image</Option>
+                            </Select>
+                          </Col>
+
+                          {loginUi.bg_mode === 'solid' && (
+                            <Col xs={24} sm={12}>
+                              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Solid Background Color</div>
+                              <Space.Compact style={{ width: '100%' }}>
+                                <input
+                                  type="color"
+                                  value={loginUi.bg_color || '#0b1120'}
+                                  onChange={(e) => setLoginUi((prev) => ({ ...prev, bg_color: e.target.value }))}
+                                  style={{ width: 42, height: 32, padding: 2, border: `1px solid ${adminTheme.border}`, borderRadius: '6px 0 0 6px', cursor: 'pointer', background: 'transparent' }}
+                                />
+                                <Input
+                                  value={loginUi.bg_color || '#0b1120'}
+                                  onChange={(e) => setLoginUi((prev) => ({ ...prev, bg_color: e.target.value }))}
+                                />
+                              </Space.Compact>
+                            </Col>
+                          )}
+
+                          {loginUi.bg_mode === 'gradient' && (
+                            <Col span={24}>
+                              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Custom Gradient CSS</div>
+                              <Input
+                                value={loginUi.bg_gradient || ''}
+                                onChange={(e) => setLoginUi((prev) => ({ ...prev, bg_gradient: e.target.value }))}
+                                placeholder="linear-gradient(135deg, #0b1120 0%, #172554 50%, #0f172a 100%)"
+                              />
+                              <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                                {[
+                                  'linear-gradient(135deg, #0b1120 0%, #172554 52%, #0f172a 100%)',
+                                  'linear-gradient(135deg, #0f172a 0%, #065f46 50%, #047857 100%)',
+                                  'linear-gradient(135deg, #1e1b4b 0%, #4338ca 50%, #0284c7 100%)',
+                                  'linear-gradient(135deg, #111827 0%, #7c2d12 55%, #b45309 100%)',
+                                ].map((g, idx) => (
+                                  <button
+                                    key={idx}
+                                    type="button"
+                                    onClick={() => setLoginUi((prev) => ({ ...prev, bg_gradient: g }))}
+                                    style={{
+                                      width: 44,
+                                      height: 20,
+                                      borderRadius: 6,
+                                      background: g,
+                                      border: loginUi.bg_gradient === g ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                                      cursor: 'pointer',
+                                    }}
+                                  />
+                                ))}
+                              </div>
+                            </Col>
+                          )}
+
+                          {loginUi.bg_mode === 'image' && (
+                            <Col span={24}>
+                              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Background Image URL / Upload</div>
+                              <Input
+                                value={loginUi.bg_image || ''}
+                                onChange={(e) => setLoginUi((prev) => ({ ...prev, bg_image: e.target.value }))}
+                                placeholder="https://... or /assets/uploads/..."
+                                style={{ marginBottom: 8 }}
+                              />
+                              <AuraAssetUploader
+                                section="banner"
+                                folder="banners"
+                                value={loginUi.bg_image}
+                                onChange={(url) => setLoginUi((prev) => ({ ...prev, bg_image: url }))}
+                                previewHeight={90}
+                                helperText="Upload or crop background photo for /admins/login"
+                              />
+                            </Col>
+                          )}
+
+                          <Col span={24}>
+                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                              {isKh ? 'Logo URL លើផ្ទាំង Login' : 'Admin Login Logo URL'}
+                            </div>
+                            <Input
+                              value={loginUi.logo_url || ''}
+                              onChange={(e) => setLoginUi((prev) => ({ ...prev, logo_url: e.target.value }))}
+                              placeholder="/logos/aura-logo-white.svg"
+                            />
+                          </Col>
+                        </Row>
+                      </Card>
+
+                      <Card
+                        title={
+                          <Space>
+                            <SettingOutlined style={{ color: '#2563eb' }} />
+                            <span>{isKh ? 'អត្ថបទ & ការបង្ហាញ Modules ទាំងអស់' : '3. Copy, System Modules & Element Toggles'}</span>
+                          </Space>
+                        }
+                        size="small"
+                        style={{ borderRadius: 12, borderColor: adminTheme.border }}
+                      >
+                        <Row gutter={[12, 10]}>
+                          <Col xs={24} sm={12}>
+                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Top Badge Text</div>
+                            <Input
+                              value={loginUi.badge_text || ''}
+                              onChange={(e) => setLoginUi((prev) => ({ ...prev, badge_text: e.target.value }))}
+                            />
+                          </Col>
+                          <Col xs={24} sm={12}>
+                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Submit Button Text</div>
+                            <Input
+                              value={loginUi.button_text || ''}
+                              onChange={(e) => setLoginUi((prev) => ({ ...prev, button_text: e.target.value }))}
+                            />
+                          </Col>
+                          <Col span={24}>
+                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Showcase Headline</div>
+                            <Input
+                              value={loginUi.hero_title || ''}
+                              onChange={(e) => setLoginUi((prev) => ({ ...prev, hero_title: e.target.value }))}
+                            />
+                          </Col>
+                          <Col span={24}>
+                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Showcase Subtitle</div>
+                            <Input
+                              value={loginUi.hero_subtitle || ''}
+                              onChange={(e) => setLoginUi((prev) => ({ ...prev, hero_subtitle: e.target.value }))}
+                            />
+                          </Col>
+                          <Col xs={24} sm={12}>
+                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Sign-In Card Title</div>
+                            <Input
+                              value={loginUi.login_title || ''}
+                              onChange={(e) => setLoginUi((prev) => ({ ...prev, login_title: e.target.value }))}
+                            />
+                          </Col>
+                          <Col xs={24} sm={12}>
+                            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Sign-In Card Subtitle</div>
+                            <Input
+                              value={loginUi.login_subtitle || ''}
+                              onChange={(e) => setLoginUi((prev) => ({ ...prev, login_subtitle: e.target.value }))}
+                            />
+                          </Col>
+
+                          <Col span={24}>
+                            <Divider style={{ margin: '8px 0' }} />
+                            <Row gutter={[12, 10]}>
+                              <Col xs={12}>
+                                <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+                                  <span style={{ fontSize: 12.5, fontWeight: 600 }}>Show System Modules</span>
+                                  <Switch
+                                    checked={loginUi.show_modules !== false}
+                                    onChange={(c) => setLoginUi((prev) => ({ ...prev, show_modules: c }))}
+                                  />
+                                </Space>
+                              </Col>
+                              <Col xs={12}>
+                                <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+                                  <span style={{ fontSize: 12.5, fontWeight: 600 }}>Demo Credentials</span>
+                                  <Switch
+                                    checked={loginUi.show_demo_credentials !== false}
+                                    onChange={(c) => setLoginUi((prev) => ({ ...prev, show_demo_credentials: c }))}
+                                  />
+                                </Space>
+                              </Col>
+                              <Col xs={12}>
+                                <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+                                  <span style={{ fontSize: 12.5, fontWeight: 600 }}>Remember Device</span>
+                                  <Switch
+                                    checked={loginUi.show_remember_me !== false}
+                                    onChange={(c) => setLoginUi((prev) => ({ ...prev, show_remember_me: c }))}
+                                  />
+                                </Space>
+                              </Col>
+                              <Col xs={12}>
+                                <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+                                  <span style={{ fontSize: 12.5, fontWeight: 600 }}>Forgot Password</span>
+                                  <Switch
+                                    checked={loginUi.show_forgot_password !== false}
+                                    onChange={(c) => setLoginUi((prev) => ({ ...prev, show_forgot_password: c }))}
+                                  />
+                                </Space>
+                              </Col>
+                              <Col xs={12}>
+                                <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+                                  <span style={{ fontSize: 12.5, fontWeight: 600 }}>Language Switcher</span>
+                                  <Switch
+                                    checked={loginUi.show_language_switcher !== false}
+                                    onChange={(c) => setLoginUi((prev) => ({ ...prev, show_language_switcher: c }))}
+                                  />
+                                </Space>
+                              </Col>
+                              <Col xs={12}>
+                                <Select
+                                  size="small"
+                                  value={loginUi.modules_filter || 'all'}
+                                  onChange={(val) => setLoginUi((prev) => ({ ...prev, modules_filter: val }))}
+                                  style={{ width: '100%' }}
+                                >
+                                  <Option value="all">Default: Show ALL System Modules</Option>
+                                  <Option value="active">Default: Show Active Modules Only</Option>
+                                </Select>
+                              </Col>
+                            </Row>
+                          </Col>
+                        </Row>
+
+                        <Divider style={{ margin: '14px 0' }} />
+                        <Space wrap>
+                          <Button
+                            type="primary"
+                            size="large"
+                            icon={<SaveOutlined />}
+                            loading={savingLoginUi}
+                            onClick={() => handleSaveLoginUi()}
+                            style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 700 }}
+                          >
+                            {isKh ? 'រក្សាទុក & អនុវត្ត UI លើផ្ទាំង Login' : 'Save & Apply Login UI'}
+                          </Button>
+                          <Button
+                            size="large"
+                            icon={<UndoOutlined />}
+                            loading={savingLoginUi}
+                            onClick={handleResetLoginUi}
+                          >
+                            {isKh ? 'កំណត់ទៅលំនាំដើម' : 'Reset Default'}
+                          </Button>
+                        </Space>
+                      </Card>
+                    </Col>
+
+                    {/* RIGHT: LIVE WYSIWYG ADMIN LOGIN PREVIEW */}
+                    <Col xs={24} xl={13}>
+                      <Card
+                        title={
+                          <Space>
+                            <DesktopOutlined style={{ color: '#2563eb' }} />
+                            <span>{isKh ? 'មើលលទ្ធផលផ្ទាល់ (Live Preview — /admins/login)' : 'Live Preview (/admins/login)'}</span>
+                            <Tag color="blue">{ADMIN_LOGIN_UI_PRESETS[loginUi.preset]?.label || 'Custom'}</Tag>
+                          </Space>
+                        }
+                        extra={
+                          <Button
+                            size="small"
+                            type="link"
+                            icon={<ArrowRightOutlined />}
+                            onClick={() => window.open('/admins/login', '_blank')}
+                          >
+                            {isKh ? 'បើកពេញអេក្រង់' : 'Full Screen'}
+                          </Button>
+                        }
+                        size="small"
+                        style={{ borderRadius: 12, borderColor: adminTheme.border, overflow: 'hidden' }}
+                        styles={{ body: { padding: 0 } }}
+                      >
+                        <div style={{ maxHeight: 740, overflow: 'auto' }}>
+                          <ModernAuraLogin isPreview previewConfig={loginUi} />
+                        </div>
+                      </Card>
+                    </Col>
+                  </Row>
+                </div>
               ),
             },
           ]}
         />
       </Card>
 
-      {/* Edit Group ID & Dedicated Bot Settings Modal */}
-      <Modal
+      {/* =====================================================================
+          DRAWER: VIEW STORE PRODUCTS FROM INVENTORY (Single Source of Truth)
+      ===================================================================== */}
+      <Drawer
         title={
-          <Flex align="center" gap={8}>
-            <SettingOutlined style={{ color: '#0284c7', fontSize: 18 }} />
-            <span>Dedicated Telegram Settings: {editingConfig?.storeName}</span>
-          </Flex>
+          catalogDrawerStore ? (
+            <Space>
+              <ShopOutlined style={{ color: '#2563eb' }} />
+              <span>
+                {isKh ? (
+                  <>ទំនិញក្នុងហាង <strong>{catalogDrawerStore.company || catalogDrawerStore.name}</strong> (ទាញពី Inventory)</>
+                ) : (
+                  <>Products for <strong>{catalogDrawerStore.company || catalogDrawerStore.name}</strong> (from Inventory)</>
+                )}
+              </span>
+              <Tag color="blue">{storeDrawerProducts.length} {isKh ? 'មុខទំនិញ' : 'Items'}</Tag>
+            </Space>
+          ) : (
+            isKh ? 'បញ្ជីទំនិញក្នុងហាង' : 'Store Catalog'
+          )
         }
-        open={editModalVisible}
-        onCancel={() => setEditModalVisible(false)}
-        width={680}
-        destroyOnHidden={false}
-        footer={[
-          <Button key="cancel" onClick={() => setEditModalVisible(false)}>
-            Cancel
-          </Button>,
-          <Button
-            key="test"
-            icon={<ThunderboltFilled style={{ color: '#0284c7' }} />}
-            loading={Boolean(editingConfig && sendingTestMap[editingConfig.storeSlug])}
-            onClick={handleTestFromModal}
-            style={{ borderRadius: 8, fontWeight: 600, borderColor: '#0284c7', color: '#0284c7' }}
-          >
-            Test Connection
-          </Button>,
-          <Button
-            key="save"
-            type="primary"
-            onClick={handleSaveModal}
-            style={{ borderRadius: 8, fontWeight: 700, background: '#059669', borderColor: '#059669' }}
-          >
-            Save Store Telegram Settings
-          </Button>,
-        ]}
+        width={820}
+        open={Boolean(catalogDrawerStore)}
+        onClose={() => {
+          setCatalogDrawerStore(null);
+          setCatalogSearch('');
+        }}
+        extra={
+          catalogDrawerStore && (
+            <Space>
+              <Button
+                icon={<BarcodeOutlined />}
+                onClick={() => navigate(`/admins/products?biller_id=${catalogDrawerStore.id}`)}
+              >
+                {isKh ? 'បើកក្នុង Inventory' : 'Open in Inventory'}
+              </Button>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                style={{ background: '#16a34a', borderColor: '#16a34a' }}
+                onClick={() => navigate(`/admins/products?action=add&biller_id=${catalogDrawerStore.id}`)}
+              >
+                {isKh ? 'បង្កើតទំនិញថ្មីចូលហាងនេះ' : 'Add Product to Store'}
+              </Button>
+            </Space>
+          )
+        }
       >
-        {/* Step-by-Step Setup Guide */}
-        <div
-          style={{
-            background: adminTheme?.cardMuted || '#f8fafc',
-            border: `1px solid ${adminTheme?.border || '#e2e8f0'}`,
-            borderRadius: 12,
-            padding: '12px 16px',
-            marginBottom: 16,
-          }}
-        >
-          <Text strong style={{ color: adminTheme?.text || '#0f172a', display: 'block', marginBottom: 6, fontSize: 12.5 }}>
-            📋 How to Setup This Store&apos;s Dedicated Telegram Bot:
-          </Text>
-          <div style={{ fontSize: 12, color: adminTheme?.subtext || '#475569', lineHeight: 1.6 }}>
-            <div><b>1.</b> Create bot on <a href="https://t.me/BotFather" target="_blank" rel="noreferrer" style={{ fontWeight: 700, color: '#0284c7' }}>@BotFather</a> with <code>/newbot</code> and copy the Bot Token.</div>
-            <div><b>2.</b> Create a Telegram group for this store&apos;s kitchen/staff and add your new bot to it.</div>
-            <div><b>3.</b> Make the bot an <b>Administrator</b> in the group (grant permission to post messages).</div>
-            <div><b>4.</b> Add <a href="https://t.me/userinfobot" target="_blank" rel="noreferrer" style={{ fontWeight: 700, color: '#0284c7' }}>@userinfobot</a> to the group or send <code>/getid</code> to find the Group Chat ID (e.g. <code>-1002489102938</code>).</div>
-            <div><b>5.</b> Paste the Bot Token &amp; Group Chat ID below, then click <b>Test Connection</b>!</div>
-          </div>
+        <div style={{ marginBottom: 14 }}>
+          <Input
+            prefix={<SearchOutlined />}
+            placeholder={isKh ? 'ស្វែងរកឈ្មោះទំនិញ ឬកូដ (SKU) ក្នុងហាងនេះ...' : 'Search product name or code (SKU) in this store...'}
+            value={catalogSearch}
+            onChange={(e) => setCatalogSearch(e.target.value)}
+            allowClear
+          />
         </div>
 
-        {modalTestResult && (
-          <Alert
-            type={modalTestResult.success ? 'success' : 'error'}
-            message={modalTestResult.success ? 'Handshake Succeeded' : 'Connection Error'}
-            description={modalTestResult.message || modalTestResult.error}
-            showIcon
-            style={{ marginBottom: 16, borderRadius: 10 }}
-          />
-        )}
+        <ListBulkActionsBar
+          selectedCount={storeProdSelection.selectedCount}
+          totalCount={storeDrawerProducts.length}
+          itemLabel="store products"
+          onExportSelected={() => storeProdSelection.exportSelected({ fileName: 'aura_store_products' })}
+          onClear={storeProdSelection.clearSelection}
+        />
 
-        <Form form={form} layout="vertical" style={{ marginTop: 8 }}>
-          <Row gutter={16} align="middle">
-            <Col span={16}>
-              <Form.Item name="telegram_enabled" label="Store Telegram Ordering &amp; Invoices" valuePropName="checked">
-                <Switch checkedChildren="Enabled" unCheckedChildren="Disabled" />
+        <Table
+          rowKey="id"
+          rowSelection={storeProdSelection.rowSelection}
+          dataSource={storeDrawerProducts}
+          size="small"
+          pagination={{ pageSize: 12 }}
+          columns={[
+            {
+              title: isKh ? 'រូបភាព' : 'Image',
+              dataIndex: 'image',
+              width: 58,
+              render: (img, r) => (
+                <img
+                  src={img || '/assets/uploads/no_image.png'}
+                  alt={r.name}
+                  style={{ width: 40, height: 40, borderRadius: 6, objectFit: 'cover', border: '1px solid #e2e8f0' }}
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = '/assets/uploads/no_image.png';
+                  }}
+                />
+              ),
+            },
+            {
+              title: isKh ? 'កូដ / ឈ្មោះទំនិញ' : 'Code / Product Name',
+              key: 'name',
+              render: (_, r) => (
+                <div>
+                  <div style={{ fontWeight: 700 }}>{r.name}</div>
+                  <div style={{ fontSize: 11, color: '#64748b', fontFamily: 'monospace' }}>
+                    {r.code} • {r.category_name || r.category || 'General'}
+                  </div>
+                </div>
+              ),
+            },
+            {
+              title: isKh ? 'តម្លៃលក់' : 'Price',
+              dataIndex: 'price',
+              align: 'right',
+              render: (p) => <strong style={{ color: '#16a34a' }}>${Number(p || 0).toFixed(2)}</strong>,
+            },
+            {
+              title: isKh ? 'ស្តុក' : 'Stock',
+              key: 'stock',
+              align: 'right',
+              render: (_, r) => <Tag color="geekblue">{Number(r.quantity ?? r.stockCount ?? 0)}</Tag>,
+            },
+            {
+              title: isKh ? 'ពេញនិយម' : 'Featured',
+              key: 'featured',
+              align: 'center',
+              render: (_, r) => (
+                <Switch
+                  size="small"
+                  checked={Boolean(r.featured)}
+                  onChange={(checked) => handleQuickUpdateInventoryProduct(r, { featured: checked ? 1 : 0 })}
+                />
+              ),
+            },
+            {
+              title: isKh ? 'បង្ហាញលើ Website' : 'Show on Website',
+              key: 'status',
+              align: 'center',
+              render: (_, r) => (
+                <Switch
+                  size="small"
+                  checked={r.status !== 0 && r.status !== 'inactive'}
+                  onChange={(checked) => handleQuickUpdateInventoryProduct(r, { status: checked ? 1 : 0 })}
+                />
+              ),
+            },
+          ]}
+        />
+      </Drawer>
+
+      {/* =====================================================================
+          MODAL: ADD / EDIT STORE (/api/shops)
+      ===================================================================== */}
+      <Modal
+        title={
+          editingShop
+            ? (isKh ? `កែប្រែព័ត៌មានហាង: ${editingShop.company || editingShop.name}` : `Edit Store: ${editingShop.company || editingShop.name}`)
+            : (isKh ? 'បង្កើតហាងថ្មីនៅលើ Website' : 'Add New Store on Website')
+        }
+        open={shopModalOpen}
+        onCancel={() => setShopModalOpen(false)}
+        onOk={handleSaveShop}
+        okText={isKh ? 'រក្សាទុកហាង' : 'Save Store'}
+        cancelText={isKh ? 'បោះបង់' : 'Cancel'}
+        width={680}
+      >
+        <Form form={shopForm} layout="vertical">
+          <Row gutter={[14, 8]}>
+            <Col xs={24} sm={14}>
+              <Form.Item label={isKh ? 'ឈ្មោះហាង / សាខា' : 'Store Name'} name="name" rules={[{ required: true }]}>
+                <Input placeholder="e.g. Aura Specialty Coffee" />
               </Form.Item>
             </Col>
-            <Col span={8}>
-              <div style={{ textAlign: 'right', paddingBottom: 24 }}>
-                <Text style={{ fontSize: 11, color: adminTheme.subtext }}>
-                  Status:{' '}
-                  <b style={{ color: editingConfig?.status === 'connected' ? '#10b981' : '#ef4444' }}>
-                    {editingConfig?.status === 'connected' ? 'Connected' : 'Unverified'}
-                  </b>
-                </Text>
-              </div>
+            <Col xs={24} sm={10}>
+              <Form.Item label="Store Slug (URL)" name="slug">
+                <Input placeholder="e.g. aura-coffee" />
+              </Form.Item>
             </Col>
-          </Row>
-
-          <Row gutter={16}>
-            <Col span={14}>
+            <Col xs={24} sm={12}>
+              <Form.Item label={isKh ? 'ប្រភេទអាជីវកម្ម' : 'Category'} name="category">
+                <Input placeholder="e.g. Coffee & Roastery" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label={isKh ? 'ទីក្រុង / ខេត្ត' : 'City / Province'} name="city">
+                <Input placeholder="Phnom Penh" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label={isKh ? 'លេខទូរស័ព្ទហាង' : 'Phone Number'} name="phone">
+                <Input placeholder="+855 12 ..." />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label={isKh ? 'អ៊ីមែលហាង' : 'Email Address'} name="email">
+                <Input placeholder="store@aurasupply.com" />
+              </Form.Item>
+            </Col>
+            <Col span={24}>
+              <Form.Item label={isKh ? 'អាសយដ្ឋានហាង' : 'Store Address'} name="address">
+                <Input placeholder="#128 Norodom Blvd, Phnom Penh" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label={isKh ? 'ឡូហ្គោហាង (assets/logos)' : 'Store Logo (assets/logos)'} name="logo">
+                <AuraAssetUploader section="logo" folder="logos" previewHeight={110} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label={isKh ? 'បដាហាង (assets/banners)' : 'Store Banner (assets/banners)'} name="banner">
+                <AuraAssetUploader section="banner" folder="banners" previewHeight={110} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
               <Form.Item
-                name="groupId"
-                label="Store Telegram Group Chat ID"
-                rules={[{ required: true, message: 'Please enter unique Group ID' }]}
-                extra="Starts with -100 or -5 (e.g. -1002489102938). Required for kitchen invoices."
+                label={isKh ? 'បើកដំណើរការ eMenu សម្រាប់ហាងនេះ (/menu)' : 'Enable eMenu for this Store (/menu)'}
+                name="emenu_enabled"
+                valuePropName="checked"
               >
-                <Input placeholder="-1002489102938" style={{ fontFamily: 'monospace' }} />
+                <Switch checkedChildren="eMenu ON" unCheckedChildren="eMenu OFF" />
               </Form.Item>
             </Col>
-            <Col span={10}>
-              <Form.Item name="botUsername" label="Dedicated Bot Username" rules={[{ required: true }]}>
-                <Input placeholder="@aura_coffee_order_bot" />
-              </Form.Item>
-            </Col>
-          </Row>
-
-          <Form.Item name="groupTitle" label="Telegram Group Title" rules={[{ required: true }]}>
-            <Input placeholder="e.g. Aura Coffee - Kitchen & Baristas Orders" />
-          </Form.Item>
-
-          <Form.Item
-            name="botToken"
-            label="Dedicated Bot API Token"
-            extra={
-              <span style={{ fontSize: 11, color: '#64748b' }}>
-                🔒 <b>Encrypted at rest (AES-256):</b> Leave blank to keep existing token{' '}
-                <code style={{ color: '#2563eb' }}>{editingConfig?.botTokenPreview || '8613686...1lCw'}</code>. Full token is never shown.
-              </span>
-            }
-          >
-            <Input.Password placeholder="Enter new bot token from @BotFather (or leave blank to keep current)" />
-          </Form.Item>
-
-          <Form.Item name="groupInviteLink" label="Group Chat Invite Link (Optional)">
-            <Input placeholder="https://t.me/+AbCdEfGhIjK" />
-          </Form.Item>
-
-          <Divider style={{ margin: '12px 0 16px' }} />
-          <Text strong style={{ display: 'block', marginBottom: 12 }}>
-            Automated Invoice Dispatch &amp; Notification Settings:
-          </Text>
-
-          <Row gutter={[16, 12]}>
-            <Col span={12}>
-              <Form.Item name="canSendOrders" label="Dispatch Invoices to Store Group" valuePropName="checked">
-                <Switch checkedChildren="Enabled" unCheckedChildren="Disabled" />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="canUpdateStatus" label="Interactive Group Status Actions" valuePropName="checked">
-                <Switch checkedChildren="Enabled" unCheckedChildren="Disabled" />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="notifySoundAlert" label="Sound Alert on New Invoice" valuePropName="checked">
-                <Switch checkedChildren="Enabled" unCheckedChildren="Disabled" />
-              </Form.Item>
-            </Col>
-            <Col span={12}>
-              <Form.Item name="dailySummary" label="Daily Shift Summary" valuePropName="checked">
-                <Switch checkedChildren="Enabled" unCheckedChildren="Disabled" />
+            <Col xs={24} sm={12}>
+              <Form.Item
+                label={isKh ? 'បើកដំណើរការ Telegram Mini App សម្រាប់ហាងនេះ (/tma)' : 'Enable Telegram Mini App for this Store (/tma)'}
+                name="telegram_enabled"
+                valuePropName="checked"
+              >
+                <Switch checkedChildren="Telegram ON" unCheckedChildren="Telegram OFF" />
               </Form.Item>
             </Col>
           </Row>
         </Form>
       </Modal>
-    </Space>
+
+      {/* =====================================================================
+          MODAL: ADD / EDIT HERO BANNER (/api/banners)
+      ===================================================================== */}
+      <Modal
+        title={editingBanner ? 'កែប្រែផ្ទាំងបដា (Edit Hero Banner)' : 'បន្ថែមផ្ទាំងបដាថ្មី (Add Hero Banner)'}
+        open={bannerModalOpen}
+        onCancel={() => setBannerModalOpen(false)}
+        onOk={handleSaveBanner}
+        okText="រក្សាទុកផ្ទាំងបដា"
+        width={640}
+      >
+        <Form form={bannerForm} layout="vertical">
+          <Row gutter={[14, 8]}>
+            <Col xs={24} sm={16}>
+              <Form.Item label="ចំណងជើងធំ (Headline Title)" name="title" rules={[{ required: true }]}>
+                <Input />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={8}>
+              <Form.Item label="ផ្លាកសម្គាល់ (Badge)" name="badge">
+                <Input placeholder="SPECIAL OFFER" />
+              </Form.Item>
+            </Col>
+            <Col span={24}>
+              <Form.Item label="អត្ថបទពិពណ៌នា (Subtitle)" name="subtitle">
+                <TextArea rows={2} />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label="អត្ថបទប៊ូតុង (CTA Button Text)" name="cta_text">
+                <Input placeholder="Explore Products" />
+              </Form.Item>
+            </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item label="តំណភ្ជាប់ប៊ូតុង (CTA Link)" name="cta_link">
+                <Input placeholder="/products" />
+              </Form.Item>
+            </Col>
+            <Col span={24}>
+              <Form.Item label="រូបភាពបដា (assets/banners)" name="image">
+                <AuraAssetUploader section="banner" folder="banners" previewHeight={150} />
+              </Form.Item>
+            </Col>
+          </Row>
+        </Form>
+      </Modal>
+
+      {/* =====================================================================
+          MODAL: ADD / EDIT CMS PAGE (/api/cms/pages)
+      ===================================================================== */}
+      <Modal
+        title={editingPage ? 'កែប្រែទំព័រ (Edit Page)' : 'បង្កើតទំព័រថ្មី (New Page)'}
+        open={pageModalOpen}
+        onCancel={() => setPageModalOpen(false)}
+        onOk={handleSavePage}
+        okText="រក្សាទុកទំព័រ"
+      >
+        <Form form={pageForm} layout="vertical">
+          <Form.Item label="ចំណងជើងទំព័រ (Title)" name="title" rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item label="Slug (URL Path)" name="slug">
+            <Input placeholder="about-us" />
+          </Form.Item>
+          <Form.Item label="ខ្លឹមសារទំព័រ (Content)" name="content">
+            <TextArea rows={5} />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* =====================================================================
+          MODAL: ADD / EDIT MENU (/api/cms/menus)
+      ===================================================================== */}
+      <Modal
+        title={editingMenu ? 'កែប្រែម៉ឺនុយ (Edit Menu)' : 'បន្ថែមម៉ឺនុយថ្មី (Add Menu)'}
+        open={menuModalOpen}
+        onCancel={() => setMenuModalOpen(false)}
+        onOk={handleSaveMenu}
+        okText="រក្សាទុកម៉ឺនុយ"
+      >
+        <Form form={menuForm} layout="vertical">
+          <Form.Item label="ឈ្មោះម៉ឺនុយ (Label)" name="label" rules={[{ required: true }]}>
+            <Input placeholder="e.g. Products" />
+          </Form.Item>
+          <Form.Item label="តំណភ្ជាប់ (URL Path)" name="url" rules={[{ required: true }]}>
+            <Input placeholder="/products" />
+          </Form.Item>
+          <Form.Item label="ទីតាំងបង្ហាញ (Location)" name="menu_location">
+            <Select>
+              <Option value="header">Header Navigation</Option>
+              <Option value="footer">Footer Navigation</Option>
+            </Select>
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* =====================================================================
+          MODAL: ADD / EDIT ARTICLE POST (/api/cms/posts)
+      ===================================================================== */}
+      <Modal
+        title={editingPost ? 'កែប្រែអត្ថបទ (Edit Article)' : 'បង្កើតអត្ថបទថ្មី (New Article)'}
+        open={postModalOpen}
+        onCancel={() => setPostModalOpen(false)}
+        onOk={handleSavePost}
+        okText="រក្សាទុកអត្ថបទ"
+      >
+        <Form form={postForm} layout="vertical">
+          <Form.Item label="ចំណងជើងអត្ថបទ (Title)" name="title" rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item label="ផ្នែក (Category)" name="category">
+            <Input placeholder="News / Guide" />
+          </Form.Item>
+          <Form.Item label="ខ្លឹមសារសង្ខេប (Excerpt / Content)" name="content">
+            <TextArea rows={4} />
+          </Form.Item>
+          <Form.Item label="រូបភាពអត្ថបទ (assets/banners)" name="featured_image">
+            <AuraAssetUploader section="banner" folder="banners" previewHeight={120} />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* =====================================================================
+          MODAL: ADD / EDIT FAQ (/api/cms/faqs)
+      ===================================================================== */}
+      <Modal
+        title={editingFaq ? 'កែប្រែសំណួរចម្លើយ (Edit FAQ)' : 'បន្ថែមសំណួរចម្លើយថ្មី (Add FAQ)'}
+        open={faqModalOpen}
+        onCancel={() => setFaqModalOpen(false)}
+        onOk={handleSaveFaq}
+        okText="រក្សាទុក FAQ"
+      >
+        <Form form={faqForm} layout="vertical">
+          <Form.Item label="សំណួរ (Question)" name="question" rules={[{ required: true }]}>
+            <Input />
+          </Form.Item>
+          <Form.Item label="ចម្លើយ (Answer)" name="answer" rules={[{ required: true }]}>
+            <TextArea rows={4} />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </div>
   );
 }

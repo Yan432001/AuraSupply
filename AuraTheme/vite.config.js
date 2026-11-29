@@ -13,9 +13,12 @@ function resolveOptionalPackage(pkgName, fallbackRelativePath) {
   return path.resolve(__dirname, fallbackRelativePath);
 }
 
+const isMiddleware = process.env.AURA_VITE_MIDDLEWARE === '1';
+
 export default defineConfig({
   base: '/',
-  appType: 'spa',
+  appType: isMiddleware ? 'custom' : 'spa',
+  envDir: path.resolve(__dirname, '..'),
   plugins: [react(), tailwindcss()],
   build: {
     outDir: path.resolve(__dirname, 'dist'),
@@ -42,25 +45,34 @@ export default defineConfig({
     port: 5173,
     strictPort: false,
     allowedHosts: true,
-    proxy: {
-      '/api': {
-        target: 'http://127.0.0.1:3000',
-        changeOrigin: true,
-        secure: false,
-        configure: (proxy) => {
-          proxy.on('error', (err, _req, res) => {
-            if (res && !res.headersSent && typeof res.writeHead === 'function') {
-              res.writeHead(502, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({
-                success: false,
-                message: 'Backend API service is connecting or restarting. Please try again in a few seconds.',
-                error: err.message
-              }));
-            }
-          });
-        },
-      },
-    },
+    ...(isMiddleware
+      ? {}
+      : {
+          proxy: {
+            '/api': {
+              target: 'http://127.0.0.1:3000',
+              changeOrigin: true,
+              secure: false,
+              configure: (proxy) => {
+                proxy.on('error', (err, _req, res) => {
+                  if (res && !res.headersSent && typeof res.writeHead === 'function') {
+                    res.writeHead(502, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({
+                      success: false,
+                      message: 'Backend API service is connecting or restarting. Please try again in a few seconds.',
+                      error: err.message
+                    }));
+                  }
+                });
+              },
+            },
+            '/assets': {
+              target: 'http://127.0.0.1:3000',
+              changeOrigin: true,
+              secure: false,
+            },
+          },
+        }),
     fs: {
       allow: ['..'],
     },

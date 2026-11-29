@@ -41,12 +41,15 @@ import {
 import axios from 'axios';
 import dayjs from 'dayjs';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
 import { formatCurrency } from '../../utils/uiTheme';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { useTranslation } from '../../contexts/LanguageContext';
 import BpasAddQuantityAdjustmentPage from './BpasAddQuantityAdjustmentPage';
 import BpasEditQuantityAdjustmentPage from './BpasEditQuantityAdjustmentPage';
 import BpasViewAdjustmentModal from './BpasViewAdjustmentModal';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -65,6 +68,7 @@ export default function BpasQuantityAdjustmentsWorkspace({ embedded = false }) {
   const [records, setRecords] = useState([]);
   const [stats, setStats] = useState({});
   const [pagination, setPagination] = useState({ current: 1, pageSize: 15, total: 0 });
+  const qtySelection = useTableBulkSelection({ dataSource: records, rowKey: 'id' });
 
   // Filters
   const [filterSearch, setFilterSearch] = useState('');
@@ -475,11 +479,28 @@ export default function BpasQuantityAdjustmentsWorkspace({ embedded = false }) {
         </Row>
       </Card>
 
+      <ListBulkActionsBar
+        selectedCount={qtySelection.selectedCount}
+        totalCount={pagination.total || records.length}
+        itemLabel="quantity adjustments"
+        onExportSelected={() => qtySelection.exportSelected({ columns, fileName: 'aura_quantity_adjustments' })}
+        onBulkDelete={() =>
+          qtySelection.runBulkDelete(
+            (id) => axios.delete(`/api/admin/products/quantity_adjustments/${id}`),
+            { onRefresh: () => fetchRecords(pagination.current), entityLabel: 'quantity adjustment' }
+          )
+        }
+        bulkDeleting={qtySelection.bulkDeleting}
+        onClear={qtySelection.clearSelection}
+      />
+
       {/* 3. Table */}
       <Table
         rowKey="id"
+        rowSelection={qtySelection.rowSelection}
         dataSource={records}
         columns={columns}
+        onRow={buildDetailRowProps((record) => handleOpenDetail(record))}
         loading={loading}
         pagination={{
           ...pagination,

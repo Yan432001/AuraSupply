@@ -46,9 +46,12 @@ import {
 import axios from 'axios';
 import dayjs from 'dayjs';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
 import { formatCurrency } from '../../utils/uiTheme';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { useTranslation } from '../../contexts/LanguageContext';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -63,6 +66,7 @@ export default function BpasUsingStockWorkspace({ embedded = false }) {
   const [records, setRecords] = useState([]);
   const [stats, setStats] = useState({});
   const [pagination, setPagination] = useState({ current: 1, pageSize: 15, total: 0 });
+  const usingStockSelection = useTableBulkSelection({ dataSource: records, rowKey: 'id' });
 
   // 2. Filter States
   const [filterSearch, setFilterSearch] = useState('');
@@ -367,7 +371,11 @@ export default function BpasUsingStockWorkspace({ embedded = false }) {
       fetchRecords(pagination.current);
       fetchMetadata();
     } catch (err) {
-      if (err.errorFields) return;
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       message.error(err.response?.data?.message || err.message || 'Operation failed');
     } finally {
       setSubmittingForm(false);
@@ -726,11 +734,28 @@ export default function BpasUsingStockWorkspace({ embedded = false }) {
           </Col>
         </Row>
 
+        <ListBulkActionsBar
+          selectedCount={usingStockSelection.selectedCount}
+          totalCount={pagination.total || records.length}
+          itemLabel="stock using vouchers"
+          onExportSelected={() => usingStockSelection.exportSelected({ columns, fileName: 'aura_using_stock' })}
+          onBulkDelete={() =>
+            usingStockSelection.runBulkDelete(
+              (id) => axios.delete(`/api/admin/products/using_stock/${id}`),
+              { onRefresh: () => fetchRecords(pagination.current), entityLabel: 'stock using record' }
+            )
+          }
+          bulkDeleting={usingStockSelection.bulkDeleting}
+          onClear={usingStockSelection.clearSelection}
+        />
+
         {/* Table */}
         <Table
           dataSource={records}
           rowKey="id"
+          rowSelection={usingStockSelection.rowSelection}
           columns={columns}
+          onRow={buildDetailRowProps((record) => handleOpenDetail(record))}
           loading={loading}
           size="middle"
           scroll={{ x: 1200 }}
@@ -844,7 +869,7 @@ export default function BpasUsingStockWorkspace({ embedded = false }) {
           <Divider style={{ margin: '8px 0 16px 0' }} />
 
           {/* Product Auto-complete Selector */}
-          <div style={{ background: '#f8fafc', padding: 12, borderRadius: 8, border: '1px solid #e2e8f0', marginBottom: 14 }}>
+          <div style={{ background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f8fafc', padding: 12, borderRadius: 8, border: `1px solid ${adminTheme.border}`, marginBottom: 14 }}>
             <label style={{ fontWeight: 700, fontSize: 13, display: 'block', marginBottom: 6 }}>
               <BarcodeOutlined style={{ color: '#2563eb', marginRight: 6 }} />
               Scan Barcode or Search Products in Warehouse:
@@ -861,8 +886,8 @@ export default function BpasUsingStockWorkspace({ embedded = false }) {
               }}
               notFoundContent={searchingProducts ? <Spin size="small" /> : 'No products found'}
             >
-              {availableProducts.map((p) => (
-                <Option key={p.id} value={p.id} disabled={p.warehouse_stock <= 0}>
+              {availableProducts.map((p, idx) => (
+                <Option key={`${p.id}-${idx}`} value={p.id} disabled={p.warehouse_stock <= 0}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span>
                       <strong>{p.name}</strong> ({p.code})
@@ -982,7 +1007,8 @@ export default function BpasUsingStockWorkspace({ embedded = false }) {
               alignItems: 'center',
               marginTop: 12,
               padding: '10px 16px',
-              background: '#f1f5f9',
+              background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f1f5f9',
+              border: `1px solid ${adminTheme.border}`,
               borderRadius: 6
             }}
           >

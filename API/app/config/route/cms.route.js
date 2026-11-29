@@ -3,6 +3,7 @@ const cmsController = require('../../controller/admin/cms.controller');
 module.exports = (app) => {
   // Public & General Endpoints
   app.get('/api/cms/all', cmsController.getAll);
+  app.get('/api/cms/bootstrap', cmsController.getAll);
   app.get('/api/cms/settings', cmsController.getSettings);
   app.post('/api/cms/settings', cmsController.updateSettings);
 

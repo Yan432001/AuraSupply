@@ -41,6 +41,8 @@ const {
   releasePosTable,
   transferPosTable,
   adjustPosTableChairs,
+  bookPosSpace,
+  cancelBookingPosSpace,
 } = require("../../../controller/admin/pos.controller");
 
 module.exports = (app) => {
@@ -116,4 +118,6 @@ module.exports = (app) => {
   app.post("/api/admin/pos/tables/:id/release", releasePosTable);
   app.post("/api/admin/pos/tables/transfer", transferPosTable);
   app.post("/api/admin/pos/tables/:id/adjust-chairs", adjustPosTableChairs);
+  app.post("/api/admin/pos/tables/:id/booking", bookPosSpace);
+  app.post("/api/admin/pos/tables/:id/cancel-booking", cancelBookingPosSpace);
 };

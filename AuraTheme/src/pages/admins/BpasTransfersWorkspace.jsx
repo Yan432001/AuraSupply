@@ -47,6 +47,9 @@ import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { formatCurrency } from '../../utils/uiTheme';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
 
 const { Option } = Select;
 const { Text, Title } = Typography;
@@ -70,6 +73,7 @@ export default function BpasTransfersWorkspace({ embedded = false }) {
     total_in_transit_qty: 0,
   });
   const [pagination, setPagination] = useState({ current_page: 1, limit: 15, total_records: 0 });
+  const transferSelection = useTableBulkSelection({ dataSource: transfers, rowKey: 'id' });
 
   // Filters
   const [searchTerm, setSearchTerm] = useState('');
@@ -564,10 +568,26 @@ export default function BpasTransfersWorkspace({ embedded = false }) {
 
       {/* 3. Main Transfers Table */}
       <Card style={{ background: adminTheme.surface, borderColor: adminTheme.border }}>
+        <ListBulkActionsBar
+          selectedCount={transferSelection.selectedCount}
+          totalCount={pagination.total_records || transfers.length}
+          itemLabel="transfers"
+          onExportSelected={() => transferSelection.exportSelected({ columns, fileName: 'aura_transfers' })}
+          onBulkDelete={() =>
+            transferSelection.runBulkDelete(
+              (id) => axios.delete(`/api/admin/transfers/${id}`, { headers: getAuthHeaders() }),
+              { onRefresh: () => fetchTransfers(pagination.current_page), entityLabel: 'transfer' }
+            )
+          }
+          bulkDeleting={transferSelection.bulkDeleting}
+          onClear={transferSelection.clearSelection}
+        />
         <Table
           dataSource={transfers}
           columns={columns}
           rowKey="id"
+          rowSelection={transferSelection.rowSelection}
+          onRow={buildDetailRowProps((record) => handleOpenDetails(record))}
           loading={loading}
           pagination={{
             current: pagination.current_page,
@@ -611,7 +631,7 @@ export default function BpasTransfersWorkspace({ embedded = false }) {
             {/* Header Voucher Details */}
             <Row gutter={[16, 12]}>
               <Col span={12}>
-                <Card size="small" title="Source (From)" style={{ background: '#f8fafc' }}>
+                <Card size="small" title="Source (From)" style={{ background: adminTheme.cardMuted, borderColor: adminTheme.border }}>
                   <Text strong>{selectedTransfer.from_warehouse_name}</Text>
                   <div style={{ fontSize: 12, color: adminTheme.subtext }}>
                     Code: {selectedTransfer.from_warehouse_code}
@@ -627,7 +647,7 @@ export default function BpasTransfersWorkspace({ embedded = false }) {
                 </Card>
               </Col>
               <Col span={12}>
-                <Card size="small" title="Destination (To)" style={{ background: '#f8fafc' }}>
+                <Card size="small" title="Destination (To)" style={{ background: adminTheme.cardMuted, borderColor: adminTheme.border }}>
                   <Text strong>{selectedTransfer.to_warehouse_name}</Text>
                   <div style={{ fontSize: 12, color: adminTheme.subtext }}>
                     Code: {selectedTransfer.to_warehouse_code}

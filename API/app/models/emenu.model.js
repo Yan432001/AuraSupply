@@ -3,18 +3,22 @@ const pool = require('../config/utill/connection');
 const EMenuModel = {
   async getStoreBySlug(slug) {
     const sql = `
-      SELECT id, name, company, address, phone, email, logo, banner, theme_color, currency_code, currency_symbol, is_active
+      SELECT id, name, company, slug, address, phone, email, logo, banner, theme_color, currency_code, currency_symbol, is_active,
+             COALESCE(emenu_enabled, 0) AS emenu_enabled,
+             COALESCE(telegram_enabled, 1) AS telegram_enabled
       FROM aura_companies
-      WHERE slug = ? AND group_name = 'biller' AND group_id IS NULL
+      WHERE (slug = ? OR store_slug = ?) AND group_name = 'biller' AND group_id IS NULL
       LIMIT 1
     `;
-    const [rows] = await pool.query(sql, [slug]);
+    const [rows] = await pool.query(sql, [slug, slug]);
     return rows[0] || null;
   },
 
   async getStoreByBillerId(billerId) {
     const sql = `
-      SELECT id, name, company, slug, logo, banner, theme_color, currency_code, currency_symbol, is_active
+      SELECT id, name, company, slug, address, phone, email, logo, banner, theme_color, currency_code, currency_symbol, is_active,
+             COALESCE(emenu_enabled, 0) AS emenu_enabled,
+             COALESCE(telegram_enabled, 1) AS telegram_enabled
       FROM aura_companies
       WHERE id = ? AND group_name = 'biller' AND group_id IS NULL
       LIMIT 1

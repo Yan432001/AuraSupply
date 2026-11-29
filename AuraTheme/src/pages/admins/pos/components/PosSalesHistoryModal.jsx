@@ -22,7 +22,8 @@ const PosSalesHistoryModal = ({
   themeMode,
   t,
 }) => {
-  const isDark = themeMode === 'dark';
+  // POS modals strictly run in clean default light theme
+  const isDark = false;
   const [sales, setSales] = useState([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
@@ -136,47 +137,118 @@ const PosSalesHistoryModal = ({
       open={visible}
       onCancel={onClose}
       footer={null}
-      width={780}
+      width="min(840px, 96vw)"
       centered
       destroyOnClose
-      style={{ borderRadius: 20, overflow: 'hidden' }}
-      styles={{ body: { padding: '24px 28px' } }}
+      className="pos-modal pos-responsive-modal"
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
-            <HistoryOutlined style={{ color: '#2F6FED', marginRight: 8 }} />
-            POS Completed Sales History
+      <div className="pos-modal-header">
+        <div className="pos-modal-header-main">
+          <div
+            className="pos-modal-header-icon"
+            style={{ background: 'rgba(47, 111, 237, 0.12)', color: '#2F6FED' }}
+          >
+            <HistoryOutlined />
           </div>
-          <div style={{ fontSize: 12, color: '#94a3b8' }}>
-            Browse past transactions, check payment details, and reprint receipts
+          <div style={{ minWidth: 0 }}>
+            <div className="pos-modal-header-title">
+              POS Completed Sales History
+            </div>
+            <div className="pos-modal-header-sub">
+              Browse past transactions, check payment details, and reprint receipts
+            </div>
           </div>
         </div>
 
-        <Button icon={<ReloadOutlined />} onClick={fetchSales} size="middle" style={{ borderRadius: 8 }}>
-          Refresh
-        </Button>
+        <div className="pos-modal-header-actions">
+          <Button icon={<ReloadOutlined />} onClick={fetchSales} size="middle" style={{ borderRadius: 10 }}>
+            Refresh
+          </Button>
+        </div>
       </div>
 
-      <div style={{ marginBottom: 12 }}>
+      <div style={{ marginBottom: 14 }}>
         <Input
           prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
-          placeholder="Search by invoice reference, customer name..."
+          placeholder="Search invoice reference, customer name..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           allowClear
-          style={{ borderRadius: 10 }}
+          size="large"
+          style={{ borderRadius: 10, fontSize: 13.5 }}
         />
       </div>
 
-      <Table
-        columns={columns}
-        dataSource={filtered}
-        rowKey="id"
-        loading={loading}
-        pagination={{ pageSize: 7 }}
-        size="small"
-      />
+      <div className="pos-modal-desktop-table">
+        <Table
+          columns={columns}
+          dataSource={filtered}
+          rowKey="id"
+          loading={loading}
+          scroll={{ x: 760 }}
+          pagination={{ pageSize: 7, showSizeChanger: false }}
+          size="small"
+        />
+      </div>
+
+      <div className="pos-modal-mobile-cards">
+        {loading ? (
+          <div style={{ padding: '24px 0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+            Loading sales history...
+          </div>
+        ) : filtered.length === 0 ? (
+          <div style={{ padding: '24px 12px', textAlign: 'center', color: '#94a3b8', background: '#f8fafc', borderRadius: 12, border: '1px dashed #cbd5e1', fontSize: 13 }}>
+            No completed sales found
+          </div>
+        ) : (
+          filtered.slice(0, 20).map((r) => (
+            <div
+              key={r.id}
+              style={{
+                padding: '12px 14px',
+                borderRadius: 14,
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontWeight: 800, color: '#2F6FED', fontSize: 13.5 }}>
+                  {r.reference_no || `INV-${r.id}`}
+                </span>
+                <span style={{ fontWeight: 900, color: '#10b981', fontSize: 14.5 }}>
+                  ${parseFloat(r.grand_total || 0).toFixed(2)}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
+                <span style={{ fontWeight: 600, color: '#0f172a' }}>{r.customer || 'General Customer'}</span>
+                <Tag color={r.payment_status === 'paid' ? 'success' : 'warning'} style={{ margin: 0, borderRadius: 6, fontWeight: 700 }}>
+                  {(r.payment_status || 'paid').toUpperCase()}
+                </Tag>
+              </div>
+              <div style={{ fontSize: 11.5, color: '#64748b', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span>{r.date ? new Date(r.date).toLocaleString('en-GB') : '-'}</span>
+                {r.biller_name && <Tag color="blue" style={{ margin: 0, borderRadius: 6 }}>{r.biller_name}</Tag>}
+              </div>
+              <Button
+                block
+                icon={<PrinterOutlined />}
+                onClick={() => {
+                  if (onReprintReceipt) {
+                    onReprintReceipt(r);
+                    onClose();
+                  }
+                }}
+                style={{ borderRadius: 10, fontWeight: 700, height: 34, marginTop: 2 }}
+              >
+                Reprint Receipt
+              </Button>
+            </div>
+          ))
+        )}
+      </div>
     </Modal>
   );
 };

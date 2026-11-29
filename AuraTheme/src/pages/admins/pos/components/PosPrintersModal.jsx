@@ -26,7 +26,8 @@ const PosPrintersModal = ({
   themeMode,
   t,
 }) => {
-  const isDark = themeMode === 'dark';
+  // POS modals strictly run in clean default light theme
+  const isDark = false;
   const [printers, setPrinters] = useState([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('list');
@@ -134,52 +135,109 @@ const PosPrintersModal = ({
       open={visible}
       onCancel={onClose}
       footer={null}
-      width={680}
+      width="min(700px, 96vw)"
       centered
       destroyOnClose
-      style={{ borderRadius: 20, overflow: 'hidden' }}
-      styles={{ body: { padding: '24px 28px' } }}
+      className="pos-modal pos-responsive-modal"
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
-            <PrinterOutlined style={{ color: '#6366f1', marginRight: 8 }} />
-            Receipt & Kitchen Printers
+      <div className="pos-modal-header">
+        <div className="pos-modal-header-main">
+          <div
+            className="pos-modal-header-icon"
+            style={{ background: 'rgba(99, 102, 241, 0.12)', color: '#6366f1' }}
+          >
+            <PrinterOutlined />
           </div>
-          <div style={{ fontSize: 12, color: '#94a3b8' }}>
-            Configure thermal receipt printers, bar printers, and kitchen order stations
+          <div style={{ minWidth: 0 }}>
+            <div className="pos-modal-header-title">
+              Receipt & Kitchen Printers
+            </div>
+            <div className="pos-modal-header-sub">
+              Configure thermal receipt printers, bar printers, and kitchen order stations
+            </div>
           </div>
         </div>
 
-        <Space>
-          <Button icon={<ReloadOutlined />} onClick={fetchPrinters} size="middle" style={{ borderRadius: 8 }} />
+        <div className="pos-modal-header-actions">
+          <Button icon={<ReloadOutlined />} onClick={fetchPrinters} size="middle" style={{ borderRadius: 10 }} />
           <Button
             type="primary"
             icon={<PlusOutlined />}
             onClick={() => setActiveTab(activeTab === 'list' ? 'add' : 'list')}
-            style={{ borderRadius: 8, background: '#6366f1' }}
+            style={{ borderRadius: 10, background: '#6366f1', borderColor: '#6366f1', fontWeight: 700 }}
           >
             {activeTab === 'list' ? 'Add Printer' : 'Printers List'}
           </Button>
-        </Space>
+        </div>
       </div>
 
       {activeTab === 'list' ? (
-        <Table
-          columns={columns}
-          dataSource={printers}
-          rowKey="id"
-          loading={loading}
-          pagination={false}
-          size="small"
-        />
+        <div>
+          <div className="pos-modal-desktop-table">
+            <Table
+              columns={columns}
+              dataSource={printers}
+              rowKey="id"
+              loading={loading}
+              scroll={{ x: 580 }}
+              pagination={false}
+              size="small"
+            />
+          </div>
+
+          <div className="pos-modal-mobile-cards">
+            {loading ? (
+              <div style={{ padding: '24px 0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+                Loading printers...
+              </div>
+            ) : printers.length === 0 ? (
+              <div style={{ padding: '24px 12px', textAlign: 'center', color: '#94a3b8', background: '#f8fafc', borderRadius: 12, border: '1px dashed #cbd5e1', fontSize: 13 }}>
+                No printers configured
+              </div>
+            ) : (
+              printers.map((r) => (
+                <div
+                  key={r.id}
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: 14,
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontWeight: 800, color: '#0f172a', fontSize: 13.5 }}>{r.title}</span>
+                    <Tag color="blue" style={{ margin: 0 }}>{r.type?.toUpperCase() || 'NETWORK'}</Tag>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
+                    <Tag color="cyan" style={{ margin: 0 }}>{r.profile || '80mm Thermal'}</Tag>
+                    <span style={{ fontFamily: 'monospace', color: '#475569' }}>
+                      {r.ip_address ? `${r.ip_address}:${r.port || 9100}` : (r.path || 'USB')}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <Button block size="small" icon={<PrinterOutlined />} onClick={() => handleTestPrint(r)} style={{ borderRadius: 8, height: 34 }}>
+                      Test Print
+                    </Button>
+                    <Popconfirm title="Delete printer?" onConfirm={() => handleDeletePrinter(r.id)}>
+                      <Button size="small" danger icon={<DeleteOutlined />} style={{ borderRadius: 8, height: 34 }} />
+                    </Popconfirm>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
       ) : (
         <Form form={form} layout="vertical" onFinish={handleSavePrinter} initialValues={{ type: 'network', profile: 'default', char_per_line: 48, port: 9100 }}>
           <Form.Item label="Printer Title" name="title" rules={[{ required: true, message: 'Please enter title' }]}>
             <Input placeholder="e.g. Counter Thermal 80mm, Kitchen Station 1" />
           </Form.Item>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div className="pos-modal-form-grid-2">
             <Form.Item label="Connection Type" name="type">
               <Select
                 options={[
@@ -202,7 +260,7 @@ const PosPrintersModal = ({
             </Form.Item>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12 }}>
+          <div className="pos-modal-form-grid-2">
             <Form.Item label="IP Address / Host" name="ip_address">
               <Input placeholder="192.168.1.200" />
             </Form.Item>
@@ -212,11 +270,11 @@ const PosPrintersModal = ({
             </Form.Item>
           </div>
 
-          <div style={{ textAlign: 'right', marginTop: 12 }}>
-            <Button onClick={() => setActiveTab('list')} style={{ marginRight: 8, borderRadius: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+            <Button onClick={() => setActiveTab('list')} style={{ borderRadius: 10 }}>
               Cancel
             </Button>
-            <Button type="primary" htmlType="submit" loading={isSaving} style={{ background: '#6366f1', borderRadius: 8, fontWeight: 700 }}>
+            <Button type="primary" htmlType="submit" loading={isSaving} style={{ background: '#6366f1', borderColor: '#6366f1', borderRadius: 10, fontWeight: 700 }}>
               Save Printer Profile
             </Button>
           </div>

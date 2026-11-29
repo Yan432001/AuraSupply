@@ -53,6 +53,9 @@ import {
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import AuraAssetUploader from '../../components/common/AuraAssetUploader';
+import ProductDetailModal from '../../components/common/ProductDetailModal';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
 
 const LIVE_PRODUCTS_KEY = 'aura_admin_live_products_v2';
 const getLiveProducts = () => {
@@ -60,9 +63,13 @@ const getLiveProducts = () => {
     const raw = localStorage.getItem(LIVE_PRODUCTS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed;
-    if (Array.isArray(parsed?.products)) return parsed.products;
-    return [];
+    const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.products) ? parsed.products : [];
+    const seen = new Set();
+    return list.filter(p => {
+      if (!p || !p.id || seen.has(p.id)) return false;
+      seen.add(p.id);
+      return true;
+    });
   } catch {
     return [];
   }
@@ -70,8 +77,14 @@ const getLiveProducts = () => {
 const saveLiveProducts = (prods) => {
   try {
     const list = Array.isArray(prods) ? prods : Array.isArray(prods?.products) ? prods.products : [];
-    localStorage.setItem(LIVE_PRODUCTS_KEY, JSON.stringify(list));
-    window.dispatchEvent(new CustomEvent('aura_live_products_updated', { detail: list }));
+    const seen = new Set();
+    const unique = list.filter(p => {
+      if (!p || !p.id || seen.has(p.id)) return false;
+      seen.add(p.id);
+      return true;
+    });
+    localStorage.setItem(LIVE_PRODUCTS_KEY, JSON.stringify(unique));
+    window.dispatchEvent(new CustomEvent('aura_live_products_updated', { detail: unique }));
   } catch (_) {}
 };
 const resetLiveProducts = () => {
@@ -135,6 +148,8 @@ export default function AdminProductsManager() {
   ]);
 
   const [productForm] = Form.useForm();
+  const [detailModalOpen, setDetailModalOpen] = useState(false);
+  const [detailProduct, setDetailProduct] = useState(null);
 
   // 1. Fetch Metadata (Billers, Projects, Categories, Units, Brands, Warehouses)
   const fetchMetadata = async () => {
@@ -193,8 +208,14 @@ export default function AdminProductsManager() {
       }
 
       if (prods.length > 0) {
-        setProductsList(prods);
-        saveLiveProducts(prods);
+        const seen = new Set();
+        const unique = prods.filter(p => {
+          if (!p || !p.id || seen.has(p.id)) return false;
+          seen.add(p.id);
+          return true;
+        });
+        setProductsList(unique);
+        saveLiveProducts(unique);
       }
     } catch (err) {
       console.warn('Backend product fetch note:', err.message);
@@ -430,8 +451,9 @@ export default function AdminProductsManager() {
       productForm.resetFields();
       fetchLiveCatalog();
     } catch (err) {
-      if (err.errorFields) {
-        message.error('Please verify all required fields in the Required tab');
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
         setModalActiveTab('required');
       } else {
         console.error('Save product error:', err);
@@ -1335,7 +1357,11 @@ export default function AdminProductsManager() {
           rowSelection={rowSelection}
           columns={columns}
           dataSource={filteredProducts}
-          rowKey="id"
+          rowKey={(record, idx) => record.id ? `${record.id}-${idx}` : idx}
+          onRow={buildDetailRowProps((record) => {
+            setDetailProduct(record);
+            setDetailModalOpen(true);
+          })}
           pagination={{
             pageSize: 20,
             showSizeChanger: true,
@@ -1594,193 +1620,37 @@ export default function AdminProductsManager() {
                   </Form.Item>
                 </Col>
 
-                {/* Column 3: Right (Image Controls & Gallery) */}
+                {/* Column 3: Right (Image Controls & Gallery — Local assets/products) */}
                 <Col xs={24} md={8}>
                   {/* Single Cover Photo */}
                   <div style={{ marginBottom: 18 }}>
                     <label style={{ display: 'block', fontWeight: 700, marginBottom: 6, color: adminTheme.text, fontSize: 13 }}>
-                      Product Image (Cover)
+                      Product Image (Cover — assets/products)
                     </label>
-                    <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-                      <input
-                        type="file"
-                        ref={coverFileInputRef}
-                        style={{ display: 'none' }}
-                        accept="image/*"
-                        onChange={handleCoverFileUpload}
-                      />
-                      <Button
-                        icon={<DownloadOutlined style={{ transform: 'rotate(180deg)' }} />}
-                        onClick={() => coverFileInputRef.current?.click()}
-                        style={{ fontWeight: 600 }}
-                      >
-                        Browse ...
-                      </Button>
-                      <Input
-                        placeholder="Or paste image URL"
-                        value={coverImageUrl}
-                        onChange={(e) => {
-                          setCoverImageUrl(e.target.value);
-                          productForm.setFieldsValue({ image: e.target.value });
-                        }}
-                        style={{ flex: 1 }}
-                      />
-                    </div>
-
-                    {/* Cover Image Preview */}
-                    <div
-                      style={{
-                        width: '100%',
-                        height: 120,
-                        borderRadius: 8,
-                        border: `1.5px dashed ${adminTheme.border}`,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        background: adminTheme.cardMuted,
-                        overflow: 'hidden',
-                        position: 'relative',
+                    <AuraAssetUploader
+                      section="product"
+                      folder="products"
+                      previewHeight={135}
+                      value={coverImageUrl}
+                      onChange={(uploadedUrl) => {
+                        setCoverImageUrl(uploadedUrl || '');
+                        productForm.setFieldsValue({ image: uploadedUrl || '' });
                       }}
-                    >
-                      {coverImageUrl ? (
-                        <>
-                          <img
-                            src={coverImageUrl}
-                            alt="Cover Preview"
-                            style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                          />
-                          <Button
-                            type="primary"
-                            danger
-                            size="small"
-                            shape="circle"
-                            icon={<DeleteOutlined />}
-                            style={{ position: 'absolute', top: 6, right: 6 }}
-                            onClick={() => {
-                              setCoverImageUrl('');
-                              productForm.setFieldsValue({ image: '' });
-                            }}
-                          />
-                        </>
-                      ) : (
-                        <div style={{ textAlign: 'center', color: adminTheme.subtext, fontSize: 12 }}>
-                          <PictureOutlined style={{ fontSize: 24, marginBottom: 4, display: 'block' }} />
-                          No cover image selected
-                        </div>
-                      )}
-                    </div>
+                    />
                   </div>
 
-                  {/* Product Gallery Images (Tap More / Multi) */}
+                  {/* Product Gallery Images (Multi — assets/products) */}
                   <div>
                     <label style={{ display: 'block', fontWeight: 700, marginBottom: 6, color: adminTheme.text, fontSize: 13 }}>
-                      Product Gallery Images (Tap More / Multi)
+                      Product Gallery Images (Multi — assets/products)
                     </label>
-                    <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-                      <input
-                        type="file"
-                        ref={galleryFileInputRef}
-                        style={{ display: 'none' }}
-                        accept="image/*"
-                        multiple
-                        onChange={handleGalleryFileUpload}
-                      />
-                      <Button
-                        icon={<PlusOutlined />}
-                        onClick={() => galleryFileInputRef.current?.click()}
-                        style={{ fontWeight: 600 }}
-                      >
-                        Browse ...
-                      </Button>
-                      <Button
-                        onClick={() => {
-                          if (galleryUrlInput.trim()) {
-                            setGalleryImages((prev) => [...prev, galleryUrlInput.trim()]);
-                            setGalleryUrlInput('');
-                          }
-                        }}
-                      >
-                        + Add URL
-                      </Button>
-                    </div>
-                    <Input
-                      placeholder="Paste gallery image URL"
-                      value={galleryUrlInput}
-                      onChange={(e) => setGalleryUrlInput(e.target.value)}
-                      onPressEnter={() => {
-                        if (galleryUrlInput.trim()) {
-                          setGalleryImages((prev) => [...prev, galleryUrlInput.trim()]);
-                          setGalleryUrlInput('');
-                        }
-                      }}
-                      style={{ marginBottom: 8 }}
+                    <AuraAssetUploader
+                      section="product"
+                      folder="products"
+                      multiple
+                      value={galleryImages}
+                      onChange={(urls) => setGalleryImages(Array.isArray(urls) ? urls : [])}
                     />
-
-                    {/* Gallery Thumbnails List */}
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'repeat(3, 1fr)',
-                        gap: 8,
-                        maxHeight: 110,
-                        overflowY: 'auto',
-                        padding: 6,
-                        background: adminTheme.cardMuted,
-                        borderRadius: 8,
-                        border: `1px solid ${adminTheme.border}`,
-                      }}
-                    >
-                      {galleryImages.map((imgUrl, idx) => (
-                        <div
-                          key={idx}
-                          style={{
-                            height: 60,
-                            borderRadius: 6,
-                            overflow: 'hidden',
-                            position: 'relative',
-                            border: `1px solid ${adminTheme.border}`,
-                            background: '#fff',
-                          }}
-                        >
-                          <img
-                            src={imgUrl}
-                            alt={`Gallery ${idx}`}
-                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setGalleryImages((prev) => prev.filter((_, i) => i !== idx))}
-                            style={{
-                              position: 'absolute',
-                              top: 2,
-                              right: 2,
-                              width: 18,
-                              height: 18,
-                              borderRadius: '50%',
-                              background: 'rgba(239, 68, 68, 0.95)',
-                              color: '#fff',
-                              border: 'none',
-                              cursor: 'pointer',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              fontSize: 10,
-                              fontWeight: 900,
-                              lineHeight: 1,
-                            }}
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      ))}
-                      {galleryImages.length === 0 && (
-                        <div style={{ gridColumn: 'span 3', textAlign: 'center', padding: '16px 0' }}>
-                          <Text type="secondary" style={{ fontSize: 11 }}>
-                            No gallery images added yet
-                          </Text>
-                        </div>
-                      )}
-                    </div>
                   </div>
                 </Col>
               </Row>
@@ -2086,8 +1956,8 @@ export default function AdminProductsManager() {
               />
               <Form.Item name="addon_items" label="Add-on Products Selection">
                 <Select mode="multiple" placeholder="Select complementary products from live catalog">
-                  {productsList.slice(0, 30).map((p) => (
-                    <Option key={p.id} value={p.id}>
+                  {productsList.slice(0, 30).map((p, idx) => (
+                    <Option key={`${p.id}-${idx}`} value={p.id}>
                       {p.name} ({formatCurrency(p.price)})
                     </Option>
                   ))}
@@ -2195,6 +2065,14 @@ export default function AdminProductsManager() {
           )}
         </div>
       </Modal>
+
+      <ProductDetailModal
+        open={detailModalOpen}
+        productId={detailProduct?.id}
+        initialProduct={detailProduct}
+        onClose={() => setDetailModalOpen(false)}
+        onEdit={(prod) => handleEditClick(prod)}
+      />
     </div>
   );
 }
