@@ -36,9 +36,14 @@ import {
   CompassOutlined,
   WifiOutlined,
   MobileOutlined,
+  GlobalOutlined,
+  CoffeeOutlined,
+  ExportOutlined,
 } from '@ant-design/icons';
+import axios from 'axios';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { useTranslation } from '../../contexts/LanguageContext';
+import { getStoredQrBaseUrl, setStoredQrBaseUrl } from '../../pages/admins/pos/utils/tableQrUtils';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -51,15 +56,19 @@ export default function AdminQrCodeGenerator() {
   const qrRef = useRef(null);
   const standRef = useRef(null);
 
-  // Available Stores from real Database API
+  // Available Stores & Real POS Tables from Database API
   const [stores, setStores] = useState([]);
   const [selectedStoreSlug, setSelectedStoreSlug] = useState('sbc-store');
+  const [posTables, setPosTables] = useState([]);
+  const [selectedPosTableId, setSelectedPosTableId] = useState(null);
+  const [baseUrl, setBaseUrl] = useState(() => getStoredQrBaseUrl());
+  const batchGridRef = useRef(null);
 
   // Form State
   const [locationType, setLocationType] = useState('table'); // 'table' | 'counter' | 'room' | 'bar'
-  const [locationNumber, setLocationNumber] = useState('1');
+  const [locationNumber, setLocationNumber] = useState('Table 1');
   const [zoneLabel, setZoneLabel] = useState('Ground Floor');
-  const [destinationType, setDestinationType] = useState('tma'); // 'tma' | 'tma_item' | 'emenu' | 'custom'
+  const [destinationType, setDestinationType] = useState('emenu'); // 'emenu' | 'tma' | 'tma_item' | 'custom'
   const [targetItemId, setTargetItemId] = useState('1');
   const [customPath, setCustomPath] = useState('');
   const [includeWifi, setIncludeWifi] = useState(false);
@@ -79,7 +88,7 @@ export default function AdminQrCodeGenerator() {
   const [batchLocationType, setBatchLocationType] = useState('table');
   const [batchList, setBatchList] = useState([]);
 
-  // Fetch live stores from database API
+  // Fetch live stores & real POS tables from database API
   useEffect(() => {
     fetch('/api/shops')
       .then((res) => res.json())
@@ -87,13 +96,56 @@ export default function AdminQrCodeGenerator() {
         const storeList = data.data || data.stores;
         if (storeList && Array.isArray(storeList) && storeList.length > 0) {
           setStores(storeList);
+          const emenuPreferred = storeList.find((s) => Boolean(Number(s.emenu_enabled))) || storeList[0];
           if (!selectedStoreSlug || selectedStoreSlug === 'sbc-store') {
-            setSelectedStoreSlug(storeList[0].slug || `store-${storeList[0].id}`);
+            setSelectedStoreSlug(emenuPreferred.slug || `store-${emenuPreferred.id}`);
           }
         }
       })
       .catch(() => {});
+
+    axios
+      .get('/api/admin/pos/tables')
+      .then((res) => {
+        const rows = res.data?.tables || [];
+        if (Array.isArray(rows) && rows.length > 0) {
+          setPosTables(rows);
+          const first = rows[0];
+          setSelectedPosTableId(first.id);
+          setLocationType(first.type === 'room' || first.type === 'vip' || first.type === 'bungalow' ? 'room' : 'table');
+          setLocationNumber(first.name || 'Table 1');
+          setZoneLabel(first.floor_name || 'Main Area');
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  const formatLocationHeading = (type, num) => {
+    if (type === 'takeaway') return 'TAKEAWAY / PICKUP';
+    const cleanNum = String(num || '1').trim();
+    const prefix = (type || 'LOCATION').toUpperCase();
+    if (/^\d+$/.test(cleanNum)) {
+      return `${prefix} #${cleanNum}`;
+    }
+    return cleanNum.toUpperCase();
+  };
+
+  const handleSelectPosTable = (tblId) => {
+    setSelectedPosTableId(tblId || null);
+    if (!tblId) return;
+    const found = posTables.find((x) => String(x.id) === String(tblId));
+    if (found) {
+      const isRm = found.type === 'room' || found.type === 'vip' || found.type === 'bungalow';
+      setLocationType(isRm ? 'room' : 'table');
+      setLocationNumber(found.name || String(found.id));
+      setZoneLabel(found.floor_name || 'Main Area');
+    }
+  };
+
+  const handleBaseUrlChange = (val) => {
+    setBaseUrl(val);
+    setStoredQrBaseUrl(val);
+  };
 
   // Currently active store object
   const activeStore = useMemo(() => {
@@ -109,9 +161,11 @@ export default function AdminQrCodeGenerator() {
 
   // Compute final QR target URL
   const targetUrl = useMemo(() => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://aura-global.app';
+    const fallbackOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://aura-global.app';
+    const origin = String(baseUrl || fallbackOrigin).trim().replace(/\/+$/, '');
     const storeSlug = activeStore?.slug || 'sbc-store';
     const numParam = encodeURIComponent(locationNumber || '1');
+    const tableIdSuffix = selectedPosTableId ? `&tableId=${encodeURIComponent(selectedPosTableId)}` : '';
 
     if (destinationType === 'custom' && customPath.trim()) {
       return customPath.startsWith('http') ? customPath : `${origin}${customPath}`;
@@ -122,16 +176,19 @@ export default function AdminQrCodeGenerator() {
     }
 
     if (destinationType === 'tma_web') {
-      return `${origin}/tma/${storeSlug}?${locationType}=${numParam}`;
+      return `${origin}/tma/${storeSlug}?${locationType}=${numParam}${tableIdSuffix}`;
     }
 
     if (destinationType === 'tma_item') {
       return `https://t.me/aura_emenu_order_bot/menu?startapp=item_${targetItemId || 1}`;
     }
 
-    // Default E-Menu
-    return `${origin}/shop/${storeSlug}?${locationType}=${numParam}`;
-  }, [activeStore, destinationType, customPath, targetItemId, locationType, locationNumber]);
+    // Default Web E-Menu (/menu/:storeSlug?table=...&tableId=... OR ?mode=takeaway)
+    if (locationType === 'takeaway') {
+      return `${origin}/menu/${storeSlug}?mode=takeaway`;
+    }
+    return `${origin}/menu/${storeSlug}?${locationType}=${numParam}${tableIdSuffix}`;
+  }, [activeStore, baseUrl, destinationType, customPath, targetItemId, locationType, locationNumber, selectedPosTableId]);
 
   // Copy target URL to clipboard
   const handleCopyUrl = () => {
@@ -227,7 +284,7 @@ export default function AdminQrCodeGenerator() {
 
     ctx.fillStyle = '#0f172a';
     ctx.font = 'bold 28px "Segoe UI", Roboto, sans-serif';
-    const locTitle = `${(locationType || 'LOCATION').toUpperCase()} #${locationNumber}`;
+    const locTitle = formatLocationHeading(locationType, locationNumber);
     ctx.fillText(locTitle, cardWidth / 2, 298);
 
     // 5. Draw QR Code centered
@@ -288,70 +345,145 @@ export default function AdminQrCodeGenerator() {
     window.print();
   };
 
-  // Generate Batch Table List
+  // Generate Batch Table List (Manual Range)
   const handleGenerateBatch = () => {
     const list = [];
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://aura-global.app';
+    const fallbackOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://aura-global.app';
+    const origin = String(baseUrl || fallbackOrigin).trim().replace(/\/+$/, '');
     const storeSlug = activeStore?.slug || 'sbc-store';
 
     for (let i = batchStart; i <= batchEnd; i++) {
-      const url = `${origin}/shop/${storeSlug}?${batchLocationType}=${i}`;
+      const url = `${origin}/menu/${storeSlug}?${batchLocationType}=${i}`;
       list.push({
-        key: i,
-        id: i,
+        key: `range-${i}`,
+        id: `range-${i}`,
         number: `${(batchLocationType || 'LOCATION').toUpperCase()} #${i}`,
+        floor: zoneLabel || 'Main Area',
         type: batchLocationType,
         url: url,
         store: activeStore?.name,
       });
     }
     setBatchList(list);
-    message.success(`Generated ${list.length} QR code locations!`);
+    message.success(`Generated ${list.length} eMenu QR code locations!`);
+  };
+
+  // Load All Real POS Tables into Batch List
+  const handleLoadPosTablesBatch = () => {
+    if (!posTables.length) {
+      message.warning('No POS tables found in database');
+      return;
+    }
+    const fallbackOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://aura-global.app';
+    const origin = String(baseUrl || fallbackOrigin).trim().replace(/\/+$/, '');
+    const storeSlug = activeStore?.slug || 'sbc-store';
+
+    const list = [
+      {
+        key: 'pos-takeaway',
+        id: 'pos-takeaway',
+        tableId: null,
+        number: '🛍️ Takeaway / Pickup',
+        floor: 'Counter Self-Order',
+        type: 'takeaway',
+        url: `${origin}/menu/${storeSlug}?mode=takeaway`,
+        store: activeStore?.name,
+      },
+      ...posTables.map((tbl) => {
+        const isRm = tbl.type === 'room' || tbl.type === 'vip' || tbl.type === 'bungalow';
+        const paramKey = isRm ? 'room' : 'table';
+        const url = `${origin}/menu/${storeSlug}?${paramKey}=${encodeURIComponent(tbl.name)}&tableId=${encodeURIComponent(tbl.id)}`;
+        return {
+          key: `pos-${tbl.id}`,
+          id: `pos-${tbl.id}`,
+          tableId: tbl.id,
+          number: tbl.name,
+          floor: tbl.floor_name || 'Main Area',
+          type: paramKey,
+          url,
+          store: activeStore?.name,
+        };
+      }),
+    ];
+    setBatchList(list);
+    message.success(`Loaded ${list.length} real POS tables for ${activeStore?.name || storeSlug}!`);
+  };
+
+  // Print All Batch QR Cards as clean A4 cut-out sheet
+  const handlePrintBatchSheet = () => {
+    if (!batchList.length || !batchGridRef.current) {
+      message.warning('Generate or load tables first to print');
+      return;
+    }
+    const esc = (s) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    const brand = activeStore?.theme_color || '#2563eb';
+    const cardsHtml = batchList
+      .map((item) => {
+        const canvas = batchGridRef.current.querySelector(`[data-batch-qr="${item.id}"] canvas`);
+        const qrPng = canvas ? canvas.toDataURL('image/png') : '';
+        return `
+          <div class="card">
+            <div class="head">
+              <div class="store">${esc(activeStore?.name || 'Aura eMenu')}</div>
+              <div class="sub">SCAN TO OPEN DIGITAL eMENU</div>
+            </div>
+            <div class="body">
+              <div class="badge">${esc(item.number)}</div>
+              ${item.floor ? `<div class="floor">${esc(item.floor)}</div>` : ''}
+              <div class="qr">${qrPng ? `<img src="${qrPng}" alt="${esc(item.number)}" />` : ''}</div>
+              <div class="cta">Point Phone Camera at QR to Order</div>
+              <div class="url">${esc(item.url)}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const win = window.open('', '_blank', 'width=960,height=900');
+    if (!win) {
+      message.warning('Please allow pop-ups to print the QR sheet');
+      return;
+    }
+    win.document.open();
+    win.document.write(`<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${esc(activeStore?.name || 'Aura')} — Table eMenu QR Sheet</title>
+  <style>
+    @page { size: A4 portrait; margin: 10mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 14px; font-family: "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; }
+    .grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    .card { background: #fff; border: 1.5px dashed #94a3b8; border-radius: 14px; overflow: hidden; break-inside: avoid; page-break-inside: avoid; }
+    .head { background: linear-gradient(135deg, ${esc(brand)} 0%, #0f172a 100%); color: #fff; padding: 10px; text-align: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .store { font-size: 14px; font-weight: 900; }
+    .sub { font-size: 10px; opacity: 0.9; margin-top: 2px; font-weight: 700; }
+    .body { padding: 12px 10px; text-align: center; }
+    .badge { display: inline-block; padding: 4px 14px; border-radius: 999px; background: #f1f5f9; border: 1px solid #cbd5e1; font-size: 14px; font-weight: 900; }
+    .floor { font-size: 10.5px; color: #64748b; margin-top: 4px; font-weight: 600; }
+    .qr { margin: 10px auto 8px; width: 146px; height: 146px; padding: 6px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; }
+    .qr img { width: 100%; height: 100%; display: block; }
+    .cta { font-size: 11px; font-weight: 800; }
+    .url { font-size: 8px; color: #64748b; word-break: break-all; margin-top: 4px; }
+    @media print { body { background: #fff; padding: 0; } }
+  </style>
+</head>
+<body>
+  <div class="grid">${cardsHtml}</div>
+  <script>window.onload = function(){ setTimeout(function(){ window.print(); }, 250); };</script>
+</body>
+</html>`);
+    win.document.close();
   };
 
   return (
     <div style={{ padding: '0 0 24px 0' }}>
-      {/* Header Banner */}
-      <div
-        style={{
-          background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #2563eb 100%)',
-          borderRadius: 14,
-          padding: '24px 28px',
-          color: '#ffffff',
-          marginBottom: 20,
-          boxShadow: '0 4px 12px rgba(15,23,42,0.18)',
-        }}
-      >
-        <Row justify="space-between" align="middle" gutter={[16, 16]}>
-          <Col xs={24} md={16}>
-            <Title level={3} style={{ color: '#ffffff', margin: 0, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 10 }}>
-              <QrcodeOutlined style={{ color: '#38bdf8' }} />
-              {t('qr_generator_title', 'QR Code Generator & Table Stand Designer')}
-            </Title>
-            <Paragraph style={{ color: 'rgba(255,255,255,0.85)', margin: '6px 0 0 0', fontSize: 14 }}>
-              {t('qr_generator_desc', 'Generate custom QR codes for specific store locations, tables, and counters. Customers can scan to instantly open the E-Menu and place orders directly to that exact seat.')}
-            </Paragraph>
-          </Col>
-          <Col xs={24} md={8} style={{ textAlign: 'right' }}>
-            <Space wrap size="middle">
-              <Button
-                icon={<DownloadOutlined />}
-                onClick={handleDownloadStandCard}
-                style={{
-                  background: '#2563eb',
-                  borderColor: '#2563eb',
-                  color: '#ffffff',
-                  borderRadius: 8,
-                  fontWeight: 600,
-                }}
-              >
-                {t('download_stand_card', 'Download Stand Card')}
-              </Button>
-            </Space>
-          </Col>
-        </Row>
-      </div>
-
       <Tabs
         defaultActiveKey="single"
         items={[
@@ -410,6 +542,29 @@ export default function AdminQrCodeGenerator() {
                         </Select>
                       </Form.Item>
 
+                      {/* 1b. Quick Select Real POS Table / Room */}
+                      {posTables.length > 0 && (
+                        <Form.Item label={<Text strong>Select POS Table / Room (Live Floor Plan)</Text>}>
+                          <Select
+                            size="large"
+                            allowClear
+                            showSearch
+                            placeholder="Pick a table or room from POS..."
+                            value={selectedPosTableId}
+                            onChange={handleSelectPosTable}
+                            optionFilterProp="label"
+                            style={{ width: '100%' }}
+                            options={posTables.map((tbl) => {
+                              const isRm = tbl.type === 'room' || tbl.type === 'vip' || tbl.type === 'bungalow';
+                              return {
+                                value: tbl.id,
+                                label: `${isRm ? '🛏️' : '🍽️'} ${tbl.name} (${tbl.floor_name || 'Main Area'} • ${tbl.seats || 4} seats)`,
+                              };
+                            })}
+                          />
+                        </Form.Item>
+                      )}
+
                       {/* 2. Location Type & Number */}
                       <Row gutter={16}>
                         <Col xs={24} sm={12}>
@@ -421,6 +576,7 @@ export default function AdminQrCodeGenerator() {
                               style={{ width: '100%' }}
                             >
                               <Option value="table">{t('table_dine_in', 'Table (Dine-In)')}</Option>
+                              <Option value="takeaway">{t('takeaway_pickup', '🛍️ Takeaway / Counter Pickup')}</Option>
                               <Option value="counter">{t('counter_takeaway', 'Counter (Takeaway / Pickup)')}</Option>
                               <Option value="bar">{t('bar_station', 'Bar / Barista Station')}</Option>
                               <Option value="room">{t('vip_room', 'Private Room / VIP Booth')}</Option>
@@ -429,19 +585,32 @@ export default function AdminQrCodeGenerator() {
                         </Col>
                         <Col xs={24} sm={12}>
                           <Form.Item
-                            label={<Text strong>{locationType === 'table' ? 'Table Number' : locationType === 'counter' ? 'Counter Number' : 'Location Identifier'}</Text>}
+                            label={<Text strong>{locationType === 'table' ? 'Table Name / Number' : locationType === 'counter' ? 'Counter Number' : 'Location Identifier'}</Text>}
                             required
                           >
                             <Input
                               size="large"
                               prefix={<NumberOutlined style={{ color: '#94a3b8' }} />}
-                              placeholder="e.g. 5, 12, VIP-1"
+                              placeholder="e.g. Table 1, 12, VIP-1"
                               value={locationNumber}
-                              onChange={(e) => setLocationNumber(e.target.value)}
+                              onChange={(e) => {
+                                setLocationNumber(e.target.value);
+                                setSelectedPosTableId(null);
+                              }}
                             />
                           </Form.Item>
                         </Col>
                       </Row>
+
+                      {/* 2b. Host / Base URL Override */}
+                      <Form.Item label={<Text strong>Scan Host / Base URL (for Phone Camera Scanning)</Text>}>
+                        <Input
+                          prefix={<GlobalOutlined style={{ color: '#94a3b8' }} />}
+                          placeholder="https://yourdomain.com or http://192.168.1.x:3000"
+                          value={baseUrl}
+                          onChange={(e) => handleBaseUrlChange(e.target.value)}
+                        />
+                      </Form.Item>
 
                       {/* 3. Zone / Floor Label */}
                       <Row gutter={16}>
@@ -463,7 +632,7 @@ export default function AdminQrCodeGenerator() {
                               style={{ width: '100%' }}
                             >
                               <Option value="tma">Telegram Bot App Link (t.me/...startapp=shop_{activeStore?.slug})</Option>
-                              <Option value="emenu">Web E-Menu (/shop/{activeStore?.slug})</Option>
+                              <Option value="emenu">Web E-Menu (/menu/{activeStore?.slug})</Option>
                               <Option value="tma_item">Telegram Direct Product Item (item_ID)</Option>
                               <Option value="custom">Custom URL</Option>
                             </Select>
@@ -697,7 +866,7 @@ export default function AdminQrCodeGenerator() {
                           }}
                         >
                           <Text strong style={{ fontSize: 16, color: '#0f172a' }}>
-                            {(locationType || 'LOCATION').toUpperCase()} #{locationNumber || '1'}
+                            {formatLocationHeading(locationType, locationNumber)}
                           </Text>
                           {zoneLabel && (
                             <span style={{ fontSize: 11, color: '#64748b', marginLeft: 6 }}>
@@ -859,28 +1028,80 @@ export default function AdminQrCodeGenerator() {
                     />
                   </Col>
 
-                  <Col xs={24} sm={24} md={8} style={{ display: 'flex', alignItems: 'flex-end' }}>
+                  <Col xs={24} sm={24} md={8} style={{ display: 'flex', alignItems: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                    {posTables.length > 0 && (
+                      <Button
+                        type="primary"
+                        icon={<CoffeeOutlined />}
+                        onClick={handleLoadPosTablesBatch}
+                        style={{ height: 38, borderRadius: 8, background: '#059669', borderColor: '#059669', fontWeight: 700 }}
+                      >
+                        Load All POS Tables ({posTables.length})
+                      </Button>
+                    )}
                     <Button
                       type="primary"
                       icon={<QrcodeOutlined />}
                       onClick={handleGenerateBatch}
                       style={{ height: 38, borderRadius: 8, background: '#2563eb' }}
                     >
-                      Generate Range ({batchStart} to {batchEnd})
+                      Generate Range ({batchStart}-{batchEnd})
                     </Button>
+                    {batchList.length > 0 && (
+                      <Button
+                        icon={<PrinterOutlined />}
+                        onClick={handlePrintBatchSheet}
+                        style={{ height: 38, borderRadius: 8, fontWeight: 700 }}
+                      >
+                        Print All QRs
+                      </Button>
+                    )}
                   </Col>
                 </Row>
+
+                {/* Off-screen canvas pool so Print All works cleanly even across paginated tables */}
+                {batchList.length > 0 && (
+                  <div
+                    ref={batchGridRef}
+                    style={{ position: 'fixed', left: -99999, top: 0, pointerEvents: 'none', opacity: 0 }}
+                    aria-hidden="true"
+                  >
+                    {batchList.map((item) => (
+                      <div key={item.id} data-batch-qr={item.id}>
+                        <QRCode
+                          value={item.url}
+                          size={180}
+                          bordered={false}
+                          color={activeStore?.theme_color || '#0f172a'}
+                          bgColor="#ffffff"
+                          errorLevel="M"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {batchList.length > 0 && (
                   <Table
                     rowKey="id"
                     dataSource={batchList}
                     pagination={{ pageSize: 10 }}
+                    scroll={{ x: 640 }}
                     columns={[
-                      { title: 'Location', dataIndex: 'number', key: 'number', render: (t) => <b>{t}</b> },
+                      {
+                        title: 'Table / Location',
+                        dataIndex: 'number',
+                        key: 'number',
+                        render: (txt, rec) => (
+                          <div>
+                            <b>{txt}</b>
+                            {rec.floor && <div style={{ fontSize: 11, color: '#64748b' }}>{rec.floor}</div>}
+                          </div>
+                        ),
+                      },
                       { title: 'Store', dataIndex: 'store', key: 'store' },
                       {
-                        title: 'Target URL',
+                        title: 'Target eMenu URL',
                         dataIndex: 'url',
                         key: 'url',
                         render: (u) => <Text code copyable style={{ fontSize: 12 }}>{u}</Text>,
@@ -888,7 +1109,7 @@ export default function AdminQrCodeGenerator() {
                       {
                         title: 'QR Preview',
                         key: 'qr',
-                        width: 120,
+                        width: 110,
                         render: (_, record) => (
                           <QRCode
                             value={record.url}
@@ -901,18 +1122,27 @@ export default function AdminQrCodeGenerator() {
                       {
                         title: 'Action',
                         key: 'action',
-                        width: 160,
+                        width: 190,
                         render: (_, record) => (
-                          <Button
-                            size="small"
-                            icon={<CopyOutlined />}
-                            onClick={() => {
-                              navigator.clipboard.writeText(record.url);
-                              message.success(`Copied URL for ${record.number}!`);
-                            }}
-                          >
-                            Copy Link
-                          </Button>
+                          <Space size="small">
+                            <Button
+                              size="small"
+                              icon={<CopyOutlined />}
+                              onClick={() => {
+                                navigator.clipboard.writeText(record.url);
+                                message.success(`Copied URL for ${record.number}!`);
+                              }}
+                            >
+                              Copy
+                            </Button>
+                            <Button
+                              size="small"
+                              icon={<ExportOutlined />}
+                              onClick={() => window.open(record.url, '_blank')}
+                            >
+                              Open
+                            </Button>
+                          </Space>
                         ),
                       },
                     ]}

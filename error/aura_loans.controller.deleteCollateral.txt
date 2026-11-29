@@ -1,0 +1,7 @@
+[15/11/2026 18:22:57]Error: Unknown column 'NaN' in 'where clause'
+    at Object.query (C:\AuraSupply\API\app\config\utill\connection.js:180:39)
+    at exports.deleteCollateral (C:\AuraSupply\API\app\controller\admin\aura_loans.controller.js:2156:14)
+    at Layer.handle [as handle_request] (C:\AuraSupply\node_modules\express\lib\router\layer.js:95:5)
+    at next (C:\AuraSupply\node_modules\express\lib\router\route.js:149:13)
+    at C:\AuraSupply\API\app\middleware\permission.middleware.js:276:7
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)

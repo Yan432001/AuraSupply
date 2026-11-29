@@ -23,6 +23,8 @@ import {
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -32,6 +34,7 @@ const AssetTransfersPage = () => {
   const [loading, setLoading] = useState(false);
   const [transfers, setTransfers] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0 });
+  const assetTransferSelection = useTableBulkSelection({ dataSource: transfers, rowKey: 'id' });
 
   // Assets list for dropdown
   const [assets, setAssets] = useState([]);
@@ -163,7 +166,7 @@ const AssetTransfersPage = () => {
       dataIndex: 'status',
       key: 'status',
       align: 'center',
-      render: (s) => <Tag color="success">{s?.toUpperCase()}</Tag>
+      render: (s) => <Tag color="success">{String(s || '').toUpperCase()}</Tag>
     }
   ];
 
@@ -193,10 +196,19 @@ const AssetTransfersPage = () => {
         </Space>
       </div>
 
+      <ListBulkActionsBar
+        selectedCount={assetTransferSelection.selectedCount}
+        totalCount={pagination.total || transfers.length}
+        itemLabel="asset transfers"
+        onExportSelected={() => assetTransferSelection.exportSelected({ columns, fileName: 'aura_asset_transfers' })}
+        onClear={assetTransferSelection.clearSelection}
+      />
+
       <Table
         dataSource={transfers}
         columns={columns}
         rowKey="id"
+        rowSelection={assetTransferSelection.rowSelection}
         loading={loading}
         size="middle"
         pagination={{

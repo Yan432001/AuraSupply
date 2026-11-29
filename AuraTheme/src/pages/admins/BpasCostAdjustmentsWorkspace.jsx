@@ -50,11 +50,14 @@ import axios from 'axios';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
 import { formatCurrency } from '../../utils/uiTheme';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { useTranslation } from '../../contexts/LanguageContext';
 import BpasAddCostAdjustmentPage from './BpasAddCostAdjustmentPage';
 import BpasEditCostAdjustmentPage from './BpasEditCostAdjustmentPage';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -80,6 +83,7 @@ export default function BpasCostAdjustmentsWorkspace({ embedded = false }) {
     avg_cost_delta: 0
   });
   const [pagination, setPagination] = useState({ current: 1, pageSize: 15, total: 0 });
+  const costSelection = useTableBulkSelection({ dataSource: records, rowKey: 'id' });
 
   // Filters
   const [filterSearch, setFilterSearch] = useState('');
@@ -579,11 +583,34 @@ export default function BpasCostAdjustmentsWorkspace({ embedded = false }) {
         </Row>
       </Card>
 
+      <ListBulkActionsBar
+        selectedCount={costSelection.selectedCount}
+        totalCount={pagination.total || records.length}
+        itemLabel="cost adjustments"
+        onExportSelected={() => costSelection.exportSelected({ columns, fileName: 'aura_cost_adjustments' })}
+        onBulkDelete={() =>
+          costSelection.runBulkDelete(
+            async (id) => {
+              const res = await axios.delete(`/api/admin/products/cost_adjustments/${id}`, { headers: getAuthHeaders() });
+              try {
+                localStorage.removeItem('aura_admin_live_products_v2');
+              } catch (_) {}
+              return res;
+            },
+            { onRefresh: () => fetchRecords(pagination.current), entityLabel: 'cost adjustment' }
+          )
+        }
+        bulkDeleting={costSelection.bulkDeleting}
+        onClear={costSelection.clearSelection}
+      />
+
       {/* 3. Main Data Table */}
       <Table
         dataSource={records}
         columns={columns}
         rowKey="id"
+        rowSelection={costSelection.rowSelection}
+        onRow={buildDetailRowProps((record) => handleOpenDetail(record))}
         loading={loading}
         pagination={{
           current: pagination.current,
@@ -726,8 +753,8 @@ export default function BpasCostAdjustmentsWorkspace({ embedded = false }) {
               />
 
               {/* Total Valuation Impact Box */}
-              <div style={{ marginTop: 16, background: '#f8fafc', padding: '12px 16px', borderRadius: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 700, color: '#475569' }}>Total Net Valuation Change:</span>
+              <div style={{ marginTop: 16, background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f8fafc', border: `1px solid ${adminTheme.border}`, padding: '12px 16px', borderRadius: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontWeight: 700, color: adminTheme.subtext }}>Total Net Valuation Change:</span>
                 <span style={{ fontSize: 18, fontWeight: 900, color: Number(selectedRecord.total_valuation_change || 0) >= 0 ? '#16a34a' : '#dc2626' }}>
                   {Number(selectedRecord.total_valuation_change || 0) >= 0 ? '+' : ''}{formatCurrency(selectedRecord.total_valuation_change || 0)}
                 </span>

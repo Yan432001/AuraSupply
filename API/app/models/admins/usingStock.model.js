@@ -1,4 +1,5 @@
 const db = require('../../config/dbPool');
+const StockLedger = require('../../services/stockLedger.service');
 
 function logError(context, err) {
   console.error(`[UsingStockModel Error] [${context}]:`, err?.message || err);
@@ -466,61 +467,24 @@ class UsingStockModel {
           item.option_id
         ]);
 
-        // Deduct from aura_warehouses_products
-        await conn.query(`
-          UPDATE aura_warehouses_products 
-          SET quantity = quantity - ? 
-          WHERE product_id = ? AND warehouse_id = ?
-        `, [item.qty_use, item.product_id, whId]);
-
-        // Deduct from aura_products (overall stock)
-        await conn.query(`
-          UPDATE aura_products 
-          SET quantity = quantity - ? 
-          WHERE id = ?
-        `, [item.qty_use, item.product_id]);
-
-        // If variant option_id is specified
-        if (item.option_id) {
-          await conn.query(`
-            UPDATE aura_warehouses_products_variants 
-            SET quantity = quantity - ? 
-            WHERE option_id = ? AND warehouse_id = ?
-          `, [item.qty_use, item.option_id, whId]);
-
-          await conn.query(`
-            UPDATE aura_product_variants 
-            SET quantity = quantity - ? 
-            WHERE id = ?
-          `, [item.qty_use, item.option_id]);
-        }
-
-        // Record stock movement (negative quantity)
-        await conn.query(`
-          INSERT INTO aura_stock_movement (
-            date, reference_no, transaction, transaction_id, warehouse_id,
-            product_id, product_type, product_code, product_name, real_unit_cost,
-            quantity, unit_quantity, unit_code, unit_id, option_id, user_id, actual_date
-          ) VALUES (
-            ?, ?, 'using_stock', ?, ?,
-            ?, 'standard', ?, ?, ?,
-            ?, 1, ?, ?, ?, ?, NOW()
-          )
-        `, [
-          usageDate,
-          refNo,
-          usingStockId,
-          whId,
-          item.product_id,
-          item.code,
-          item.product_name,
-          item.cost,
-          -Math.abs(item.qty_use), // negative quantity for issue/usage
-          item.unit,
-          item.product_unit_id,
-          item.option_id,
-          user_id || 1
-        ]);
+        // Deduct inventory strictly via StockLedgerService (triggers sync all 6 balance tables!)
+        await StockLedger.postStockOut(conn, {
+          date: usageDate,
+          reference_no: refNo,
+          transaction: StockLedger.TX.USING_STOCK,
+          transaction_id: usingStockId,
+          warehouse_id: whId,
+          biller_id: biller_id ? parseInt(biller_id, 10) : 3,
+          product_id: item.product_id,
+          product_code: item.code,
+          product_name: item.product_name,
+          base_unit_cost: item.cost,
+          quantity: item.qty_use,
+          unit_code: item.unit,
+          unit_id: item.product_unit_id,
+          option_id: item.option_id,
+          user_id: user_id || 1,
+        });
       }
 
       await conn.commit();
@@ -560,38 +524,8 @@ class UsingStockModel {
         throw new Error('Stock return records cannot be edited directly.');
       }
 
-      // 1. Get old items and reverse stock deductions
-      const [oldItems] = await conn.query('SELECT * FROM aura_enter_using_stock_items WHERE using_stock_id = ?', [usageId]);
-      for (const oldItem of oldItems) {
-        await conn.query(`
-          UPDATE aura_warehouses_products 
-          SET quantity = quantity + ? 
-          WHERE product_id = ? AND warehouse_id = ?
-        `, [oldItem.qty_use, oldItem.product_id, oldItem.warehouse_id]);
-
-        await conn.query(`
-          UPDATE aura_products 
-          SET quantity = quantity + ? 
-          WHERE id = ?
-        `, [oldItem.qty_use, oldItem.product_id]);
-
-        if (oldItem.option_id) {
-          await conn.query(`
-            UPDATE aura_warehouses_products_variants 
-            SET quantity = quantity + ? 
-            WHERE option_id = ? AND warehouse_id = ?
-          `, [oldItem.qty_use, oldItem.option_id, oldItem.warehouse_id]);
-
-          await conn.query(`
-            UPDATE aura_product_variants 
-            SET quantity = quantity + ? 
-            WHERE id = ?
-          `, [oldItem.qty_use, oldItem.option_id]);
-        }
-      }
-
-      // Delete old stock movements
-      await conn.query('DELETE FROM aura_stock_movement WHERE transaction = "using_stock" AND transaction_id = ?', [usageId]);
+      // 1. Delete old stock movements (deleteStock trigger cleanly restores all 6 balance tables!)
+      await StockLedger.deleteTransactionMovements(conn, StockLedger.TX.USING_STOCK, usageId);
       await conn.query('DELETE FROM aura_enter_using_stock_items WHERE using_stock_id = ?', [usageId]);
 
       // 2. Validate updated items against restored stock
@@ -687,57 +621,23 @@ class UsingStockModel {
           item.option_id
         ]);
 
-        await conn.query(`
-          UPDATE aura_warehouses_products 
-          SET quantity = quantity - ? 
-          WHERE product_id = ? AND warehouse_id = ?
-        `, [item.qty_use, item.product_id, targetWhId]);
-
-        await conn.query(`
-          UPDATE aura_products 
-          SET quantity = quantity - ? 
-          WHERE id = ?
-        `, [item.qty_use, item.product_id]);
-
-        if (item.option_id) {
-          await conn.query(`
-            UPDATE aura_warehouses_products_variants 
-            SET quantity = quantity - ? 
-            WHERE option_id = ? AND warehouse_id = ?
-          `, [item.qty_use, item.option_id, targetWhId]);
-
-          await conn.query(`
-            UPDATE aura_product_variants 
-            SET quantity = quantity - ? 
-            WHERE id = ?
-          `, [item.qty_use, item.option_id]);
-        }
-
-        await conn.query(`
-          INSERT INTO aura_stock_movement (
-            date, reference_no, transaction, transaction_id, warehouse_id,
-            product_id, product_type, product_code, product_name, real_unit_cost,
-            quantity, unit_quantity, unit_code, unit_id, option_id, user_id, actual_date
-          ) VALUES (
-            ?, ?, 'using_stock', ?, ?,
-            ?, 'standard', ?, ?, ?,
-            ?, 1, ?, ?, ?, ?, NOW()
-          )
-        `, [
-          date ? new Date(date) : current.date,
-          current.reference_no,
-          usageId,
-          targetWhId,
-          item.product_id,
-          item.code,
-          item.product_name,
-          item.cost,
-          -Math.abs(item.qty_use),
-          item.unit,
-          item.product_unit_id,
-          item.option_id,
-          user_id || 1
-        ]);
+        await StockLedger.postStockOut(conn, {
+          date: date ? new Date(date) : current.date,
+          reference_no: current.reference_no,
+          transaction: StockLedger.TX.USING_STOCK,
+          transaction_id: usageId,
+          warehouse_id: targetWhId,
+          biller_id: biller_id ? parseInt(biller_id, 10) : current.biller_id,
+          product_id: item.product_id,
+          product_code: item.code,
+          product_name: item.product_name,
+          base_unit_cost: item.cost,
+          quantity: item.qty_use,
+          unit_code: item.unit,
+          unit_id: item.product_unit_id,
+          option_id: item.option_id,
+          user_id: user_id || 1,
+        });
       }
 
       await conn.commit();
@@ -764,55 +664,22 @@ class UsingStockModel {
       if (!existingRows.length) throw new Error(`Stock usage record #${usageId} not found.`);
       const current = existingRows[0];
 
-      // 1. If this is a 'use' record, check and cancel any dependent 'return' records first
+      // 1. If this is a 'use' record, delete dependent 'return' records via StockLedgerService
       if (current.type === 'use') {
         const [returns] = await conn.query('SELECT id FROM aura_enter_using_stock WHERE using_id = ?', [usageId]);
         for (const ret of returns) {
-          // Re-deduct returned stock since the return is being removed
-          const [retItems] = await conn.query('SELECT * FROM aura_enter_using_stock_items WHERE using_stock_id = ?', [ret.id]);
-          for (const item of retItems) {
-            await conn.query(`
-              UPDATE aura_warehouses_products SET quantity = quantity - ? 
-              WHERE product_id = ? AND warehouse_id = ?
-            `, [item.qty_use, item.product_id, item.warehouse_id]);
-            await conn.query(`UPDATE aura_products SET quantity = quantity - ? WHERE id = ?`, [item.qty_use, item.product_id]);
-          }
-          await conn.query('DELETE FROM aura_stock_movement WHERE transaction = "using_stock_return" AND transaction_id = ?', [ret.id]);
+          await StockLedger.deleteTransactionMovements(conn, StockLedger.TX.USING_STOCK_RETURN, ret.id);
           await conn.query('DELETE FROM aura_enter_using_stock_items WHERE using_stock_id = ?', [ret.id]);
           await conn.query('DELETE FROM aura_enter_using_stock WHERE id = ?', [ret.id]);
         }
       }
 
-      // 2. Restore stock for current record items
-      const [items] = await conn.query('SELECT * FROM aura_enter_using_stock_items WHERE using_stock_id = ?', [usageId]);
-      for (const item of items) {
-        if (current.type === 'use') {
-          // Add back used stock
-          await conn.query(`
-            UPDATE aura_warehouses_products SET quantity = quantity + ? 
-            WHERE product_id = ? AND warehouse_id = ?
-          `, [item.qty_use, item.product_id, item.warehouse_id]);
-          await conn.query(`UPDATE aura_products SET quantity = quantity + ? WHERE id = ?`, [item.qty_use, item.product_id]);
-
-          if (item.option_id) {
-            await conn.query(`
-              UPDATE aura_warehouses_products_variants SET quantity = quantity + ? 
-              WHERE option_id = ? AND warehouse_id = ?
-            `, [item.qty_use, item.option_id, item.warehouse_id]);
-            await conn.query(`UPDATE aura_product_variants SET quantity = quantity + ? WHERE id = ?`, [item.qty_use, item.option_id]);
-          }
-        } else if (current.type === 'return') {
-          // Reverse returned stock
-          await conn.query(`
-            UPDATE aura_warehouses_products SET quantity = quantity - ? 
-            WHERE product_id = ? AND warehouse_id = ?
-          `, [item.qty_use, item.product_id, item.warehouse_id]);
-          await conn.query(`UPDATE aura_products SET quantity = quantity - ? WHERE id = ?`, [item.qty_use, item.product_id]);
-        }
-      }
-
-      // 3. Remove stock movement logs
-      await conn.query('DELETE FROM aura_stock_movement WHERE transaction IN ("using_stock", "using_stock_return") AND transaction_id = ?', [usageId]);
+      // 2. Remove stock movement logs (deleteStock trigger cleanly restores all 6 balance tables!)
+      await StockLedger.deleteTransactionMovements(
+        conn,
+        [StockLedger.TX.USING_STOCK, StockLedger.TX.USING_STOCK_RETURN],
+        usageId
+      );
 
       // 4. Delete items and header
       await conn.query('DELETE FROM aura_enter_using_stock_items WHERE using_stock_id = ?', [usageId]);
@@ -962,59 +829,24 @@ class UsingStockModel {
           item.option_id
         ]);
 
-        // Add back to warehouse products
-        await conn.query(`
-          UPDATE aura_warehouses_products 
-          SET quantity = quantity + ? 
-          WHERE product_id = ? AND warehouse_id = ?
-        `, [item.qty_use, item.product_id, parent.warehouse_id]);
-
-        await conn.query(`
-          UPDATE aura_products 
-          SET quantity = quantity + ? 
-          WHERE id = ?
-        `, [item.qty_use, item.product_id]);
-
-        if (item.option_id) {
-          await conn.query(`
-            UPDATE aura_warehouses_products_variants 
-            SET quantity = quantity + ? 
-            WHERE option_id = ? AND warehouse_id = ?
-          `, [item.qty_use, item.option_id, parent.warehouse_id]);
-
-          await conn.query(`
-            UPDATE aura_product_variants 
-            SET quantity = quantity + ? 
-            WHERE id = ?
-          `, [item.qty_use, item.option_id]);
-        }
-
-        // Record stock movement (positive quantity for return)
-        await conn.query(`
-          INSERT INTO aura_stock_movement (
-            date, reference_no, transaction, transaction_id, warehouse_id,
-            product_id, product_type, product_code, product_name, real_unit_cost,
-            quantity, unit_quantity, unit_code, unit_id, option_id, user_id, actual_date
-          ) VALUES (
-            ?, ?, 'using_stock_return', ?, ?,
-            ?, 'standard', ?, ?, ?,
-            ?, 1, ?, ?, ?, ?, NOW()
-          )
-        `, [
-          returnDate,
-          refNo,
-          returnRecordId,
-          parent.warehouse_id,
-          item.product_id,
-          item.code,
-          item.product_name,
-          item.cost,
-          item.qty_use, // positive quantity for return to inventory
-          item.unit,
-          item.product_unit_id,
-          item.option_id,
-          user_id || 1
-        ]);
+        // Return stock strictly via StockLedgerService (triggers sync all 6 balance tables!)
+        await StockLedger.postStockIn(conn, {
+          date: returnDate,
+          reference_no: refNo,
+          transaction: StockLedger.TX.USING_STOCK_RETURN,
+          transaction_id: returnRecordId,
+          warehouse_id: parent.warehouse_id,
+          biller_id: parent.biller_id,
+          product_id: item.product_id,
+          product_code: item.code,
+          product_name: item.product_name,
+          base_unit_cost: item.cost,
+          quantity: item.qty_use,
+          unit_code: item.unit,
+          unit_id: item.product_unit_id,
+          option_id: item.option_id,
+          user_id: user_id || 1,
+        });
       }
 
       await conn.commit();

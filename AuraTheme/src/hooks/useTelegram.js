@@ -45,9 +45,8 @@ export function useTelegram() {
 
       // Only apply Telegram colorScheme attribute when inside Telegram Mini App routes
       const isEmenuPath = typeof window !== 'undefined' && (
-        window.location.pathname.startsWith('/shop') ||
         window.location.pathname.startsWith('/tg') ||
-        window.location.pathname.startsWith('/menu')
+        window.location.pathname.startsWith('/tma')
       );
 
       if (isEmenuPath && tg.colorScheme) {

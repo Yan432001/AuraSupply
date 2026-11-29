@@ -1,8 +1,22 @@
-const { getBorrower, addBorrower, updateBorrower, deleteBorrower } = require('../../../controller/admin/borrower.controller');
-const  { token_key_login } = require("../../../controller/admin/auth.controller");
+const { authenticate, requireAdmin, checkModuleEnabled } = require('../../../middleware/permission.middleware');
+const {
+    getBorrower,
+    addBorrower,
+    updateBorrower,
+    verifyBorrower,
+    deleteBorrower
+} = require('../../../controller/admin/borrower.controller');
+
 module.exports = (app) => {
-    app.get('/api/borrower', token_key_login(), getBorrower);
-    app.post('/api/borrower', token_key_login(), addBorrower);
-    app.put('/api/borrower', token_key_login(), updateBorrower);
-    app.delete('/api/borrower', token_key_login(), deleteBorrower);
+    const guard = [authenticate, requireAdmin];
+    app.get('/api/borrower', ...guard, getBorrower);
+    app.post('/api/borrower', ...guard, addBorrower);
+    app.put('/api/borrower', ...guard, updateBorrower);
+    app.delete('/api/borrower', ...guard, deleteBorrower);
+
+    app.get('/api/admin/loans/borrowers', ...guard, checkModuleEnabled('loans'), getBorrower);
+    app.post('/api/admin/loans/borrowers', ...guard, checkModuleEnabled('loans'), addBorrower);
+    app.put('/api/admin/loans/borrowers/:id', ...guard, checkModuleEnabled('loans'), updateBorrower);
+    app.post('/api/admin/loans/borrowers/:id/verify', ...guard, checkModuleEnabled('loans'), verifyBorrower);
+    app.delete('/api/admin/loans/borrowers/:id', ...guard, checkModuleEnabled('loans'), deleteBorrower);
 };

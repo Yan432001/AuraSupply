@@ -28,7 +28,8 @@ const PosMemberCardModal = ({
   themeMode,
   t,
 }) => {
-  const isDark = themeMode === 'dark';
+  // POS modals strictly run in clean default light theme
+  const isDark = false;
   const [cards, setCards] = useState([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
@@ -147,57 +148,144 @@ const PosMemberCardModal = ({
       open={visible}
       onCancel={onClose}
       footer={null}
-      width={720}
+      width="min(760px, 96vw)"
       centered
       destroyOnClose
-      style={{ borderRadius: 20, overflow: 'hidden' }}
-      styles={{ body: { padding: '24px 28px' } }}
+      className="pos-modal pos-responsive-modal"
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
-            <GiftOutlined style={{ color: '#be185d', marginRight: 8 }} />
-            Member Cards & VIP Loyalty
+      <div className="pos-modal-header">
+        <div className="pos-modal-header-main">
+          <div
+            className="pos-modal-header-icon"
+            style={{ background: 'rgba(190, 24, 93, 0.1)', color: '#be185d' }}
+          >
+            <GiftOutlined />
           </div>
-          <div style={{ fontSize: 12, color: '#94a3b8' }}>
-            Manage VIP customer cards, balances, points, and auto-discounts
+          <div style={{ minWidth: 0 }}>
+            <div className="pos-modal-header-title">
+              Member Cards & VIP Loyalty
+            </div>
+            <div className="pos-modal-header-sub">
+              Manage VIP customer cards, balances, points, and auto-discounts
+            </div>
           </div>
         </div>
 
-        <Space>
-          <Button icon={<ReloadOutlined />} onClick={fetchCards} size="middle" style={{ borderRadius: 8 }} />
+        <div className="pos-modal-header-actions">
+          <Button icon={<ReloadOutlined />} onClick={fetchCards} size="middle" style={{ borderRadius: 10 }} />
           <Button
             type="primary"
             icon={<PlusOutlined />}
             onClick={() => setActiveTab(activeTab === 'list' ? 'add' : 'list')}
-            style={{ borderRadius: 8, background: '#be185d' }}
+            style={{ borderRadius: 10, background: '#be185d', borderColor: '#be185d', fontWeight: 700 }}
           >
             {activeTab === 'list' ? 'Issue New Card' : 'Back to Cards List'}
           </Button>
-        </Space>
+        </div>
       </div>
 
       {activeTab === 'list' ? (
         <div>
-          <div style={{ marginBottom: 12 }}>
+          <div style={{ marginBottom: 14 }}>
             <Input
               prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
-              placeholder="Search by card number, customer name or phone..."
+              placeholder="Search card number, customer, phone..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               allowClear
-              style={{ borderRadius: 10 }}
+              size="large"
+              style={{ borderRadius: 10, fontSize: 13.5 }}
             />
           </div>
 
-          <Table
-            columns={columns}
-            dataSource={cards}
-            rowKey="id"
-            loading={loading}
-            pagination={{ pageSize: 6 }}
-            size="small"
-          />
+          {/* Desktop & Tablet Table View */}
+          <div className="pos-modal-desktop-table">
+            <Table
+              columns={columns}
+              dataSource={cards}
+              rowKey="id"
+              loading={loading}
+              scroll={{ x: 640 }}
+              pagination={{ pageSize: 6, showSizeChanger: false }}
+              size="small"
+            />
+          </div>
+
+          {/* Mobile Phone Card List View */}
+          <div className="pos-modal-mobile-cards">
+            {loading ? (
+              <div style={{ padding: '28px 0', textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+                Loading member cards...
+              </div>
+            ) : cards.length === 0 ? (
+              <div style={{ padding: '28px 12px', textAlign: 'center', color: '#94a3b8', background: '#f8fafc', borderRadius: 12, border: '1px dashed #cbd5e1', fontSize: 13 }}>
+                No member cards found
+              </div>
+            ) : (
+              cards.map((r) => (
+                <div
+                  key={r.id || r.card_no}
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: 14,
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <span
+                      style={{
+                        fontWeight: 800,
+                        color: '#be185d',
+                        fontFamily: 'monospace',
+                        fontSize: 13.5,
+                        wordBreak: 'break-all',
+                      }}
+                    >
+                      {r.card_no}
+                    </span>
+                    <Tag color="green" style={{ fontWeight: 800, fontSize: 12.5, margin: 0, borderRadius: 8, flexShrink: 0 }}>
+                      ${parseFloat(r.balance || 0).toFixed(2)}
+                    </Tag>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5 }}>
+                    <span style={{ fontWeight: 700, color: '#0f172a' }}>
+                      {r.customer_name || r.customer || 'General Member'}
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      {Number(r.discount || 0) > 0 && (
+                        <Tag color="pink" style={{ margin: 0, fontWeight: 700, borderRadius: 6 }}>
+                          {r.discount}% OFF
+                        </Tag>
+                      )}
+                      <span style={{ fontSize: 11.5, color: '#64748b' }}>
+                        {r.expiry ? `Exp: ${new Date(r.expiry).toLocaleDateString('en-GB')}` : 'No Expiry'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <Button
+                    type="primary"
+                    block
+                    icon={<CheckCircleOutlined />}
+                    style={{ background: '#be185d', borderColor: '#be185d', borderRadius: 10, fontWeight: 700, height: 36 }}
+                    onClick={() => {
+                      if (onSelectCardForSale) {
+                        onSelectCardForSale(r);
+                        onClose();
+                      }
+                    }}
+                  >
+                    Use in Sale
+                  </Button>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       ) : (
         <Form form={addForm} layout="vertical" onFinish={handleCreateCard}>
@@ -212,7 +300,7 @@ const PosMemberCardModal = ({
             <Input placeholder="Customer name or VIP ID" />
           </Form.Item>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div className="pos-modal-form-grid-2">
             <Form.Item label="Initial Balance ($)" name="value">
               <Input type="number" step="any" min="0" placeholder="0.00" />
             </Form.Item>
@@ -226,11 +314,11 @@ const PosMemberCardModal = ({
             <DatePicker style={{ width: '100%' }} />
           </Form.Item>
 
-          <div style={{ textAlign: 'right', marginTop: 12 }}>
-            <Button onClick={() => setActiveTab('list')} style={{ marginRight: 8, borderRadius: 8 }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+            <Button onClick={() => setActiveTab('list')} style={{ borderRadius: 10 }}>
               Cancel
             </Button>
-            <Button type="primary" htmlType="submit" loading={isAdding} style={{ background: '#be185d', borderRadius: 8, fontWeight: 700 }}>
+            <Button type="primary" htmlType="submit" loading={isAdding} style={{ background: '#be185d', borderColor: '#be185d', borderRadius: 10, fontWeight: 700 }}>
               Issue Member Card
             </Button>
           </div>

@@ -31,6 +31,8 @@ import TableActionDropdown from '../../components/common/TableActionDropdown';
 import { formatCurrency } from '../../utils/uiTheme';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { useTranslation } from '../../contexts/LanguageContext';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Text, Title } = Typography;
 
@@ -47,6 +49,10 @@ const CustomersManagement = () => {
   };
 
   const [customers, setCustomers] = useState([]);
+  const customerSelection = useTableBulkSelection({
+    dataSource: customers,
+    rowKey: (r) => r.id || r.user_id || r.username,
+  });
   const [loading, setLoading] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [metrics, setMetrics] = useState({
@@ -129,7 +135,11 @@ const CustomersManagement = () => {
       setIsModalOpen(false);
       fetchCustomers();
     } catch (err) {
-      if (err.errorFields) return;
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       message.error(err.response?.data?.message || 'Operation failed');
     }
   };
@@ -301,9 +311,26 @@ const CustomersManagement = () => {
           </Text>
         </div>
 
+        <ListBulkActionsBar
+          selectedCount={customerSelection.selectedCount}
+          totalCount={customers.length}
+          itemLabel="customers"
+          onExportSelected={() => customerSelection.exportSelected({ columns, fileName: 'aura_customers' })}
+          onBulkDelete={() =>
+            customerSelection.runBulkDelete(
+              (id) => axios.delete(`/api/admin/customers/${id}`),
+              { onRefresh: fetchCustomers, entityLabel: 'customer' }
+            )
+          }
+          bulkDeleting={customerSelection.bulkDeleting}
+          onClear={customerSelection.clearSelection}
+        />
+
         <Table
           columns={columns}
           dataSource={customers}
+          rowKey={(r) => r.id || r.user_id || r.username}
+          rowSelection={customerSelection.rowSelection}
           loading={loading}
           pagination={{ pageSize: 10, showSizeChanger: true }}
           size="middle"

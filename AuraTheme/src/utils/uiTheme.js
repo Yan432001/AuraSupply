@@ -254,12 +254,39 @@ export const isColorLight = (colorStr) => {
   return false;
 };
 
+// Mode-aware system text & subtext color resolver shared between ThemeContext and useAdminThemeTokens
+export const resolveSystemTextColors = (themeMode = 'light', customSettings = {}) => {
+  const isDark = themeMode === 'dark';
+  const defaultText = isDark ? '#f8fafc' : '#0f172a';
+  const defaultSubtext = isDark ? '#94a3b8' : '#64748b';
+
+  const explicitText = isDark
+    ? (customSettings?.darkTextColor || customSettings?.textColor || null)
+    : (customSettings?.lightTextColor || customSettings?.textColor || null);
+
+  const explicitSubtext = isDark
+    ? (customSettings?.darkSubtextColor || customSettings?.subtextColor || null)
+    : (customSettings?.lightSubtextColor || customSettings?.subtextColor || null);
+
+  const text = explicitText || defaultText;
+  const subtext = explicitSubtext || (explicitText ? hexToRgba(explicitText, 0.72) : defaultSubtext);
+
+  return {
+    text,
+    subtext,
+    heading: text,
+    isCustomText: Boolean(explicitText),
+    isCustomSubtext: Boolean(explicitSubtext),
+  };
+};
+
 // Reactive admin theme: merges the light/dark palette with the primary
 // color chosen in the Theme Customizer, header theme settings, and transparent background system.
 export const useAdminThemeTokens = (themeMode = 'light', presetPrimary, customSettings = {}) => {
   const isDark = themeMode === 'dark';
   const base = isDark ? adminThemeDark : adminThemeLight;
   const primary = customSettings?.customPrimary || presetPrimary || base.primary;
+  const resolvedText = resolveSystemTextColors(themeMode, customSettings);
 
   const transparentConfig = customSettings?.transparentSystem;
   const isTransparent = Boolean(transparentConfig?.enabled);
@@ -352,7 +379,13 @@ export const useAdminThemeTokens = (themeMode = 'light', presetPrimary, customSe
       isTransparent: false,
       colorPrimary: primary,
       colorBgLayout: solidPageBg,
-      colorTextHeading: isDark ? '#f8fafc' : '#0f172a',
+      text: resolvedText.text,
+      subtext: resolvedText.subtext,
+      textMuted: resolvedText.subtext,
+      colorText: resolvedText.text,
+      colorTextSecondary: resolvedText.subtext,
+      colorTextHeading: resolvedText.heading,
+      isCustomText: resolvedText.isCustomText,
       colorBgContainer: rawCardBg,
     };
     nonTransparentResult.themeTokens = nonTransparentResult;
@@ -411,7 +444,13 @@ export const useAdminThemeTokens = (themeMode = 'light', presetPrimary, customSe
       : '0 12px 36px 0 rgba(47, 111, 237, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.8)',
     colorPrimary: primary,
     colorBgLayout: pageBg,
-    colorTextHeading: isDark ? '#f8fafc' : '#0f172a',
+    text: resolvedText.text,
+    subtext: resolvedText.subtext,
+    textMuted: resolvedText.subtext,
+    colorText: resolvedText.text,
+    colorTextSecondary: resolvedText.subtext,
+    colorTextHeading: resolvedText.heading,
+    isCustomText: resolvedText.isCustomText,
     colorBgContainer: cardRgba,
   };
   transparentResult.themeTokens = transparentResult;

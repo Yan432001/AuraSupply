@@ -46,6 +46,7 @@ import { useTheme } from './ThemeContext';
 import { useLanguage, useTranslation, SUPPORTED_LANGUAGES } from './LanguageContext';
 import { useAdminTheme } from '../hooks/useAdminTheme';
 import { WALLPAPER_PRESETS } from '../utils/uiTheme';
+import AuraAssetUploader from '../components/common/AuraAssetUploader';
 
 const { Title, Text, Paragraph } = Typography;
 
@@ -929,18 +930,23 @@ const ThemeSettings = ({ buttonStyle }) => {
                       })}
                     </Row>
 
-                    {/* Custom Wallpaper Image URL */}
+                    {/* Custom Wallpaper Image from Device / assets/banners */}
                     <div style={{ marginTop: 12 }}>
-                      <div style={{ fontSize: 11, fontWeight: 600, color: adminTheme.subtext, marginBottom: 4 }}>
-                        Custom Image Wallpaper (URL):
+                      <div style={{ fontSize: 11, fontWeight: 600, color: adminTheme.subtext, marginBottom: 6 }}>
+                        Custom Wallpaper (Browse from Computer — assets/banners):
                       </div>
-                      <Input
-                        size="small"
-                        placeholder="https://images.unsplash.com/photo-..."
+                      <AuraAssetUploader
+                        section="wallpaper"
+                        folder="banners"
+                        compact
+                        previewHeight={86}
                         value={customSettings?.transparentSystem?.customWallpaperUrl || ''}
-                        onChange={(e) => updateTransparentSystem({ customWallpaperUrl: e.target.value })}
-                        allowClear
-                        style={{ borderRadius: 8, fontSize: 11 }}
+                        onChange={(uploadedUrl) =>
+                          updateTransparentSystem({
+                            customWallpaperUrl: uploadedUrl || '',
+                            enabled: Boolean(uploadedUrl)
+                          })
+                        }
                       />
                     </div>
                   </Card>
@@ -1256,6 +1262,134 @@ const ThemeSettings = ({ buttonStyle }) => {
                           size="small"
                           showText
                         />
+                      </div>
+                      <div style={{ borderTop: `1px dashed ${adminTheme.border}`, paddingTop: 10, marginTop: 4 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                          <span style={{ fontSize: 12, fontWeight: 600, color: adminTheme.text }}>
+                            System Text Color
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            {(themeMode === 'dark'
+                              ? (customSettings.darkTextColor || customSettings.textColor)
+                              : (customSettings.lightTextColor || customSettings.textColor)) && (
+                              <button
+                                type="button"
+                                onClick={() => updateCustomTheme({
+                                  [themeMode === 'dark' ? 'darkTextColor' : 'lightTextColor']: null,
+                                  [themeMode === 'dark' ? 'darkSubtextColor' : 'lightSubtextColor']: null,
+                                  textColor: null,
+                                  subtextColor: null,
+                                })}
+                                style={{
+                                  border: `1px solid ${adminTheme.border}`,
+                                  background: 'transparent',
+                                  color: adminTheme.subtext,
+                                  borderRadius: 6,
+                                  padding: '2px 7px',
+                                  fontSize: 11,
+                                  cursor: 'pointer',
+                                }}
+                              >
+                                Reset
+                              </button>
+                            )}
+                            <ColorPicker
+                              value={themeMode === 'dark'
+                                ? (customSettings.darkTextColor || customSettings.textColor || '#f8fafc')
+                                : (customSettings.lightTextColor || customSettings.textColor || '#0f172a')}
+                              onChange={(color) => {
+                                const hex = color.toHexString();
+                                updateCustomTheme({
+                                  [themeMode === 'dark' ? 'darkTextColor' : 'lightTextColor']: hex,
+                                });
+                              }}
+                              size="small"
+                              showText
+                            />
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                          {[
+                            { label: 'Default', hex: themeMode === 'dark' ? '#f8fafc' : '#0f172a', clear: true },
+                            { label: 'Pure White', hex: '#ffffff' },
+                            { label: 'Obsidian', hex: '#0f172a' },
+                            { label: 'Royal Blue', hex: '#1d4ed8' },
+                            { label: 'Sky Cyan', hex: '#38bdf8' },
+                            { label: 'Emerald', hex: '#059669' },
+                            { label: 'Gold', hex: '#d97706' },
+                            { label: 'Violet', hex: '#7c3aed' },
+                            { label: 'Crimson', hex: '#e11d48' },
+                          ].map((swatch) => {
+                            const hasCustom = themeMode === 'dark'
+                              ? (customSettings.darkTextColor || customSettings.textColor)
+                              : (customSettings.lightTextColor || customSettings.textColor);
+                            const activeHex = hasCustom || (themeMode === 'dark' ? '#f8fafc' : '#0f172a');
+                            const isSelected = swatch.clear
+                              ? !hasCustom
+                              : activeHex?.toLowerCase() === swatch.hex.toLowerCase();
+                            return (
+                              <button
+                                key={swatch.label}
+                                type="button"
+                                title={swatch.label}
+                                onClick={() => updateCustomTheme(
+                                  swatch.clear
+                                    ? {
+                                        [themeMode === 'dark' ? 'darkTextColor' : 'lightTextColor']: null,
+                                        [themeMode === 'dark' ? 'darkSubtextColor' : 'lightSubtextColor']: null,
+                                        textColor: null,
+                                        subtextColor: null,
+                                      }
+                                    : {
+                                        [themeMode === 'dark' ? 'darkTextColor' : 'lightTextColor']: swatch.hex,
+                                      }
+                                )}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 5,
+                                  padding: '3px 8px',
+                                  borderRadius: 999,
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  cursor: 'pointer',
+                                  border: `1px solid ${isSelected ? adminTheme.primary : adminTheme.border}`,
+                                  background: isSelected ? `${adminTheme.primary}18` : 'transparent',
+                                  color: adminTheme.text,
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    width: 10,
+                                    height: 10,
+                                    borderRadius: '50%',
+                                    background: swatch.hex,
+                                    border: '1px solid rgba(148,163,184,0.65)',
+                                  }}
+                                />
+                                {swatch.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: 12, color: adminTheme.subtext }}>Secondary / Muted Text Color</span>
+                          <ColorPicker
+                            value={themeMode === 'dark'
+                              ? (customSettings.darkSubtextColor || customSettings.subtextColor || '#94a3b8')
+                              : (customSettings.lightSubtextColor || customSettings.subtextColor || '#64748b')}
+                            onChange={(color) => {
+                              const hex = color.toHexString();
+                              updateCustomTheme({
+                                [themeMode === 'dark' ? 'darkSubtextColor' : 'lightSubtextColor']: hex,
+                              });
+                            }}
+                            size="small"
+                            showText
+                          />
+                        </div>
                       </div>
                     </Space>
                   </Card>

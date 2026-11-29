@@ -33,7 +33,8 @@ const PosOpenRegisterView = ({
   onExit,
   t,
 }) => {
-  const isDark = themeMode === 'dark';
+  // POS Gatekeeper strictly runs in clean default light theme
+  const isDark = false;
   const cashNum = parseFloat(openRegisterCashInHand || 0);
   const cashKHR = Math.round(cashNum * khrExchangeRate);
 
@@ -49,21 +50,21 @@ const PosOpenRegisterView = ({
   return (
     <div
       style={{
-        minHeight: '100vh',
+        minHeight: '100dvh',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         background: isDark
           ? 'radial-gradient(ellipse at top, #1e293b 0%, #0f172a 100%)'
           : 'radial-gradient(circle at 18% 20%, rgba(47, 111, 237, 0.12), transparent 28%), radial-gradient(circle at 84% 10%, rgba(255, 122, 61, 0.10), transparent 26%), linear-gradient(145deg, #ffffff 0%, #f8faff 54%, #f1f5fb 100%)',
-        padding: 20,
+        padding: 'clamp(12px, 3vw, 20px)',
       }}
     >
       <Card
         style={{
           width: '100%',
           maxWidth: 480,
-          borderRadius: 24,
+          borderRadius: 'clamp(18px, 3vw, 24px)',
           background: isDark ? 'rgba(30, 41, 59, 0.85)' : '#ffffff',
           border: `1px solid ${isDark ? 'rgba(51, 65, 85, 0.6)' : 'rgba(226, 232, 240, 0.9)'}`,
           backdropFilter: 'blur(20px)',
@@ -71,21 +72,21 @@ const PosOpenRegisterView = ({
             ? '0 25px 50px -12px rgba(0, 0, 0, 0.7)'
             : '0 24px 70px rgba(47, 111, 237, 0.12)',
         }}
-        styles={{ body: { padding: '36px 32px' } }}
+        styles={{ body: { padding: 'clamp(20px, 4vw, 36px) clamp(18px, 4vw, 32px)' } }}
       >
         {/* Header Icon + Title */}
-        <div style={{ textAlign: 'center', marginBottom: 24 }}>
+        <div style={{ textAlign: 'center', marginBottom: 'clamp(16px, 3vw, 24px)' }}>
           <div
             style={{
-              width: 72,
-              height: 72,
+              width: 'clamp(56px, 8vw, 72px)',
+              height: 'clamp(56px, 8vw, 72px)',
               borderRadius: '50%',
               background: 'linear-gradient(135deg, #2F6FED 0%, #5B8DEF 100%)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              margin: '0 auto 16px',
-              fontSize: 32,
+              margin: '0 auto 14px',
+              fontSize: 'clamp(24px, 3.2vw, 32px)',
               color: '#ffffff',
               boxShadow: '0 10px 25px rgba(47, 111, 237, 0.3)',
             }}
@@ -93,10 +94,10 @@ const PosOpenRegisterView = ({
             <LockOutlined />
           </div>
 
-          <div style={{ fontSize: 22, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
+          <div style={{ fontSize: 'clamp(18px, 2vw, 22px)', fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
             Open Cash Register
           </div>
-          <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>
+          <div style={{ fontSize: 'clamp(12px, 1.1vw, 13px)', color: '#64748b', marginTop: 4 }}>
             Please count the starting cash in drawer to unlock POS Terminal
           </div>
         </div>
@@ -162,9 +163,9 @@ const PosOpenRegisterView = ({
               autoFocus
               style={{
                 borderRadius: 12,
-                fontSize: 20,
+                fontSize: 'clamp(17px, 2vw, 20px)',
                 fontWeight: 800,
-                height: 52,
+                height: 'clamp(44px, 6vh, 52px)',
                 background: isDark ? '#1e293b' : '#ffffff',
                 borderColor: isDark ? '#334155' : 'rgba(226, 232, 240, 0.9)',
               }}
@@ -181,7 +182,7 @@ const PosOpenRegisterView = ({
             <div style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', textTransform: 'uppercase', marginBottom: 6 }}>
               Quick Presets:
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(92px, 1fr))', gap: 6 }}>
               {quickPresets.map((p, idx) => (
                 <button
                   key={idx}
@@ -229,11 +230,11 @@ const PosOpenRegisterView = ({
             block
             icon={<UnlockOutlined />}
             style={{
-              height: 52,
+              height: 'clamp(44px, 6vh, 52px)',
               borderRadius: 14,
               background: 'linear-gradient(135deg, #2F6FED 0%, #1D4ED8 100%)',
               fontWeight: 800,
-              fontSize: 16,
+              fontSize: 'clamp(14px, 1.4vw, 16px)',
               boxShadow: '0 8px 24px rgba(47, 111, 237, 0.35)',
               border: 'none',
               marginBottom: 10,

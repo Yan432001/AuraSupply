@@ -9,10 +9,12 @@ import {
   CloseOutlined,
   CreditCardOutlined,
 } from '@ant-design/icons';
-import { buildModulePath, getDefaultMenuKey, resolveActiveModuleAndMenu } from '../../data/erpModules';
+import { buildModulePath, resolveActiveModuleAndMenu } from '../../data/erpModules';
 import ErpModuleSidebar from '../../components/web/shared/ErpModuleSidebar';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { useTranslation } from '../../contexts/LanguageContext';
+import { useAdminModules } from '../../contexts/AdminModulesContext';
+import { useAuth } from '../../contexts/AuthContext';
 import AuraLogo from '../../components/common/AuraLogo';
 
 const { Sider } = Layout;
@@ -21,10 +23,19 @@ const { Text } = Typography;
 const HeaderDefault = ({ collapsed, setCollapsed, onMenuClick, isMobile }) => {
   const adminTheme = useAdminTheme();
   const { t } = useTranslation();
+  const { isModuleOpen, activeModulesCount } = useAdminModules();
+  const { user, isOwner, isAdmin } = useAuth();
+  const canManageModules = Boolean(
+    isOwner ||
+    isAdmin ||
+    Number(user?.group_id) === 1 ||
+    Number(user?.group_id) === 2 ||
+    Number(user?.level) === 1 ||
+    Number(user?.level) === 2 ||
+    ['owner', 'admin'].includes((user?.group_name || user?.role || '').toLowerCase())
+  );
   const navigate = useNavigate();
   const location = useLocation();
-
-  const searchParams = new URLSearchParams(location.search);
   
   // Active module and menu detection
   const resolved = resolveActiveModuleAndMenu(location.pathname, location.search);
@@ -162,34 +173,36 @@ const HeaderDefault = ({ collapsed, setCollapsed, onMenuClick, isMobile }) => {
         </div>
 
         {/* Quick POS Terminal Launcher */}
-        <div style={{ padding: '8px 12px 6px', flexShrink: 0 }}>
-          <button
-            onClick={() => {
-              if (onMenuClick) onMenuClick();
-              navigate('/admins/pos');
-            }}
-            style={{
-              width: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'flex-start',
-              gap: 10,
-              padding: '8px 12px',
-              borderRadius: 10,
-              border: '1px solid rgba(16, 185, 129, 0.35)',
-              background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(5, 150, 105, 0.22) 100%)',
-              color: '#10b981',
-              fontWeight: 600,
-              fontSize: 13,
-              cursor: 'pointer',
-              transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-              boxShadow: '0 2px 8px rgba(16, 185, 129, 0.12)',
-            }}
-          >
-            <CreditCardOutlined style={{ fontSize: 16 }} />
-            <span>{t('pos_terminal', 'POS Terminal')}</span>
-          </button>
-        </div>
+        {isModuleOpen('pos') && (
+          <div style={{ padding: '8px 12px 6px', flexShrink: 0 }}>
+            <button
+              onClick={() => {
+                if (onMenuClick) onMenuClick();
+                navigate('/admins/pos');
+              }}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'flex-start',
+                gap: 10,
+                padding: '8px 12px',
+                borderRadius: 10,
+                border: '1px solid rgba(16, 185, 129, 0.35)',
+                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(5, 150, 105, 0.22) 100%)',
+                color: '#10b981',
+                fontWeight: 600,
+                fontSize: 13,
+                cursor: 'pointer',
+                transition: 'all 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+                boxShadow: '0 2px 8px rgba(16, 185, 129, 0.12)',
+              }}
+            >
+              <CreditCardOutlined style={{ fontSize: 16 }} />
+              <span>{t('pos_terminal', 'POS Terminal')}</span>
+            </button>
+          </div>
+        )}
 
         {/* Scrollable Modules Navigation */}
         <div
@@ -236,30 +249,32 @@ const HeaderDefault = ({ collapsed, setCollapsed, onMenuClick, isMobile }) => {
               }}
             />
             <Text style={{ fontSize: 11, fontWeight: 600, color: adminTheme.subtext }}>
-              {t('erp_core_modules', 'ERP Core: 15 Modules')}
+              {`ERP Core: ${activeModulesCount} Modules`}
             </Text>
           </div>
-          <Tooltip title={t('settings_and_modules', 'Settings & Modules')}>
-            <Button
-              type="text"
-              size="small"
-              icon={<SettingOutlined style={{ fontSize: 13 }} />}
-              onClick={() => {
-                if (onMenuClick) onMenuClick();
-                navigate('/admins/modules');
-              }}
-              style={{
-                width: 24,
-                height: 24,
-                borderRadius: 6,
-                color: adminTheme.subtext,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: 0,
-              }}
-            />
-          </Tooltip>
+          {canManageModules && (
+            <Tooltip title={t('settings_and_modules', 'Settings & Modules')}>
+              <Button
+                type="text"
+                size="small"
+                icon={<SettingOutlined style={{ fontSize: 13 }} />}
+                onClick={() => {
+                  if (onMenuClick) onMenuClick();
+                  navigate('/admins/modules');
+                }}
+                style={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: 6,
+                  color: adminTheme.subtext,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 0,
+                }}
+              />
+            </Tooltip>
+          )}
         </div>
       </div>
     );
@@ -284,7 +299,7 @@ const HeaderDefault = ({ collapsed, setCollapsed, onMenuClick, isMobile }) => {
         borderRight: `1px solid ${adminTheme.sidebarBorder}`,
         boxShadow: '4px 0 24px rgba(0, 0, 0, 0.08)',
         zIndex: 1001,
-        transition: 'all 0.22s cubic-bezier(0.16, 1, 0.3, 1)',
+        transition: 'width 0.48s cubic-bezier(0.22, 1, 0.36, 1), min-width 0.48s cubic-bezier(0.22, 1, 0.36, 1), max-width 0.48s cubic-bezier(0.22, 1, 0.36, 1), flex 0.48s cubic-bezier(0.22, 1, 0.36, 1), background 0.36s ease',
         overflow: 'hidden',
       }}
     >
@@ -426,41 +441,43 @@ const HeaderDefault = ({ collapsed, setCollapsed, onMenuClick, isMobile }) => {
       </div>
 
       {/* Quick POS Terminal Launcher */}
-      <div style={{ padding: collapsed ? '8px 8px 4px' : '8px 12px 6px', flexShrink: 0 }}>
-        <Tooltip title={t('pos_terminal', 'Open POS Terminal')} placement="right">
-          <button
-            onClick={() => navigate('/admins/pos')}
-            style={{
-              width: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: collapsed ? 'center' : 'flex-start',
-              gap: 10,
-              padding: collapsed ? '9px 0' : '8px 12px',
-              borderRadius: 10,
-              border: '1px solid rgba(16, 185, 129, 0.35)',
-              background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(5, 150, 105, 0.22) 100%)',
-              color: '#10b981',
-              fontWeight: 600,
-              fontSize: 13,
-              cursor: 'pointer',
-              transition: 'all 0.2s cubic-bezier(0.4, 0, 0.2, 1)',
-              boxShadow: '0 2px 8px rgba(16, 185, 129, 0.12)',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.background = 'linear-gradient(135deg, rgba(16, 185, 129, 0.24) 0%, rgba(5, 150, 105, 0.36) 100%)';
-              e.currentTarget.style.borderColor = '#10b981';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.background = 'linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(5, 150, 105, 0.22) 100%)';
-              e.currentTarget.style.borderColor = 'rgba(16, 185, 129, 0.35)';
-            }}
-          >
-            <CreditCardOutlined style={{ fontSize: 16 }} />
-            {!collapsed && <span>{t('pos_terminal', 'POS Terminal')}</span>}
-          </button>
-        </Tooltip>
-      </div>
+      {isModuleOpen('pos') && (
+        <div style={{ padding: collapsed ? '8px 8px 4px' : '8px 12px 6px', flexShrink: 0 }}>
+          <Tooltip title={t('pos_terminal', 'Open POS Terminal')} placement="right">
+            <button
+              onClick={() => navigate('/admins/pos')}
+              style={{
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: collapsed ? 'center' : 'flex-start',
+                gap: 10,
+                padding: collapsed ? '9px 0' : '8px 12px',
+                borderRadius: 10,
+                border: '1px solid rgba(16, 185, 129, 0.35)',
+                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(5, 150, 105, 0.22) 100%)',
+                color: '#10b981',
+                fontWeight: 600,
+                fontSize: 13,
+                cursor: 'pointer',
+                transition: 'all 0.36s cubic-bezier(0.22, 1, 0.36, 1)',
+                boxShadow: '0 2px 8px rgba(16, 185, 129, 0.12)',
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.background = 'linear-gradient(135deg, rgba(16, 185, 129, 0.24) 0%, rgba(5, 150, 105, 0.36) 100%)';
+                e.currentTarget.style.borderColor = '#10b981';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.background = 'linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(5, 150, 105, 0.22) 100%)';
+                e.currentTarget.style.borderColor = 'rgba(16, 185, 129, 0.35)';
+              }}
+            >
+              <CreditCardOutlined style={{ fontSize: 16 }} />
+              {!collapsed && <span>{t('pos_terminal', 'POS Terminal')}</span>}
+            </button>
+          </Tooltip>
+        </div>
+      )}
 
       {/* Scrollable Modules Navigation */}
       <div
@@ -516,7 +533,7 @@ const HeaderDefault = ({ collapsed, setCollapsed, onMenuClick, isMobile }) => {
                 }}
               />
             </Tooltip>
-            <Tooltip title={t('erp_status_all_operational', 'ERP System Status: All 15 Modules Operational')} placement="right">
+            <Tooltip title={`ERP System Status: ${activeModulesCount} Modules Active`} placement="right">
               <div
                 style={{
                   width: 8,
@@ -552,27 +569,29 @@ const HeaderDefault = ({ collapsed, setCollapsed, onMenuClick, isMobile }) => {
                 }}
               />
               <Text style={{ fontSize: 11, fontWeight: 600, color: adminTheme.subtext }}>
-                {t('erp_core_modules', 'ERP Core: 15 Modules')}
+                {`ERP Core: ${activeModulesCount} Modules`}
               </Text>
             </div>
-            <Tooltip title={t('settings_and_modules', 'Settings & Modules')}>
-              <Button
-                type="text"
-                size="small"
-                icon={<SettingOutlined style={{ fontSize: 13 }} />}
-                onClick={() => navigate('/admins/modules')}
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: 6,
-                  color: adminTheme.subtext,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: 0,
-                }}
-              />
-            </Tooltip>
+            {canManageModules && (
+              <Tooltip title={t('settings_and_modules', 'Settings & Modules')}>
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<SettingOutlined style={{ fontSize: 13 }} />}
+                  onClick={() => navigate('/admins/modules')}
+                  style={{
+                    width: 24,
+                    height: 24,
+                    borderRadius: 6,
+                    color: adminTheme.subtext,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: 0,
+                  }}
+                />
+              </Tooltip>
+            )}
           </div>
         )}
       </div>

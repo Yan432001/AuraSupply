@@ -16,8 +16,15 @@ export function normalizeImageUrl(img) {
     return DEFAULT_NO_IMAGE;
   }
   const clean = img.trim();
+  // Strip and reject external sample links (unsplash, placeholders)
+  if (clean.includes('unsplash.com') || clean.includes('via.placeholder') || clean.includes('picsum.photos')) {
+    return DEFAULT_NO_IMAGE;
+  }
   if (clean.startsWith('http://') || clean.startsWith('https://') || clean.startsWith('/') || clean.startsWith('data:')) {
     return clean;
+  }
+  if (clean.startsWith('assets/')) {
+    return `/${clean}`;
   }
   return `/assets/uploads/${clean}`;
 }
@@ -29,9 +36,38 @@ export function mapProduct(p) {
   if (!p) return null;
 
   const id = Number(p.id) || p.id;
-  const price = parseFloat(p.price) || 0;
-  const rawOriginalPrice = parseFloat(p.original_price || p.originalPrice || p.regular_price);
-  const originalPrice = rawOriginalPrice > price ? rawOriginalPrice : null;
+
+  // Promotion Timeline Verification
+  const now = new Date();
+  now.setHours(0, 0, 0, 0);
+  const promoPrice = p.promo_price !== null && p.promo_price !== undefined ? parseFloat(p.promo_price) : (p.promoPrice ? parseFloat(p.promoPrice) : null);
+  let isPromoActive = false;
+
+  if (Boolean(p.promotion || p.is_promo || p.isPromoActive) && promoPrice !== null && promoPrice > 0) {
+    let within = true;
+    if (p.start_date) {
+      const s = new Date(p.start_date);
+      s.setHours(0, 0, 0, 0);
+      if (now < s) within = false;
+    }
+    if (p.end_date) {
+      const e = new Date(p.end_date);
+      e.setHours(23, 59, 59, 999);
+      if (now > e) within = false;
+    }
+    isPromoActive = within;
+  }
+
+  const basePrice = parseFloat(p.regular_price || p.regularPrice || p.price) || 0;
+  const price = isPromoActive && promoPrice !== null ? promoPrice : (parseFloat(p.price) || basePrice);
+  const rawOriginalPrice = parseFloat(p.original_price || p.originalPrice || p.regular_price || p.regularPrice);
+  const originalPrice = isPromoActive
+    ? basePrice
+    : (rawOriginalPrice > price ? rawOriginalPrice : (price > 0 ? Number((price * 1.25).toFixed(2)) : null));
+  const discountPercent = originalPrice && originalPrice > price
+    ? Math.round(((originalPrice - price) / originalPrice) * 100)
+    : 0;
+
   const inStockQty = parseFloat(p.in_stock !== undefined ? p.in_stock : p.quantity) || 0;
   const inStock = inStockQty > 0;
   const rating = parseFloat(p.rating) || 5.0;
@@ -55,6 +91,9 @@ export function mapProduct(p) {
   const storeName = p.store_name || p.biller_name || p.company || (p.shop ? p.shop.name : '') || 'Official Store';
   const storeSlug = p.store_slug || (p.shop ? p.shop.slug : null) || (billerId ? `store-${billerId}` : 'store');
   const storeLogo = p.store_logo || (p.shop ? p.shop.logo : null) ? normalizeImageUrl(p.store_logo || p.shop.logo) : null;
+  const storeEmenuEnabled = Boolean(
+    Number(p.store_emenu_enabled ?? p.storeEmenuEnabled ?? p.emenu_enabled ?? (p.shop ? p.shop.emenu_enabled : 0))
+  );
 
   return {
     id,
@@ -93,7 +132,23 @@ export function mapProduct(p) {
     storeSlug,
     store_slug: storeSlug,
     storeLogo,
-    badge: p.featured ? 'Featured' : (originalPrice ? 'Sale' : undefined),
+    store_emenu_enabled: storeEmenuEnabled,
+    storeEmenuEnabled,
+    store_telegram_enabled: p.store_telegram_enabled === undefined ? true : Boolean(Number(p.store_telegram_enabled)),
+    storeTelegramEnabled: p.store_telegram_enabled === undefined ? true : Boolean(Number(p.store_telegram_enabled)),
+    promotion: isPromoActive ? 1 : 0,
+    is_promo: isPromoActive,
+    isPromoActive,
+    promo_price: promoPrice,
+    promoPrice,
+    regular_price: basePrice,
+    regularPrice: basePrice,
+    start_date: p.start_date || null,
+    end_date: p.end_date || null,
+    discountPercent,
+    badge: isPromoActive
+      ? `🔥 -${discountPercent}% PROMO`
+      : (p.featured ? 'Featured' : (originalPrice && originalPrice > price ? 'Sale' : undefined)),
     isFavorite: false,
     raw: p,
   };
@@ -141,6 +196,10 @@ export function mapShop(s) {
     operating_hours: s.cf2 || s.operating_hours || '07:30 AM - 09:30 PM',
     telegram_chat_id: s.telegram_chat_id || '',
     telegramBot: s.telegram_chat_id ? `@${s.telegram_chat_id}` : '@auraglobal_bot',
+    emenu_enabled: Boolean(Number(s.emenu_enabled ?? s.emenuEnabled ?? 0)),
+    emenuEnabled: Boolean(Number(s.emenu_enabled ?? s.emenuEnabled ?? 0)),
+    telegram_enabled: s.telegram_enabled === undefined && s.telegramEnabled === undefined ? true : Boolean(Number(s.telegram_enabled ?? s.telegramEnabled)),
+    telegramEnabled: s.telegram_enabled === undefined && s.telegramEnabled === undefined ? true : Boolean(Number(s.telegram_enabled ?? s.telegramEnabled)),
     is_active: Boolean(s.is_active !== undefined ? s.is_active : 1),
     products_count: parseInt(s.products_count, 10) || 0,
     raw: s,

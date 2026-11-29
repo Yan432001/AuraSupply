@@ -322,6 +322,8 @@ class PurchaseOrdersModel {
         order_status = '',
         warehouse_id = '',
         supplier_id = '',
+        biller_id = '',
+        biller_ids = null,
         start_date = '',
         end_date = '',
       } = filters;
@@ -361,6 +363,21 @@ class PurchaseOrdersModel {
       if (supplier_id && supplier_id !== 'all') {
         whereClauses.push('po.supplier_id = ?');
         params.push(supplier_id);
+      }
+
+      if (Array.isArray(biller_ids)) {
+        if (biller_ids.length === 0) {
+          whereClauses.push('1 = 0');
+        } else if (biller_ids.length === 1) {
+          whereClauses.push('po.biller_id = ?');
+          params.push(parseInt(biller_ids[0], 10));
+        } else {
+          whereClauses.push(`po.biller_id IN (${biller_ids.map(() => '?').join(', ')})`);
+          params.push(...biller_ids.map((id) => parseInt(id, 10)));
+        }
+      } else if (biller_id && biller_id !== 'all') {
+        whereClauses.push('po.biller_id = ?');
+        params.push(parseInt(biller_id, 10));
       }
 
       if (start_date) {

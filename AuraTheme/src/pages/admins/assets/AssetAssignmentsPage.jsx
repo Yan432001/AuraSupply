@@ -26,6 +26,8 @@ import axios from 'axios';
 import dayjs from 'dayjs';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import TableActionDropdown from '../../../components/common/TableActionDropdown';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -35,6 +37,7 @@ const AssetAssignmentsPage = () => {
   const [loading, setLoading] = useState(false);
   const [assignments, setAssignments] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0 });
+  const assignmentSelection = useTableBulkSelection({ dataSource: assignments, rowKey: 'id' });
   const [selectedStatus, setSelectedStatus] = useState('all');
 
   // Available assets for check-out
@@ -266,10 +269,19 @@ const AssetAssignmentsPage = () => {
         </Select>
       </div>
 
+      <ListBulkActionsBar
+        selectedCount={assignmentSelection.selectedCount}
+        totalCount={pagination.total || assignments.length}
+        itemLabel="asset assignments"
+        onExportSelected={() => assignmentSelection.exportSelected({ columns, fileName: 'aura_asset_assignments' })}
+        onClear={assignmentSelection.clearSelection}
+      />
+
       <Table
         dataSource={assignments}
         columns={columns}
         rowKey="id"
+        rowSelection={assignmentSelection.rowSelection}
         loading={loading}
         size="middle"
         pagination={{

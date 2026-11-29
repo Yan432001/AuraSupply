@@ -46,6 +46,7 @@ import { useCart } from '../../contexts/CartContext';
 import { useWishlist } from '../../contexts/WishlistContext';
 import { useTranslation } from '../../contexts/LanguageContext';
 import { animateAddToCart } from '../../utils/helpers';
+import { normalizeImageUrl } from '../../utils/dataMappers';
 import { formatCurrency, publicTheme, calculateTierPrice } from '../../utils/webTheme';
 
 const { useBreakpoint } = Grid;
@@ -81,7 +82,15 @@ const Products = () => {
       fetchBranches()
     ]).then(([pRes, cRes, bRes, sRes, brRes]) => {
       if (!isMounted) return;
-      if (pRes?.success && Array.isArray(pRes.data)) setProductsList(pRes.data);
+      if (pRes?.success && Array.isArray(pRes.data)) {
+        const seen = new Set();
+        const unique = pRes.data.filter(p => {
+          if (!p || !p.id || seen.has(p.id)) return false;
+          seen.add(p.id);
+          return true;
+        });
+        setProductsList(unique);
+      }
       if (cRes?.success && Array.isArray(cRes.data)) setCategoriesList(cRes.data);
       if (bRes?.success && Array.isArray(bRes.data)) setBrandsList(bRes.data);
       if (sRes?.success && Array.isArray(sRes.data)) setShopsList(sRes.data);
@@ -100,6 +109,14 @@ const Products = () => {
   const shops = shopsList;
   const branches = branchesList.map((b) => ({ id: b.id || b.name, name: b.name }));
 
+  const maxCatalogPrice = useMemo(() => {
+    const highest = (products || []).reduce(
+      (maxVal, item) => Math.max(maxVal, Number(item?.price) || 0),
+      0
+    );
+    return Math.max(1600, Math.ceil(highest / 100) * 100);
+  }, [products]);
+
   const [search, setSearch] = useState(urlQuery);
   const [category, setCategory] = useState(urlCategory);
   const [brand, setBrand] = useState('all');
@@ -108,25 +125,27 @@ const Products = () => {
   const [stockOnly, setStockOnly] = useState(false);
   const [moqFilter, setMoqFilter] = useState('all'); // 'all' | 'low' (<=5) | 'bulk' (>5)
   const [priceRange, setPriceRange] = useState([0, 1600]);
+  const [isPriceFilterTouched, setIsPriceFilterTouched] = useState(false);
   const [sortBy, setSortBy] = useState('featured');
-  const [viewMode, setViewMode] = useState('grid4'); // 'grid4' | 'grid6' | 'table'
-  const [filtersOpen, setFiltersOpen] = useState(true);
+  const [viewMode, setViewMode] = useState('grid6'); // 'grid4' | 'grid6' (Dense Grid default) | 'table'
+  const [filtersOpen, setFiltersOpen] = useState(false); // Hidden by default
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
   const [previewProduct, setPreviewProduct] = useState(null);
   const [telegramProduct, setTelegramProduct] = useState(null);
 
+  const effectivePriceRange = isPriceFilterTouched ? priceRange : [0, maxCatalogPrice];
 
   useEffect(() => {
-    if (urlQuery !== undefined) setSearch(urlQuery);
+    setSearch(urlQuery || '');
   }, [urlQuery]);
 
   useEffect(() => {
-    if (urlCategory && urlCategory !== 'all') setCategory(urlCategory);
+    setCategory(urlCategory || 'all');
   }, [urlCategory]);
 
   useEffect(() => {
-    if (urlShopId && urlShopId !== 'all') setShopId(urlShopId);
+    setShopId(urlShopId || 'all');
   }, [urlShopId]);
 
   const defaultInitialCount = viewMode === 'grid6' ? 18 : 12;
@@ -142,10 +161,26 @@ const Products = () => {
     if (shopId !== 'all') count++;
     if (stockOnly) count++;
     if (moqFilter !== 'all') count++;
-    if (priceRange[0] > 0 || priceRange[1] < 1600) count++;
+    if (
+      isPriceFilterTouched &&
+      (priceRange[0] > 0 || priceRange[1] < maxCatalogPrice)
+    ) {
+      count++;
+    }
     if (search.trim()) count++;
     return count;
-  }, [category, brand, branch, shopId, stockOnly, moqFilter, priceRange, search]);
+  }, [
+    category,
+    brand,
+    branch,
+    shopId,
+    stockOnly,
+    moqFilter,
+    isPriceFilterTouched,
+    priceRange,
+    maxCatalogPrice,
+    search,
+  ]);
 
   const clearAllFilters = () => {
     setSearch('');
@@ -155,52 +190,99 @@ const Products = () => {
     setShopId('all');
     setStockOnly(false);
     setMoqFilter('all');
-    setPriceRange([0, 1600]);
+    setIsPriceFilterTouched(false);
+    setPriceRange([0, maxCatalogPrice]);
     setSearchParams({});
   };
 
   const filteredProducts = useMemo(() => {
-    const query = search.toLowerCase().trim();
+    const query = String(search || '').toLowerCase().trim();
 
-    let list = products.filter((product) => {
+    const list = (products || []).filter((product) => {
+      if (!product) return false;
+      const numericPrice = Number(product.price) || 0;
+
       const matchesSearch =
         !query ||
-        product.name.toLowerCase().includes(query) ||
-        product.description?.toLowerCase().includes(query) ||
-        product.brand?.toLowerCase().includes(query);
-      const matchesCategory = category === 'all' || product.category === category;
-      const matchesBrand = brand === 'all' || product.brand === brand;
-      const matchesBranch = branch === 'all' || product.branch === branch;
+        String(product.name || '').toLowerCase().includes(query) ||
+        String(product.code || '').toLowerCase().includes(query) ||
+        String(product.description || '').toLowerCase().includes(query) ||
+        String(product.brand || '').toLowerCase().includes(query) ||
+        String(product.category || '').toLowerCase().includes(query);
+
+      const matchesCategory =
+        category === 'all' ||
+        String(product.category_id) === String(category) ||
+        String(product.category) === String(category) ||
+        String(product.categorySlug) === String(category);
+
+      const matchesBrand = brand === 'all' || String(product.brand) === String(brand);
+
+      const matchesBranch =
+        branch === 'all' ||
+        String(product.branch_id || product.warehouse_id || product.branch) === String(branch) ||
+        String(product.branch) === String(branch);
+
       const matchesShop =
         shopId === 'all' ||
         Number(product.biller_id || product.shop_id || product.shopId) === Number(shopId) ||
-        String(product.biller_id) === String(shopId);
-      const matchesStock = !stockOnly || product.inStock;
-      const matchesPrice = product.price >= priceRange[0] && product.price <= priceRange[1];
+        String(product.biller_id || product.shop_id || product.storeSlug) === String(shopId);
+
+      const matchesStock = !stockOnly || Boolean(product.inStock);
+      const matchesPrice =
+        !isPriceFilterTouched ||
+        (numericPrice >= priceRange[0] && numericPrice <= priceRange[1]);
 
       // MOQ calculation
-      const inferredMoq = product.moq || (product.price > 100 ? 2 : 5);
+      const inferredMoq = Number(product.moq) || (numericPrice > 100 ? 2 : 5);
       const matchesMoq =
         moqFilter === 'all' ||
         (moqFilter === 'low' && inferredMoq <= 5) ||
         (moqFilter === 'bulk' && inferredMoq > 5);
 
-      return matchesSearch && matchesCategory && matchesBrand && matchesBranch && matchesShop && matchesStock && matchesPrice && matchesMoq;
+      return (
+        matchesSearch &&
+        matchesCategory &&
+        matchesBrand &&
+        matchesBranch &&
+        matchesShop &&
+        matchesStock &&
+        matchesPrice &&
+        matchesMoq
+      );
     });
 
     // Sorting
     if (sortBy === 'price-low') {
-      list.sort((a, b) => a.price - b.price);
+      list.sort((a, b) => (Number(a.price) || 0) - (Number(b.price) || 0));
     } else if (sortBy === 'price-high') {
-      list.sort((a, b) => b.price - a.price);
+      list.sort((a, b) => (Number(b.price) || 0) - (Number(a.price) || 0));
     } else if (sortBy === 'rating') {
-      list.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+      list.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
     } else if (sortBy === 'name') {
-      list.sort((a, b) => a.name.localeCompare(b.name));
+      list.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
     }
 
-    return list;
-  }, [search, category, brand, branch, shopId, stockOnly, moqFilter, priceRange, sortBy]);
+    // Secondary defensive deduplication for UI rendering
+    const seenMap = new Set();
+    return list.filter((p) => {
+      if (!p || !p.id || seenMap.has(p.id)) return false;
+      seenMap.add(p.id);
+      return true;
+    });
+  }, [
+    products,
+    search,
+    category,
+    brand,
+    branch,
+    shopId,
+    stockOnly,
+    moqFilter,
+    isPriceFilterTouched,
+    priceRange,
+    sortBy,
+  ]);
 
   useEffect(() => {
     setVisibleCount(viewMode === 'grid6' ? 18 : 12);
@@ -382,15 +464,18 @@ const Products = () => {
           <Slider
             range
             min={0}
-            max={1600}
+            max={maxCatalogPrice}
             step={25}
-            value={priceRange}
-            onChange={setPriceRange}
+            value={effectivePriceRange}
+            onChange={(nextRange) => {
+              setIsPriceFilterTouched(true);
+              setPriceRange(nextRange);
+            }}
             tooltip={{ formatter: (v) => formatCurrency(v) }}
           />
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontWeight: 700, color: publicTheme.subtext }}>
-            <span>{formatCurrency(priceRange[0])}</span>
-            <span>{formatCurrency(priceRange[1])}</span>
+            <span>{formatCurrency(effectivePriceRange[0])}</span>
+            <span>{formatCurrency(effectivePriceRange[1])}</span>
           </div>
         </div>
 
@@ -446,8 +531,12 @@ const Products = () => {
       render: (_, record) => (
         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           <img
-            src={record.image}
+            src={normalizeImageUrl(record.image)}
             alt={record.name}
+            onError={(e) => {
+              e.currentTarget.onerror = null;
+              e.currentTarget.src = '/assets/uploads/no_image.png';
+            }}
             style={{ width: 48, height: 48, borderRadius: 10, objectFit: 'cover', flexShrink: 0, border: '1px solid #e2e8f0' }}
           />
           <div>
@@ -684,17 +773,18 @@ const Products = () => {
               <Table
                 dataSource={filteredProducts.slice(0, visibleCount)}
                 columns={procurementTableColumns}
-                rowKey="id"
+                rowKey={(record, idx) => record.id ? `${record.id}-${idx}` : idx}
                 pagination={false}
               />
             </Card>
           ) : (
             /* Grid View (Spacious or Dense) */
-            <Row gutter={screens.xs ? [10, 10] : screens.sm ? [12, 12] : [16, 16]}>
-              {filteredProducts.slice(0, visibleCount).map((product) => (
-                <Col {...productColumnProps} key={product.id}>
+            <Row gutter={screens.xs ? [10, 10] : screens.sm ? [12, 12] : viewMode === 'grid6' ? [14, 14] : [16, 16]}>
+              {filteredProducts.slice(0, visibleCount).map((product, idx) => (
+                <Col {...productColumnProps} key={`${product.id}-${idx}`}>
                   <RetailProductCard
                     product={product}
+                    dense={viewMode === 'grid6'}
                     onPreview={setPreviewProduct}
                     onOrder={handleOrder}
                     onWishlist={handleWishlist}

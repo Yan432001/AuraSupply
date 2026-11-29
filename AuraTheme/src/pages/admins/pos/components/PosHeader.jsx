@@ -34,9 +34,7 @@ import {
   DesktopOutlined,
   FireOutlined,
   CoffeeOutlined,
-  BulbOutlined,
 } from '@ant-design/icons';
-import ThemeSettings from '../../../../contexts/ThemeSettings';
 
 const PosHeader = ({
   user,
@@ -55,6 +53,7 @@ const PosHeader = ({
   selectedBillerId,
   onSelectBiller,
   isSuperAdmin = false,
+  posPerms = {},
   onOpenShortcuts,
   onOpenCalculator,
   onOpenExpense,
@@ -70,7 +69,10 @@ const PosHeader = ({
   onOpenPosSettings,
   onOpenKitchen,
   onOpenTablePlan,
+  leftWorkspaceMode = 'catalog',
+  occupiedTablesCount = 0,
   posType = 'pos',
+  posProfile = null,
   currentTable = 'Takeaway / Walk-in',
   currentTableId = null,
   onInitiateCloseRegister,
@@ -80,22 +82,52 @@ const PosHeader = ({
   adminTheme,
   customSettings,
   toggleThemeMode,
+  viewportWidth = 1280,
+  isPhone = false,
+  isTablet = false,
   t,
 }) => {
   const navigate = useNavigate();
   const handleKitchenClick = onOpenKitchen || (() => navigate('/admins/pos/kitchen'));
 
-  const isDark = Boolean(isDarkProp || adminTheme?.isDark || themeMode === 'dark');
-  const primaryColor = adminTheme?.colorPrimary || '#2F6FED';
-  const headerBg = isDark ? (adminTheme?.cardMuted || adminTheme?.cardBg || '#0f172a') : (adminTheme?.headerBg || '#ffffff');
-  const borderColor = isDark ? (adminTheme?.border || 'rgba(255, 255, 255, 0.12)') : 'rgba(226, 232, 240, 0.85)';
-  const textColor = isDark ? (adminTheme?.text || '#f8fafc') : '#0f172a';
-  const subtextColor = isDark ? (adminTheme?.subtext || '#94a3b8') : '#64748b';
+  const effectiveMode = posProfile?.effectiveMode || posType || 'pos';
+  const showSpaces = posProfile ? Boolean(posProfile.hasSpaces) : true;
+  const showRoomsOnly = posProfile ? (posProfile.hasRoom && !posProfile.hasTable) : false;
+  const showMixedSpaces = posProfile ? (posProfile.hasRoom && posProfile.hasTable) : false;
+  const showEmenu = posProfile ? (Boolean(posProfile.hasEmenu) && Boolean(posProfile.billerSlug)) : true;
+  const showKitchen = posProfile ? Boolean(posProfile.hasKitchen) : true;
+  const activeSlug = posProfile?.billerSlug || '';
+
+  const showFullClock = viewportWidth >= 1180;
+  const showEmenuBtn = showEmenu && viewportWidth >= 860;
+  const showKdsBtn = showKitchen && viewportWidth >= 760;
+  const showDesktopIcons = viewportWidth >= 960;
+  const showWarehouseBar = viewportWidth >= 640;
+  const showModeBadge = viewportWidth >= 640;
+  const showBrandText = viewportWidth >= 500;
+  const showTablesLabel = viewportWidth >= 720;
+  const showActionsLabel = viewportWidth >= 700;
+  const showCloseShiftText = viewportWidth >= 900;
+
+  const modeBadgeMeta = {
+    pos: { icon: '🏪', label: t('pos_mode_mart', 'Mart'), bg: '#f1f5f9', border: '#cbd5e1', color: '#475569' },
+    table: { icon: '🍽️', label: t('pos_mode_restaurant', 'Restaurant'), bg: '#fff7ed', border: '#fed7aa', color: '#c2410c' },
+    room: { icon: '🛏️', label: t('pos_mode_room', 'Room / KTV'), bg: '#f5f3ff', border: '#ddd6fe', color: '#6d28d9' },
+    hybrid: { icon: '🏬', label: t('pos_mode_hybrid', 'Mart + Rooms'), bg: '#ecfeff', border: '#a5f3fc', color: '#0e7490' },
+  }[effectiveMode] || { icon: '🏪', label: 'POS', bg: '#f1f5f9', border: '#cbd5e1', color: '#475569' };
+
+  // POS is strictly isolated in clean website default light theme
+  const isDark = false;
+  const primaryColor = '#2F6FED';
+  const headerBg = '#ffffff';
+  const borderColor = 'rgba(226, 232, 240, 0.85)';
+  const textColor = '#0f172a';
+  const subtextColor = '#64748b';
 
   const topBtnStyle = {
     height: 36,
-    borderRadius: Math.min(customSettings?.borderRadius ?? 8, 12),
-    background: adminTheme?.headerButtonBg || (isDark ? 'rgba(30, 41, 59, 0.85)' : '#ffffff'),
+    borderRadius: 8,
+    background: '#ffffff',
     color: textColor,
     border: `1px solid ${borderColor}`,
     display: 'inline-flex',
@@ -106,12 +138,44 @@ const PosHeader = ({
     fontWeight: 600,
     cursor: 'pointer',
     padding: '0 10px',
-    boxShadow: isDark ? '0 1px 3px rgba(0, 0, 0, 0.3)' : '0 1px 2px rgba(15, 23, 42, 0.04)',
+    boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
     transition: 'all 0.15s ease',
   };
 
   // Dropdown menu items for all AURA_v1 POS views
+  const canSwitchStore = (isSuperAdmin || billers.length > 1) && billers.length > 0;
+  const canSwitchWarehouse = (isSuperAdmin || warehouses.length > 1) && warehouses.length > 0;
+
   const moreMenuItems = [
+    ...(canSwitchStore
+      ? [
+          {
+            key: 'switch-store-menu',
+            icon: <ShopOutlined style={{ color: '#2F6FED' }} />,
+            label: `${t('switch_store', 'Switch Store')}: ${billers.find((b) => b.id === selectedBillerId)?.name || 'Select Store'}`,
+            children: billers.map((b) => ({
+              key: `pos-biller-${b.id}`,
+              label: `${b.id === selectedBillerId ? '✓ ' : ''}🏬 ${b.name || b.company}`,
+              onClick: () => onSelectBiller && onSelectBiller(b.id),
+            })),
+          },
+        ]
+      : []),
+    ...(!showWarehouseBar && canSwitchWarehouse
+      ? [
+          {
+            key: 'switch-warehouse-menu',
+            icon: <InboxOutlined style={{ color: '#EA580C' }} />,
+            label: `${t('switch_warehouse', 'Warehouse')}: ${warehouses.find((w) => w.id === selectedWarehouseId)?.name || currentWarehouse || 'Select'}`,
+            children: warehouses.map((w) => ({
+              key: `pos-wh-${w.id}`,
+              label: `${w.id === selectedWarehouseId ? '✓ ' : ''}📦 ${w.name || w.code}`,
+              onClick: () => onSelectWarehouse && onSelectWarehouse(w.id),
+            })),
+          },
+        ]
+      : []),
+    ...(canSwitchStore || (!showWarehouseBar && canSwitchWarehouse) ? [{ type: 'divider' }] : []),
     {
       key: 'register-details',
       icon: <DollarCircleOutlined style={{ color: '#10b981' }} />,
@@ -196,8 +260,20 @@ const PosHeader = ({
     {
       key: 'calculator',
       icon: <CalculatorOutlined style={{ color: '#f59e0b' }} />,
-      label: t('calculator', 'Financial Scratchpad Calculator'),
+      label: t('calculator', 'Financial Scratchpad Calculator (F10)'),
       onClick: onOpenCalculator,
+    },
+    {
+      key: 'shortcuts',
+      icon: <QuestionCircleOutlined style={{ color: '#64748b' }} />,
+      label: t('keyboard_shortcuts', 'Keyboard Shortcuts (F1)'),
+      onClick: onOpenShortcuts,
+    },
+    {
+      key: 'sound-toggle',
+      icon: <SoundOutlined style={{ color: soundEnabled ? '#16a34a' : '#94a3b8' }} />,
+      label: soundEnabled ? 'Audio Feedback: ON (Mute)' : 'Audio Feedback: OFF (Unmute)',
+      onClick: () => setSoundEnabled(!soundEnabled),
     },
     { type: 'divider' },
     {
@@ -206,13 +282,35 @@ const PosHeader = ({
       label: <span style={{ color: '#ef4444', fontWeight: 700 }}>{t('close_register', 'Close Cash Register')}</span>,
       onClick: onInitiateCloseRegister,
     },
+    ...(showEmenu && !showEmenuBtn
+      ? [
+          {
+            key: 'emenu-link',
+            icon: <ShopOutlined style={{ color: '#10b981' }} />,
+            label: t('open_store_emenu', 'Open Store Digital E-Menu'),
+            onClick: () => {
+              const url =
+                currentTable && currentTable !== 'Takeaway / Walk-in'
+                  ? `/menu/${activeSlug}?table=${encodeURIComponent(currentTable)}&tableId=${currentTableId || ''}&pos=1`
+                  : `/menu/${activeSlug}?pos=1`;
+              window.open(url, '_blank');
+            },
+          },
+        ]
+      : []),
+    {
+      key: 'exit-pos',
+      icon: <LogoutOutlined style={{ color: '#475569' }} />,
+      label: t('exit_pos', 'Exit to Admin Dashboard'),
+      onClick: onExit,
+    },
   ];
 
   return (
     <header
       style={{
-        height: 60,
-        padding: '0 16px',
+        height: isPhone ? 52 : 58,
+        padding: isPhone ? '0 8px' : '0 12px',
         background: adminTheme?.isTransparent
           ? (adminTheme?.headerBg || (isDark ? 'rgba(15, 23, 42, 0.82)' : 'rgba(255, 255, 255, 0.82)'))
           : headerBg,
@@ -223,50 +321,55 @@ const PosHeader = ({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: isPhone ? 5 : 8,
         position: 'sticky',
         top: 0,
         zIndex: 50,
+        overflow: 'hidden',
         boxShadow: isDark ? '0 2px 10px rgba(0, 0, 0, 0.4)' : '0 2px 10px rgba(15, 23, 42, 0.03)',
       }}
     >
-      {/* LEFT: Branding + Cashier Status + Warehouse Selector */}
-      <Space size={12} align="center">
+      {/* LEFT: Branding + Biller + Warehouse + Shift + Mode */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: isPhone ? 5 : 8, minWidth: 0, flexShrink: 1 }}>
         {/* Brand Logo & Name */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0 }}>
           <div
             style={{
-              width: 38,
-              height: 38,
-              borderRadius: 10,
+              width: isPhone ? 30 : 34,
+              height: isPhone ? 30 : 34,
+              borderRadius: isPhone ? 8 : 9,
               background: `linear-gradient(135deg, ${primaryColor} 0%, #5B8DEF 100%)`,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
-              boxShadow: `0 4px 12px ${primaryColor}40`,
+              boxShadow: `0 4px 10px ${primaryColor}35`,
               color: '#ffffff',
-              fontSize: 18,
+              fontSize: isPhone ? 14 : 16,
             }}
           >
             <ShopOutlined />
           </div>
-          <div>
-            <div style={{ fontSize: 16, fontWeight: 900, letterSpacing: '-0.3px', color: textColor, lineHeight: 1.1 }}>
-              AURA <span style={{ color: primaryColor }}>POS</span><span style={{ color: '#FF7A3D' }}>.</span>
+          {showBrandText && (
+            <div style={{ whiteSpace: 'nowrap' }}>
+              <div style={{ fontSize: 'clamp(13px, 1.2vw, 15px)', fontWeight: 900, letterSpacing: '-0.3px', color: textColor, lineHeight: 1.1 }}>
+                AURA <span style={{ color: primaryColor }}>POS</span><span style={{ color: '#FF7A3D' }}>.</span>
+              </div>
+              <div style={{ fontSize: 9.5, fontWeight: 700, color: subtextColor, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                Terminal
+              </div>
             </div>
-            <div style={{ fontSize: 10, fontWeight: 700, color: subtextColor, textTransform: 'uppercase', letterSpacing: '0.6px' }}>
-              Terminal Edition
-            </div>
-          </div>
+          )}
         </div>
 
-        {/* Biller Selector (Super Admin / Admin) or Store Tag */}
-        {isSuperAdmin && billers.length > 0 ? (
+        {/* Biller / Store Switcher Dropdown (Super Admin or Multi-Store User) or Store Tag */}
+        {canSwitchStore ? (
           <Select
-            size="middle"
+            size={isPhone ? 'small' : 'middle'}
             value={selectedBillerId}
             onChange={onSelectBiller}
-            style={{ minWidth: 160, maxWidth: 220 }}
+            style={{ minWidth: isPhone ? 100 : 120, maxWidth: isPhone ? 132 : 170 }}
             className="pos-header-select"
+            classNames={{ popup: { root: 'pos-light-select-dropdown' } }}
             popupMatchSelectWidth={false}
             options={billers.map((b) => ({
               label: `🏬 ${b.name || b.company}`,
@@ -278,9 +381,13 @@ const PosHeader = ({
             style={{
               borderRadius: 6,
               fontWeight: 700,
-              padding: '3px 10px',
+              padding: isPhone ? '2px 6px' : '3px 8px',
               margin: 0,
-              fontSize: 12,
+              fontSize: isPhone ? 11 : 12,
+              whiteSpace: 'nowrap',
+              maxWidth: isPhone ? 105 : 160,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
               border: '1px solid rgba(47, 111, 237, 0.25)',
               background: 'rgba(47, 111, 237, 0.08)',
               color: '#2F6FED',
@@ -290,35 +397,39 @@ const PosHeader = ({
           </Tag>
         )}
 
-        {/* Warehouse Selector (Super Admin / Admin) or Warehouse Tag */}
-        {isSuperAdmin && warehouses.length > 0 ? (
-          <Select
-            size="middle"
-            value={selectedWarehouseId}
-            onChange={onSelectWarehouse}
-            style={{ minWidth: 140, maxWidth: 190 }}
-            className="pos-header-select"
-            popupMatchSelectWidth={false}
-            options={warehouses.map((w) => ({
-              label: `📦 ${w.name || w.code}`,
-              value: w.id,
-            }))}
-          />
-        ) : (
-          <Tag
-            style={{
-              borderRadius: 6,
-              fontWeight: 700,
-              padding: '3px 10px',
-              margin: 0,
-              fontSize: 12,
-              border: '1px solid rgba(255, 122, 61, 0.25)',
-              background: 'rgba(255, 122, 61, 0.08)',
-              color: '#EA580C',
-            }}
-          >
-            📦 {warehouses.find((w) => w.id === selectedWarehouseId)?.name || currentWarehouse || 'Store Warehouse'}
-          </Tag>
+        {/* Warehouse Selector (Desktop & Tablet) */}
+        {showWarehouseBar && (
+          canSwitchWarehouse ? (
+            <Select
+              size="middle"
+              value={selectedWarehouseId}
+              onChange={onSelectWarehouse}
+              style={{ minWidth: isTablet ? 96 : 105, maxWidth: isTablet ? 128 : 145 }}
+              className="pos-header-select"
+              classNames={{ popup: { root: 'pos-light-select-dropdown' } }}
+              popupMatchSelectWidth={false}
+              options={warehouses.map((w) => ({
+                label: `📦 ${w.name || w.code}`,
+                value: w.id,
+              }))}
+            />
+          ) : (
+            <Tag
+              style={{
+                borderRadius: 6,
+                fontWeight: 700,
+                padding: '3px 8px',
+                margin: 0,
+                fontSize: 12,
+                whiteSpace: 'nowrap',
+                border: '1px solid rgba(255, 122, 61, 0.25)',
+                background: 'rgba(255, 122, 61, 0.08)',
+                color: '#EA580C',
+              }}
+            >
+              📦 {warehouses.find((w) => w.id === selectedWarehouseId)?.name || currentWarehouse || 'Store Warehouse'}
+            </Tag>
+          )
         )}
 
         {/* Register Active Badge */}
@@ -328,241 +439,330 @@ const PosHeader = ({
               color="success"
               style={{
                 borderRadius: 20,
-                padding: '3px 10px',
-                fontSize: 12,
+                padding: isPhone ? '1px 6px' : '2px 8px',
+                fontSize: isPhone ? 10.5 : 11.5,
                 fontWeight: 700,
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 5,
+                gap: 4,
                 margin: 0,
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
                 border: '1px solid #86efac',
                 background: '#f0fdf4',
                 color: '#15803d',
               }}
             >
               <Badge status="processing" color="#16a34a" />
-              <span>Shift #{currentRegister.id}</span>
+              <span>#{currentRegister.id}</span>
             </Tag>
           </Tooltip>
         )}
-      </Space>
 
-      {/* CENTER: Real-Time Live Clock & Cashier Indicator */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-          padding: '4px 14px',
-          borderRadius: 20,
-          background: isDark ? 'rgba(30, 41, 59, 0.7)' : '#f8fafc',
-          border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.12)' : '#cbd5e1'}`,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: isDark ? '#cbd5e1' : '#334155' }}>
-          <ClockCircleOutlined style={{ color: primaryColor }} />
-          <span>
-            {currentTime.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })} • {currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
-          </span>
-        </div>
-        <div style={{ width: 1, height: 16, background: isDark ? 'rgba(255, 255, 255, 0.15)' : '#cbd5e1' }} />
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <Avatar
-            size={22}
-            style={{
-              backgroundColor: primaryColor,
-              fontSize: 11,
-              fontWeight: 700,
-            }}
-          >
-            {user?.username ? user.username.charAt(0).toUpperCase() : 'C'}
-          </Avatar>
-          <span style={{ fontSize: 12, fontWeight: 700, color: textColor }}>
-            {user?.name || user?.username || 'Cashier'}
-          </span>
-        </div>
+        {/* Active POS Mode Badge */}
+        {showModeBadge && (
+          <Tooltip title={posProfile?.isMartMode ? 'Quick Retail / Mart Counter (No Tables/Rooms)' : `Active POS Profile: ${modeBadgeMeta.label}`}>
+            <Tag
+              style={{
+                borderRadius: 20,
+                padding: '2px 8px',
+                fontSize: 11,
+                fontWeight: 800,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                margin: 0,
+                whiteSpace: 'nowrap',
+                flexShrink: 0,
+                border: `1px solid ${modeBadgeMeta.border}`,
+                background: modeBadgeMeta.bg,
+                color: modeBadgeMeta.color,
+              }}
+            >
+              <span>{modeBadgeMeta.icon}</span>
+              {viewportWidth >= 860 && <span>{modeBadgeMeta.label}</span>}
+            </Tag>
+          </Tooltip>
+        )}
       </div>
 
-      {/* RIGHT: Quick Action Utilities, Fullscreen, Audio, Menu, Close Register, Exit */}
-      <Space size={8}>
-        {/* Full Theme Settings & Color Customizer Drawer */}
-        <ThemeSettings buttonStyle={topBtnStyle} />
-
-        {/* Restaurant Tables & Floor Plan Trigger (AURA_v1 Concept) */}
-        <Tooltip title={t('table_floor_plan', 'Restaurant Floor Plan & Table Selection (F3 / ផែនការតុ)')}>
-          <button
-            type="button"
-            className="pos-press"
-            onClick={onOpenTablePlan}
-            style={{
-              ...topBtnStyle,
-              background: posType === 'table' ? (isDark ? 'rgba(245, 158, 11, 0.15)' : '#fffaf5') : topBtnStyle.background,
-              borderColor: posType === 'table' ? '#f59e0b' : borderColor,
-              color: posType === 'table' ? '#f59e0b' : textColor,
-              fontWeight: 700,
-              padding: '0 12px',
-            }}
-          >
-            <CoffeeOutlined style={{ color: '#f59e0b', fontSize: 15 }} />
-            <span>
-              {currentTable && currentTable !== 'Takeaway / Walk-in'
-                ? `🍽️ ${currentTable}`
-                : posType === 'table'
-                ? t('select_table', '🍽️ Select Table')
-                : t('tables', '📍 Tables')}
+      {/* CENTER: Single-Line Live Clock & Cashier Indicator (Wide Desktop) */}
+      {showFullClock && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '4px 10px',
+            borderRadius: 20,
+            background: '#f8fafc',
+            border: '1px solid #cbd5e1',
+            whiteSpace: 'nowrap',
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700, color: '#334155' }}>
+            <ClockCircleOutlined style={{ color: primaryColor }} />
+            <span>{currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+          </div>
+          <div style={{ width: 1, height: 14, background: '#cbd5e1' }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            <Avatar
+              size={20}
+              style={{
+                backgroundColor: primaryColor,
+                fontSize: 10.5,
+                fontWeight: 700,
+              }}
+            >
+              {user?.username ? user.username.charAt(0).toUpperCase() : 'C'}
+            </Avatar>
+            <span
+              style={{
+                fontSize: 12,
+                fontWeight: 700,
+                color: textColor,
+                maxWidth: 110,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {user?.name || user?.username || 'Cashier'}
             </span>
-          </button>
-        </Tooltip>
+          </div>
+        </div>
+      )}
 
-        {/* Keyboard Shortcuts Trigger */}
-        <Tooltip title="Keyboard Shortcuts (F1)">
-          <button
-            type="button"
-            className="pos-press"
-            onClick={onOpenShortcuts}
-            style={topBtnStyle}
-            onMouseEnter={(e) => (e.currentTarget.style.borderColor = primaryColor)}
-            onMouseLeave={(e) => (e.currentTarget.style.borderColor = borderColor)}
-          >
-            <QuestionCircleOutlined />
-            <span style={{ fontSize: 11, color: subtextColor }}>F1</span>
-          </button>
-        </Tooltip>
+      {/* RIGHT: Tables, E-Menu, KDS, Actions, Close Register, Exit */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: isPhone ? 4 : 6, flexShrink: 0 }}>
+        {/* Restaurant Tables / Rooms & Floor Plan Toggle */}
+        {showSpaces && onOpenTablePlan && (
+          <Tooltip title={t('table_floor_plan', 'Floor Plan: Tables & Rooms (F3)')}>
+            <button
+              type="button"
+              className="pos-press"
+              onClick={onOpenTablePlan}
+              style={{
+                ...topBtnStyle,
+                height: isPhone ? 32 : 36,
+                background:
+                  leftWorkspaceMode === 'tables'
+                    ? '#fef3c7'
+                    : currentTable && currentTable !== 'Takeaway / Walk-in'
+                    ? '#eff6ff'
+                    : '#fffaf5',
+                borderColor:
+                  leftWorkspaceMode === 'tables'
+                    ? '#d97706'
+                    : currentTable && currentTable !== 'Takeaway / Walk-in'
+                    ? primaryColor
+                    : '#f59e0b',
+                color:
+                  leftWorkspaceMode === 'tables'
+                    ? '#92400e'
+                    : currentTable && currentTable !== 'Takeaway / Walk-in'
+                    ? primaryColor
+                    : '#b45309',
+                fontWeight: 800,
+                fontSize: isPhone ? 11.5 : 13,
+                padding: isPhone ? '0 7px' : '0 10px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <CoffeeOutlined style={{ fontSize: 14 }} />
+              {showTablesLabel && (
+                <span style={{ maxWidth: 110, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {currentTable && currentTable !== 'Takeaway / Walk-in'
+                    ? currentTable
+                    : showRoomsOnly
+                    ? 'Rooms'
+                    : 'Tables'}
+                </span>
+              )}
+              {occupiedTablesCount > 0 && (
+                <span
+                  style={{
+                    background: '#ef4444',
+                    color: '#ffffff',
+                    fontSize: 10,
+                    fontWeight: 800,
+                    padding: '0 5px',
+                    borderRadius: 10,
+                    lineHeight: '15px',
+                  }}
+                >
+                  {occupiedTablesCount}
+                </span>
+              )}
+            </button>
+          </Tooltip>
+        )}
 
-        {/* Scratchpad Calculator */}
-        <Tooltip title="Financial Calculator (F10)">
-          <button
-            type="button"
-            className="pos-press"
-            onClick={onOpenCalculator}
-            style={topBtnStyle}
-            onMouseEnter={(e) => (e.currentTarget.style.borderColor = primaryColor)}
-            onMouseLeave={(e) => (e.currentTarget.style.borderColor = borderColor)}
+        {/* Store / Table E-Menu Trigger Button */}
+        {showEmenuBtn && (
+          <Tooltip
+            title={
+              currentTable && currentTable !== 'Takeaway / Walk-in'
+                ? t('open_table_emenu', `Open Customer E-Menu for ${currentTable}`)
+                : t('open_store_emenu', 'Open Store Digital E-Menu')
+            }
           >
-            <CalculatorOutlined />
-          </button>
-        </Tooltip>
-
-        {/* Audio Feedback Toggle */}
-        <Tooltip title={soundEnabled ? 'Audio Beep Enabled' : 'Audio Beep Muted'}>
-          <button
-            type="button"
-            className="pos-press"
-            onClick={() => setSoundEnabled(!soundEnabled)}
-            style={{
-              ...topBtnStyle,
-              color: soundEnabled ? '#16a34a' : '#94a3b8',
-            }}
-            onMouseEnter={(e) => (e.currentTarget.style.borderColor = primaryColor)}
-            onMouseLeave={(e) => (e.currentTarget.style.borderColor = borderColor)}
-          >
-            <SoundOutlined />
-          </button>
-        </Tooltip>
-
-        {/* Fullscreen Toggle */}
-        <Tooltip title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}>
-          <button
-            type="button"
-            className="pos-press"
-            onClick={toggleFullscreen}
-            style={topBtnStyle}
-            onMouseEnter={(e) => (e.currentTarget.style.borderColor = primaryColor)}
-            onMouseLeave={(e) => (e.currentTarget.style.borderColor = borderColor)}
-          >
-            {isFullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
-          </button>
-        </Tooltip>
-
-        {/* Customer Pole Display / View Bill Screen */}
-        <Tooltip title="Launch Customer Display Screen (Dual Monitor)">
-          <button
-            type="button"
-            className="pos-press"
-            onClick={() => window.open('/pos/view-bill', '_blank', 'width=1280,height=800')}
-            style={topBtnStyle}
-            onMouseEnter={(e) => (e.currentTarget.style.borderColor = primaryColor)}
-            onMouseLeave={(e) => (e.currentTarget.style.borderColor = borderColor)}
-          >
-            <DesktopOutlined style={{ color: primaryColor }} />
-          </button>
-        </Tooltip>
+            <button
+              type="button"
+              className="pos-press"
+              onClick={() => {
+                const url =
+                  currentTable && currentTable !== 'Takeaway / Walk-in'
+                    ? `/menu/${activeSlug}?table=${encodeURIComponent(currentTable)}&tableId=${currentTableId || ''}&pos=1`
+                    : `/menu/${activeSlug}?pos=1`;
+                window.open(url, '_blank');
+              }}
+              style={{
+                ...topBtnStyle,
+                background: '#ecfdf5',
+                borderColor: '#10b981',
+                color: '#059669',
+                fontWeight: 700,
+                padding: '0 9px',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span>E-Menu</span>
+            </button>
+          </Tooltip>
+        )}
 
         {/* Kitchen Display System (KDS) */}
-        <Tooltip title="Kitchen Display System (KDS)">
-          <button
-            type="button"
-            className="pos-press"
-            onClick={handleKitchenClick}
-            style={topBtnStyle}
-            onMouseEnter={(e) => (e.currentTarget.style.borderColor = '#FF7A3D')}
-            onMouseLeave={(e) => (e.currentTarget.style.borderColor = borderColor)}
-          >
-            <FireOutlined style={{ color: '#FF7A3D' }} />
-          </button>
-        </Tooltip>
+        {showKdsBtn && (
+          <Tooltip title="Kitchen Display System (KDS)">
+            <button
+              type="button"
+              className="pos-press"
+              onClick={handleKitchenClick}
+              style={{ ...topBtnStyle, width: 34, padding: 0 }}
+            >
+              <FireOutlined style={{ color: '#FF7A3D' }} />
+            </button>
+          </Tooltip>
+        )}
 
-        {/* POS Settings & Hardware */}
-        <Tooltip title={t('pos_settings', 'POS Settings & Hardware Config (F9)')}>
-          <button
-            type="button"
-            className="pos-press"
-            onClick={onOpenPosSettings}
-            style={topBtnStyle}
-            onMouseEnter={(e) => (e.currentTarget.style.borderColor = primaryColor)}
-            onMouseLeave={(e) => (e.currentTarget.style.borderColor = borderColor)}
-          >
-            <SettingOutlined style={{ color: primaryColor }} />
-          </button>
-        </Tooltip>
+        {/* Fullscreen & Settings Shortcuts on Desktop */}
+        {showDesktopIcons && (
+          <>
+            <Tooltip title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}>
+              <button
+                type="button"
+                className="pos-press"
+                onClick={toggleFullscreen}
+                style={{ ...topBtnStyle, width: 34, padding: 0 }}
+              >
+                {isFullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+              </button>
+            </Tooltip>
 
-        {/* More Actions Dropdown (All AURA_v1 POS views) */}
-        <Dropdown menu={{ items: moreMenuItems }} trigger={['click']} placement="bottomRight">
+            <Tooltip title={t('pos_settings', 'POS Settings (F9)')}>
+              <button
+                type="button"
+                className="pos-press"
+                onClick={onOpenPosSettings}
+                style={{ ...topBtnStyle, width: 34, padding: 0 }}
+              >
+                <SettingOutlined style={{ color: primaryColor }} />
+              </button>
+            </Tooltip>
+          </>
+        )}
+
+        {/* More Actions Dropdown */}
+        <Dropdown
+          menu={{
+            items: moreMenuItems
+              .filter((item) => {
+                if (!item || item.type === 'divider') return true;
+                if (item.key === 'table-plan') return showSpaces;
+                if (item.key === 'kitchen-display') return showKitchen;
+                if (item.key === 'member-cards') return (!posProfile || posProfile.hasMemberCard !== false) && posPerms.canCoupons !== false;
+                if (item.key === 'coupons') return (!posProfile || posProfile.hasCoupon !== false) && posPerms.canCoupons !== false;
+                if (item.key === 'customer-stocks') return (!posProfile || posProfile.hasCustomerStock !== false) && posPerms.canCustomerStock !== false;
+                if (item.key === 'today-sale') return posPerms.canViewTodaySales !== false;
+                if (item.key === 'add-expense') return posPerms.canAddExpense !== false;
+                if (item.key === 'pos-settings') return posPerms.canPosSettings !== false;
+                if (item.key === 'printers') return posPerms.canPrinters !== false;
+                if (item.key === 'close-register') return posPerms.canCloseRegister !== false;
+                return true;
+              })
+              .filter((item, idx, arr) => {
+                if (item?.type !== 'divider') return true;
+                return idx > 0 && idx < arr.length - 1 && arr[idx - 1]?.type !== 'divider';
+              }),
+          }}
+          overlayClassName="pos-light-select-dropdown"
+          trigger={['click']}
+          placement="bottomRight"
+        >
           <Button
             type="default"
             className="pos-press"
             style={{
               ...topBtnStyle,
-              padding: '0 12px',
+              height: isPhone ? 32 : 36,
+              width: showActionsLabel ? undefined : 32,
+              padding: showActionsLabel ? '0 10px' : 0,
+              whiteSpace: 'nowrap',
             }}
           >
             <SwapOutlined />
-            <span>POS Actions</span>
+            {showActionsLabel && <span>Actions</span>}
           </Button>
         </Dropdown>
 
         {/* Close Register Shift Button */}
-        <Button
-          danger
-          type="primary"
-          icon={<LockOutlined />}
-          className="pos-press"
-          onClick={onInitiateCloseRegister}
-          style={{
-            height: 36,
-            borderRadius: 8,
-            fontWeight: 700,
-            fontSize: 13,
-            boxShadow: '0 2px 8px rgba(239, 68, 68, 0.25)',
-          }}
-        >
-          Close Register
-        </Button>
+        {posPerms.canCloseRegister !== false && (
+        <Tooltip title={showCloseShiftText ? undefined : 'Close Register Shift'}>
+          <Button
+            danger
+            type="primary"
+            icon={<LockOutlined />}
+            className="pos-press"
+            onClick={onInitiateCloseRegister}
+            style={{
+              height: isPhone ? 32 : 36,
+              width: showCloseShiftText ? undefined : isPhone ? 32 : undefined,
+              borderRadius: 8,
+              fontWeight: 700,
+              fontSize: isPhone ? 11.5 : 12.5,
+              padding: showCloseShiftText ? '0 10px' : isPhone ? 0 : '0 9px',
+              whiteSpace: 'nowrap',
+              background: '#ef4444',
+              borderColor: '#ef4444',
+              color: '#ffffff',
+              boxShadow: '0 2px 8px rgba(239, 68, 68, 0.25)',
+            }}
+          >
+            {showCloseShiftText ? 'Close Shift' : viewportWidth >= 640 ? 'Close' : null}
+          </Button>
+        </Tooltip>
+        )}
 
         {/* Exit to Admin Dashboard */}
-        <Tooltip title="Exit POS to Admin Dashboard">
-          <Button
-            type="default"
-            icon={<LogoutOutlined />}
-            className="pos-press"
-            onClick={onExit}
-            style={{
-              ...topBtnStyle,
-              padding: '0 10px',
-            }}
-          />
-        </Tooltip>
-      </Space>
+        {viewportWidth >= 420 && (
+          <Tooltip title="Exit POS to Admin Dashboard">
+            <Button
+              type="default"
+              icon={<LogoutOutlined />}
+              className="pos-press"
+              onClick={onExit}
+              style={{
+                ...topBtnStyle,
+                height: isPhone ? 32 : 36,
+                width: isPhone ? 32 : 34,
+                padding: 0,
+              }}
+            />
+          </Tooltip>
+        )}
+      </div>
     </header>
   );
 };

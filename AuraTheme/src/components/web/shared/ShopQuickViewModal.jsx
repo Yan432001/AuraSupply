@@ -26,12 +26,14 @@ import { fetchProducts } from '../../../utils/apiconfig';
 import { mapProduct } from '../../../utils/dataMappers';
 import { useWishlist } from '../../../contexts/WishlistContext';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import { useAdminModules } from '../../../contexts/AdminModulesContext';
 
 const { Paragraph, Text, Title } = Typography;
 const { useBreakpoint } = Grid;
 
 const ShopQuickViewModal = ({ shop, open, onClose, onOpenTelegram, shopProducts = [] }) => {
   const { t } = useTranslation();
+  const { canShowWebsiteEmenu, canShowWebsiteTelegram } = useAdminModules();
   const navigate = useNavigate();
   const screens = useBreakpoint();
   const [copied, setCopied] = useState(false);
@@ -39,6 +41,8 @@ const ShopQuickViewModal = ({ shop, open, onClose, onOpenTelegram, shopProducts 
   const [liveProducts, setLiveProducts] = useState([]);
   const [loadingProds, setLoadingProds] = useState(false);
   const { isWishlisted: checkIsWishlisted, toggleWishlist } = useWishlist() || {};
+  const showStoreEmenu = canShowWebsiteEmenu && Boolean(shop?.emenu_enabled);
+  const showStoreTelegram = canShowWebsiteTelegram && shop?.telegram_enabled !== false;
 
   // Fetch store products if not passed via props
   React.useEffect(() => {
@@ -765,100 +769,106 @@ const ShopQuickViewModal = ({ shop, open, onClose, onOpenTelegram, shopProducts 
                   </div>
                 </div>
 
-                {/* Telegram Bot Integration Card */}
-                <div
-                  style={{
-                    borderRadius: 18,
-                    padding: '16px 18px',
-                    background:
-                      'linear-gradient(135deg, rgba(36, 129, 204, 0.08) 0%, rgba(47, 111, 237, 0.12) 100%)',
-                    border: '1px solid rgba(36, 129, 204, 0.28)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, overflow: 'hidden' }}>
-                    <div
-                      style={{
-                        width: 42,
-                        height: 42,
-                        borderRadius: 12,
-                        background: '#2481cc',
-                        color: '#ffffff',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: 18,
-                        boxShadow: '0 4px 12px rgba(36, 129, 204, 0.35)',
-                        flexShrink: 0,
-                      }}
-                    >
-                      <SendOutlined />
-                    </div>
-                    <div style={{ overflow: 'hidden' }}>
+                {/* Telegram Mini App Integration Card (only when Website + Telegram Mini App are ON & store allows Telegram) */}
+                {(showStoreTelegram || showStoreEmenu) && (
+                  <div
+                    style={{
+                      borderRadius: 18,
+                      padding: '16px 18px',
+                      background:
+                        'linear-gradient(135deg, rgba(36, 129, 204, 0.08) 0%, rgba(47, 111, 237, 0.12) 100%)',
+                      border: '1px solid rgba(36, 129, 204, 0.28)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, overflow: 'hidden' }}>
                       <div
                         style={{
-                          fontSize: 13,
-                          fontWeight: 800,
-                          color: '#0f172a',
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
+                          width: 42,
+                          height: 42,
+                          borderRadius: 12,
+                          background: showStoreTelegram ? '#2481cc' : '#A31D1D',
+                          color: '#ffffff',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: 18,
+                          boxShadow: '0 4px 12px rgba(36, 129, 204, 0.35)',
+                          flexShrink: 0,
                         }}
                       >
-                        {t('telegram_menu', 'Telegram Menu')}
+                        <SendOutlined />
                       </div>
-                      <div style={{ fontSize: 11.5, color: '#64748b' }}>
-                        {t('instant_ordering_updates', 'Instant Ordering & Kitchen Updates')}
+                      <div style={{ overflow: 'hidden' }}>
+                        <div
+                          style={{
+                            fontSize: 13,
+                            fontWeight: 800,
+                            color: '#0f172a',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {showStoreTelegram ? t('telegram_mini_app', 'Telegram Mini App') : t('digital_emenu', 'Digital E-Menu')}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: '#64748b' }}>
+                          {t('instant_ordering_updates', 'Instant Ordering & Kitchen Updates')}
+                        </div>
                       </div>
                     </div>
+
+                    <Space size={6}>
+                      {showStoreEmenu && (
+                        <Button
+                          onClick={() => {
+                            onClose?.();
+                            const targetSlug = shop?.slug || (shop?.id === 'seller-2' ? 'aura-bakery' : (shop?.id === 'seller-1' ? 'sbc-store' : shop?.id || 'aura-bakery'));
+                            navigate(`/menu/${targetSlug}`);
+                          }}
+                          style={{
+                            background: '#A31D1D',
+                            borderColor: '#A31D1D',
+                            color: 'white',
+                            borderRadius: 10,
+                            fontWeight: 700,
+                            fontSize: 12,
+                            height: 34,
+                            padding: '0 12px',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {t('e_menu_cta', 'E-Menu 🍽️')}
+                        </Button>
+                      )}
+
+                      {showStoreTelegram && (
+                        <Button
+                          type="primary"
+                          onClick={() => {
+                            onClose?.();
+                            onOpenTelegram?.(shop);
+                          }}
+                          style={{
+                            background: '#2481cc',
+                            borderColor: '#2481cc',
+                            borderRadius: 10,
+                            fontWeight: 700,
+                            fontSize: 12,
+                            height: 34,
+                            padding: '0 14px',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {t('open_bot_cta', 'Open Bot ↗')}
+                        </Button>
+                      )}
+                    </Space>
                   </div>
-
-                  <Space size={6}>
-                    <Button
-                      onClick={() => {
-                        onClose?.();
-                        const targetSlug = shop?.slug || (shop?.id === 'seller-2' ? 'aura-bakery' : (shop?.id === 'seller-1' ? 'sbc-store' : shop?.id || 'aura-bakery'));
-                        navigate(`/shop/menu/${targetSlug}`);
-                      }}
-                      style={{
-                        background: '#A31D1D',
-                        borderColor: '#A31D1D',
-                        color: 'white',
-                        borderRadius: 10,
-                        fontWeight: 700,
-                        fontSize: 12,
-                        height: 34,
-                        padding: '0 12px',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {t('e_menu_cta', 'E-Menu 🍽️')}
-                    </Button>
-
-                    <Button
-                      type="primary"
-                      onClick={() => {
-                        onClose?.();
-                        onOpenTelegram?.(shop);
-                      }}
-                      style={{
-                        background: '#2481cc',
-                        borderColor: '#2481cc',
-                        borderRadius: 10,
-                        fontWeight: 700,
-                        fontSize: 12,
-                        height: 34,
-                        padding: '0 14px',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {t('open_bot_cta', 'Open Bot ↗')}
-                    </Button>
-                  </Space>
-                </div>
+                )}
               </div>
             </Col>
 
@@ -1227,48 +1237,52 @@ const ShopQuickViewModal = ({ shop, open, onClose, onOpenTelegram, shopProducts 
                     {t('visit_shop_page', 'Visit Shop Page')}
                   </Button>
 
-                  <Button
-                    icon={<CoffeeOutlined style={{ color: '#A31D1D' }} />}
-                    size="large"
-                    onClick={() => {
-                      onClose?.();
-                      const targetSlug = shop?.slug || (shop?.id === 'seller-2' ? 'aura-bakery' : (shop?.id === 'seller-1' ? 'sbc-store' : shop?.id || 'aura-bakery'));
-                      navigate(`/shop/menu/${targetSlug}`);
-                    }}
-                    style={{
-                      flex: 1.5,
-                      borderRadius: 14,
-                      borderColor: 'rgba(163, 29, 29, 0.35)',
-                      color: '#A31D1D',
-                      fontWeight: 800,
-                      fontSize: 13.5,
-                      height: 46,
-                      background: 'rgba(163, 29, 29, 0.08)',
-                    }}
-                  >
-                    {t('digital_e_menu', 'Digital E-Menu')}
-                  </Button>
+                  {showStoreEmenu && (
+                    <Button
+                      icon={<CoffeeOutlined style={{ color: '#A31D1D' }} />}
+                      size="large"
+                      onClick={() => {
+                        onClose?.();
+                        const targetSlug = shop?.slug || (shop?.id === 'seller-2' ? 'aura-bakery' : (shop?.id === 'seller-1' ? 'sbc-store' : shop?.id || 'aura-bakery'));
+                        navigate(`/menu/${targetSlug}`);
+                      }}
+                      style={{
+                        flex: 1.5,
+                        borderRadius: 14,
+                        borderColor: 'rgba(163, 29, 29, 0.35)',
+                        color: '#A31D1D',
+                        fontWeight: 800,
+                        fontSize: 13.5,
+                        height: 46,
+                        background: 'rgba(163, 29, 29, 0.08)',
+                      }}
+                    >
+                      {t('digital_e_menu', 'Digital E-Menu')}
+                    </Button>
+                  )}
 
-                  <Button
-                    icon={<SendOutlined style={{ color: '#2481cc' }} />}
-                    size="large"
-                    onClick={() => {
-                      onClose?.();
-                      onOpenTelegram?.(shop);
-                    }}
-                    style={{
-                      flex: 1.5,
-                      borderRadius: 14,
-                      borderColor: 'rgba(36, 129, 204, 0.4)',
-                      color: '#2481cc',
-                      fontWeight: 800,
-                      fontSize: 13.5,
-                      height: 46,
-                      background: 'rgba(36, 129, 204, 0.08)',
-                    }}
-                  >
-                    {t('telegram_e_menu', 'Telegram E-Menu')}
-                  </Button>
+                  {showStoreTelegram && (
+                    <Button
+                      icon={<SendOutlined style={{ color: '#2481cc' }} />}
+                      size="large"
+                      onClick={() => {
+                        onClose?.();
+                        onOpenTelegram?.(shop);
+                      }}
+                      style={{
+                        flex: 1.5,
+                        borderRadius: 14,
+                        borderColor: 'rgba(36, 129, 204, 0.4)',
+                        color: '#2481cc',
+                        fontWeight: 800,
+                        fontSize: 13.5,
+                        height: 46,
+                        background: 'rgba(36, 129, 204, 0.08)',
+                      }}
+                    >
+                      {t('telegram_mini_app', 'Telegram Mini App')}
+                    </Button>
+                  )}
                 </div>
               </div>
             </Col>

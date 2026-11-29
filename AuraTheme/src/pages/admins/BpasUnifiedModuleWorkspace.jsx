@@ -58,6 +58,8 @@ import { getMenuByKey, getModuleByKey } from '../../data/erpModules';
 import { formatCurrency } from '../../utils/uiTheme';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { useTranslation } from '../../contexts/LanguageContext';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Text, Title } = Typography;
 const { Option } = Select;
@@ -164,7 +166,20 @@ const MENU_TO_ENTITY_MAP = {
   'students': 'students',
   'property-list': 'properties',
   'property-sales': 'properties',
-  'property-blocks': 'properties'
+  'property-blocks': 'properties',
+
+  // Leasing & Fleet Management
+  'leasing-assets': 'leasing_assets',
+  'leases-list': 'leases',
+  'leasing-invoices': 'sales',
+  'leasing-blacklists': 'leasing_blacklists',
+  'leasing-end': 'leases',
+
+  // Store Sales & Wholesale B2B
+  'store-sales-list': 'store_sales',
+  'store-deliveries': 'store_deliveries',
+  'sales-declarations': 'sales_declarations',
+  'wholesale-tiering': 'store_sales'
 };
 
 const MODULE_DEFAULT_ENTITY_MAP = {
@@ -179,6 +194,9 @@ const MODULE_DEFAULT_ENTITY_MAP = {
   inventory: 'adjustments',
   clinic: 'patients',
   property: 'properties',
+  leasing: 'leases',
+  rental: 'leases',
+  store_sales: 'store_sales',
   reports: 'sales'
 };
 
@@ -221,6 +239,7 @@ const BpasUnifiedModuleWorkspace = () => {
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [form] = Form.useForm();
   const [submitting, setSubmitting] = useState(false);
+  const unifiedSelection = useTableBulkSelection({ dataSource: data, rowKey: 'key' });
 
   // Fetch data from API
   const fetchData = async () => {
@@ -646,10 +665,27 @@ const BpasUnifiedModuleWorkspace = () => {
         }}
         bodyStyle={{ padding: 0 }}
       >
+        <div style={{ padding: unifiedSelection.selectedCount > 0 || data.length > 0 ? '12px 16px 0' : 0 }}>
+          <ListBulkActionsBar
+            selectedCount={unifiedSelection.selectedCount}
+            totalCount={total || data.length}
+            itemLabel={entityName.replace(/_/g, ' ')}
+            onExportSelected={() => unifiedSelection.exportSelected({ columns, fileName: entityName })}
+            onBulkDelete={() =>
+              unifiedSelection.runBulkDelete(
+                (id) => axios.delete(`/api/admin/erp/entity/${entityName}/${id}`),
+                { onRefresh: fetchData, entityLabel: entityName.replace(/_/g, ' ') }
+              )
+            }
+            bulkDeleting={unifiedSelection.bulkDeleting}
+            onClear={unifiedSelection.clearSelection}
+          />
+        </div>
         <Table
           columns={columns}
           dataSource={data}
           rowKey="key"
+          rowSelection={unifiedSelection.rowSelection}
           loading={loading}
           pagination={{
             current: page,

@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTelegram } from '../hooks/useTelegram';
+import { useAdminModules } from '../contexts/AdminModulesContext';
 import AuraLogo from '../components/common/AuraLogo';
 
 const resolveStoreSlug = (raw) => {
@@ -10,10 +11,12 @@ const resolveStoreSlug = (raw) => {
 
 export default function TelegramEntry() {
   const { startParam } = useTelegram();
+  const { isTelegramEnabled } = useAdminModules();
   const navigate = useNavigate();
   const location = useLocation();
 
   useEffect(() => {
+    if (!isTelegramEnabled) return;
     // Robust param extraction: check startParam hook, then URL search & hash directly
     let param = startParam;
     if (!param && typeof window !== 'undefined') {
@@ -98,7 +101,29 @@ export default function TelegramEntry() {
     // 6. Direct slug or fallback
     const resolvedSlug = resolveStoreSlug(param);
     navigate(`/shop/${resolvedSlug}`, { replace: true });
-  }, [startParam, navigate, location.pathname, location.search]);
+  }, [startParam, isTelegramEnabled, navigate, location.pathname, location.search]);
+
+  if (!isTelegramEnabled) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] flex-1 p-6 text-center">
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-8 max-w-md w-full">
+          <div className="w-12 h-12 rounded-full bg-sky-100 text-sky-600 flex items-center justify-center text-xl mx-auto mb-3 font-bold">
+            ✈
+          </div>
+          <h2 className="text-lg font-extrabold text-slate-900 mb-1.5">Telegram Mini App Disabled</h2>
+          <p className="text-xs text-slate-500 mb-5">
+            The Telegram Mini App module is currently turned off in Module Settings. Enable the Telegram Mini App module to use /tg and Bot links.
+          </p>
+          <a
+            href="/"
+            className="inline-block px-4 py-2 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
+          >
+            Back to Website
+          </a>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col items-center justify-center min-h-[60vh] flex-1">

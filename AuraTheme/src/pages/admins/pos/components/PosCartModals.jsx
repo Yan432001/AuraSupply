@@ -28,9 +28,11 @@ import {
 const { Text, Title } = Typography;
 
 // 1. EDIT ITEM MODAL
-export const EditItemModal = ({ visible, onClose, item, onSave, themeMode }) => {
+export const EditItemModal = ({ visible, onClose, item, onSave, themeMode, posPerms = {} }) => {
   const [form] = Form.useForm();
-  const isDark = themeMode === 'dark';
+  const isDark = false;
+  const canEditPrice = posPerms.canEditPrice !== false;
+  const canProductDiscount = posPerms.canProductDiscount !== false;
   const [discountType, setDiscountType] = useState('percent'); // 'percent' or 'fixed'
   const [discountVal, setDiscountVal] = useState(0);
   const [currentUnitPrice, setCurrentUnitPrice] = useState(0);
@@ -105,7 +107,11 @@ export const EditItemModal = ({ visible, onClose, item, onSave, themeMode }) => 
       destroyOnClose
     >
       <Form form={form} layout="vertical" onFinish={handleFinish} style={{ marginTop: 12 }}>
-        <Form.Item name="unit_price" label="Unit Price ($)" rules={[{ required: true }]}>
+        <Form.Item
+          name="unit_price"
+          label={canEditPrice ? 'Unit Price ($)' : 'Unit Price ($) — Locked (No permission)'}
+          rules={[{ required: true }]}
+        >
           <InputNumber
             style={{ width: '100%' }}
             min={0}
@@ -113,7 +119,8 @@ export const EditItemModal = ({ visible, onClose, item, onSave, themeMode }) => 
             precision={2}
             prefix="$"
             size="large"
-            onChange={(val) => setCurrentUnitPrice(parseFloat(val) || 0)}
+            disabled={!canEditPrice}
+            onChange={(val) => canEditPrice && setCurrentUnitPrice(parseFloat(val) || 0)}
           />
         </Form.Item>
 
@@ -128,14 +135,15 @@ export const EditItemModal = ({ visible, onClose, item, onSave, themeMode }) => 
         </Form.Item>
 
         {/* Item Discount Concept: Percentage (%) & Fixed Price ($) */}
-        <div style={{ marginBottom: 16 }}>
+        <div style={{ marginBottom: 16, opacity: canProductDiscount ? 1 : 0.6 }}>
           <Text strong style={{ display: 'block', marginBottom: 6 }}>
-            Item Discount (Percentage % or Price $):
+            Item Discount (Percentage % or Price $){!canProductDiscount ? ' — Locked (No permission)' : ''}:
           </Text>
           <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
             <Radio.Group
               value={discountType}
-              onChange={(e) => setDiscountType(e.target.value)}
+              disabled={!canProductDiscount}
+              onChange={(e) => canProductDiscount && setDiscountType(e.target.value)}
               buttonStyle="solid"
             >
               <Radio.Button value="percent">Percentage (%)</Radio.Button>
@@ -151,25 +159,26 @@ export const EditItemModal = ({ visible, onClose, item, onSave, themeMode }) => 
             precision={isPercent ? 1 : 2}
             prefix={isPercent ? '%' : '$'}
             size="large"
+            disabled={!canProductDiscount}
             value={discountVal}
-            onChange={(val) => setDiscountVal(val)}
-            placeholder={isPercent ? "Enter discount percentage (e.g. 10%)" : "Enter discount price (e.g. $1.50)"}
+            onChange={(val) => canProductDiscount && setDiscountVal(val)}
+            placeholder={canProductDiscount ? (isPercent ? "Enter discount percentage (e.g. 10%)" : "Enter discount price (e.g. $1.50)") : "No permission: Product Discount"}
           />
 
           {/* Quick preset buttons */}
           <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
             {isPercent
               ? [5, 10, 15, 20, 25, 50].map((p) => (
-                  <Button key={p} size="small" onClick={() => setDiscountVal(p)}>
+                  <Button key={p} size="small" disabled={!canProductDiscount} onClick={() => canProductDiscount && setDiscountVal(p)}>
                     {p}%
                   </Button>
                 ))
               : [0.5, 1, 2, 5, 10].map((d) => (
-                  <Button key={d} size="small" onClick={() => setDiscountVal(d)}>
+                  <Button key={d} size="small" disabled={!canProductDiscount} onClick={() => canProductDiscount && setDiscountVal(d)}>
                     ${d}
                   </Button>
                 ))}
-            <Button size="small" danger onClick={() => setDiscountVal(0)}>
+            <Button size="small" danger disabled={!canProductDiscount} onClick={() => canProductDiscount && setDiscountVal(0)}>
               Clear
             </Button>
           </div>
@@ -309,7 +318,7 @@ export const OrderDiscountModal = ({
   khrExchangeRate = 4200,
   themeMode,
 }) => {
-  const isDark = themeMode === 'dark';
+  const isDark = false;
   const [type, setType] = useState(discountType || 'fixed');
   const [value, setValue] = useState(discountValue || 0);
 

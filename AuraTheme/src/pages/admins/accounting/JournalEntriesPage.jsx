@@ -32,16 +32,21 @@ import {
 import dayjs from 'dayjs';
 import axios from 'axios';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import { useAdminTheme } from '../../../hooks/useAdminTheme';
 import TableActionDropdown from '../../../components/common/TableActionDropdown';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
 const { Option } = Select;
 
 const JournalEntriesPage = ({ onAddNewJournal }) => {
+  const adminTheme = useAdminTheme();
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [journals, setJournals] = useState([]);
+  const journalSelection = useTableBulkSelection({ dataSource: journals, rowKey: 'id' });
   const [search, setSearch] = useState('');
   const [dateRange, setDateRange] = useState(null);
   const [selectedType, setSelectedType] = useState(null);
@@ -275,10 +280,25 @@ const JournalEntriesPage = ({ onAddNewJournal }) => {
       </Card>
 
       <Card bordered={false} style={{ borderRadius: 10 }}>
+        <ListBulkActionsBar
+          selectedCount={journalSelection.selectedCount}
+          totalCount={pagination.total || journals.length}
+          itemLabel="journal entries"
+          onExportSelected={() => journalSelection.exportSelected({ columns, fileName: 'aura_journal_entries' })}
+          onBulkDelete={() =>
+            journalSelection.runBulkDelete(
+              (id) => axios.delete(`/api/admin/accounting/journals/${id}`),
+              { onRefresh: () => fetchJournals(pagination.current), entityLabel: 'journal entry' }
+            )
+          }
+          bulkDeleting={journalSelection.bulkDeleting}
+          onClear={journalSelection.clearSelection}
+        />
         <Table
           dataSource={journals}
           columns={columns}
           rowKey="id"
+          rowSelection={journalSelection.rowSelection}
           loading={loading}
           pagination={{
             current: pagination.current,
@@ -374,7 +394,7 @@ const JournalEntriesPage = ({ onAddNewJournal }) => {
               ]}
               summary={() => (
                 <Table.Summary fixed>
-                  <Table.Summary.Row style={{ background: '#f8fafc', fontWeight: 700 }}>
+                  <Table.Summary.Row style={{ background: adminTheme.cardMuted, fontWeight: 700 }}>
                     <Table.Summary.Cell index={0} colSpan={3} align="right">
                       {t('total', 'Total')}:
                     </Table.Summary.Cell>

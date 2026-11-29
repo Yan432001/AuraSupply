@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Modal,
   Button,
@@ -20,9 +20,25 @@ const PosSettingsModal = ({
   themeMode,
   t,
 }) => {
-  const isDark = themeMode === 'dark';
+  // POS modals strictly run in clean default light theme
+  const isDark = false;
   const [form] = Form.useForm();
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (visible && posSettingsData) {
+      const pType = posSettingsData.pos_type || 'table';
+      const isHosp = pType !== 'pos';
+      form.setFieldsValue({
+        ...posSettingsData,
+        pos_type: pType,
+        pos_has_table: posSettingsData.pos_has_table !== undefined ? Boolean(Number(posSettingsData.pos_has_table)) : isHosp,
+        pos_has_room: posSettingsData.pos_has_room !== undefined ? Boolean(Number(posSettingsData.pos_has_room)) : isHosp,
+        pos_has_emenu: posSettingsData.pos_has_emenu !== undefined ? Boolean(Number(posSettingsData.pos_has_emenu)) : true,
+        pos_has_kitchen: posSettingsData.pos_has_kitchen !== undefined ? Boolean(Number(posSettingsData.pos_has_kitchen)) : isHosp,
+      });
+    }
+  }, [visible, posSettingsData, form]);
 
   const handleFinish = async (values) => {
     setSaving(true);
@@ -44,34 +60,26 @@ const PosSettingsModal = ({
       open={visible}
       onCancel={onClose}
       footer={null}
-      width={600}
+      width="min(600px, 96vw)"
       centered
       destroyOnClose
-      style={{ borderRadius: 20, overflow: 'hidden' }}
-      styles={{ body: { padding: '24px 28px' } }}
+      className="pos-modal pos-responsive-modal"
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
-        <div
-          style={{
-            width: 40,
-            height: 40,
-            borderRadius: 10,
-            background: 'rgba(47, 111, 237, 0.1)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#2F6FED',
-            fontSize: 20,
-          }}
-        >
-          <SettingOutlined />
-        </div>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
-            POS Terminal Settings
+      <div className="pos-modal-header">
+        <div className="pos-modal-header-main">
+          <div
+            className="pos-modal-header-icon"
+            style={{ background: 'rgba(47, 111, 237, 0.1)', color: '#2F6FED' }}
+          >
+            <SettingOutlined />
           </div>
-          <div style={{ fontSize: 12, color: '#94a3b8' }}>
-            Exchange rates, hardware receipt configurations, sound effects, and defaults
+          <div style={{ minWidth: 0 }}>
+            <div className="pos-modal-header-title">
+              POS Terminal Settings
+            </div>
+            <div className="pos-modal-header-sub">
+              Exchange rates, hardware receipt configurations, sound effects, and defaults
+            </div>
           </div>
         </div>
       </div>
@@ -84,15 +92,42 @@ const PosSettingsModal = ({
       >
         <Form.Item label="POS Operation Mode (ប្រភេទ POS)" name="pos_type">
           <Select
+            onChange={(val) => {
+              if (val === 'pos') {
+                form.setFieldsValue({ pos_has_table: false, pos_has_room: false, pos_has_emenu: false, pos_has_kitchen: false });
+              } else if (val === 'table') {
+                form.setFieldsValue({ pos_has_table: true, pos_has_room: false, pos_has_emenu: true, pos_has_kitchen: true });
+              } else if (val === 'room') {
+                form.setFieldsValue({ pos_has_table: false, pos_has_room: true, pos_has_emenu: true, pos_has_kitchen: true });
+              } else if (val === 'hybrid') {
+                form.setFieldsValue({ pos_has_table: true, pos_has_room: true, pos_has_emenu: true, pos_has_kitchen: true });
+              }
+            }}
             options={[
               { label: '🏪 Quick Retail & Counter POS (លក់រហ័ស)', value: 'pos' },
               { label: '🍽️ Restaurant & Dine-In Table Service (ភោជនីយដ្ឋាន / តុ)', value: 'table' },
               { label: '🏨 Hospitality & Room Service (បន្ទប់ស្នាក់នៅ)', value: 'room' },
+              { label: '🏬 Mixed Mart + Restaurant / Rooms (ហាងចម្រុះ)', value: 'hybrid' },
             ]}
           />
         </Form.Item>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        <div className="pos-modal-form-grid-4" style={{ marginBottom: 12 }}>
+          <Form.Item label="Tables" name="pos_has_table" valuePropName="checked" style={{ marginBottom: 0 }}>
+            <Switch size="small" />
+          </Form.Item>
+          <Form.Item label="Rooms / KTV" name="pos_has_room" valuePropName="checked" style={{ marginBottom: 0 }}>
+            <Switch size="small" />
+          </Form.Item>
+          <Form.Item label="e-Menu QR" name="pos_has_emenu" valuePropName="checked" style={{ marginBottom: 0 }}>
+            <Switch size="small" />
+          </Form.Item>
+          <Form.Item label="KDS Kitchen" name="pos_has_kitchen" valuePropName="checked" style={{ marginBottom: 0 }}>
+            <Switch size="small" />
+          </Form.Item>
+        </div>
+
+        <div className="pos-modal-form-grid-2">
           <Form.Item label="USD / KHR Exchange Rate" name="exchange_rate">
             <Input type="number" step="50" prefix="៛" placeholder="4200" />
           </Form.Item>
@@ -108,7 +143,7 @@ const PosSettingsModal = ({
           </Form.Item>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        <div className="pos-modal-form-grid-2">
           <Form.Item label="Default Customer" name="default_customer">
             <Input placeholder="General Customer" />
           </Form.Item>

@@ -24,7 +24,8 @@ import {
   Radio,
   message,
   Popconfirm,
-  Select
+  Select,
+  InputNumber
 } from 'antd';
 import {
   AppstoreOutlined,
@@ -51,7 +52,6 @@ import {
   SafetyCertificateOutlined,
   KeyOutlined,
   ExclamationCircleOutlined,
-  SlidersOutlined,
   LockOutlined,
   UnlockOutlined,
   ApartmentOutlined,
@@ -61,7 +61,12 @@ import {
   SaveOutlined,
   DeleteOutlined,
   UsergroupAddOutlined,
-  ExportOutlined
+  ExportOutlined,
+  CarOutlined,
+  ShopOutlined,
+  ToolOutlined,
+  CoffeeOutlined,
+  SendOutlined
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
@@ -69,7 +74,10 @@ import { erpModules } from '../../data/erpModules';
 import { WEBSITE_TEMPLATES, getWebsiteTemplate } from '../../data/websiteTemplates';
 import { useAdminModules } from '../../hooks/useAdminModules';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
+import { useAuth } from '../../contexts/AuthContext';
 import { useTranslation } from '../../contexts/LanguageContext';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Title, Text, Paragraph } = Typography;
 
@@ -90,18 +98,30 @@ const moduleIconMap = {
   settings: SettingOutlined,
   'front-end': GlobalOutlined,
   cms: GlobalOutlined,
-  crm: TeamOutlined
+  emenu: CoffeeOutlined,
+  telegram: SendOutlined,
+  crm: TeamOutlined,
+  leasing: CarOutlined,
+  rental: CarOutlined,
+  store_sales: ShopOutlined,
+  repair: ToolOutlined,
+  repairs: ToolOutlined
 };
 
 const moduleCategories = {
   inventory: 'Core Operations',
   procurement: 'Core Operations',
   asset: 'Core Operations',
+  repair: 'Operations & Servicing',
+  repairs: 'Operations & Servicing',
   sales: 'Commerce & Orders',
   pos: 'Commerce & Orders',
   crm: 'Commerce & Orders',
+  store_sales: 'Commerce & Orders',
   ecommerce: 'Commerce & Orders',
   'front-end': 'Commerce & Orders',
+  emenu: 'Commerce & Orders',
+  telegram: 'Commerce & Orders',
   accounting: 'Finance & Banking',
   money_change: 'Finance & Banking',
   loan: 'Finance & Banking',
@@ -116,7 +136,8 @@ const moduleCategories = {
   payroll: 'Human Resources',
   attendance: 'Human Resources',
   property: 'Real Estate & Property',
-  rental: 'Real Estate & Property',
+  rental: 'Logistics & Fleet',
+  leasing: 'Logistics & Fleet',
   clinic: 'Healthcare & Clinical',
   school: 'Education & Schools',
   hotel_apartment: 'Hospitality & Real Estate',
@@ -129,199 +150,11 @@ const moduleCategories = {
   settings: 'System Administration'
 };
 
-// Classic BPAS / AURA_v1 Modules (Exact match to c:\wamp64\www\school_new_version\themes\default\admin\views\settings\modules.php)
-export const CLASSIC_MODULES = [
-  // Row 1
-  { key: 'module_inventory', label: 'Inventory', canonical: 'inventory' },
-  { key: 'module_asset', label: 'Asset', canonical: 'asset' },
-  { key: 'module_purchase', label: 'Purchase', canonical: 'procurement' },
-  { key: 'module_sale', label: 'Sales', canonical: 'sales' },
-  { key: 'pos', label: 'POS', canonical: 'pos' },
-  { key: 'project', label: 'Project', canonical: 'project' },
-
-  // Row 2
-  { key: 'module_manufacturing', label: 'Manufacturing', canonical: 'manufaturing' },
-  { key: 'module_account', label: 'Accounting', canonical: 'accounting' },
-  { key: 'module_hr', label: 'Core HR', canonical: 'hr' },
-  { key: 'payroll', label: 'Payroll', canonical: 'payroll' },
-  { key: 'attendance', label: 'Attendance', canonical: 'attendance' },
-  { key: 'module_crm', label: 'CRM', canonical: 'crm' },
-
-  // Row 3
-  { key: 'module_property', label: 'Property', canonical: 'property' },
-  { key: 'module_clinic', label: 'Clinic', canonical: 'clinic' },
-  { key: 'module_tax', label: 'Tax', canonical: 'tax' },
-  { key: 'module_school', label: 'School', canonical: 'school' },
-  { key: 'module_hotel_apartment', label: 'Hotel', canonical: 'hotel_apartment' },
-  { key: 'shop', label: 'Ecommerce', canonical: 'ecommerce', altKey: 'ecommerce' },
-
-  // Row 4
-  { key: 'module_email', label: 'Email Marketing', canonical: 'email_marketing' },
-  { key: 'module_express', label: 'Express', canonical: 'express' },
-  { key: 'module_loan', label: 'Loan', canonical: 'loan' },
-  { key: 'module_pawn', label: 'Pawns', canonical: 'pawn' },
-  { key: 'module_save', label: 'Savings', canonical: 'saving' },
-  { key: 'module_installment', label: 'Installmentings', canonical: 'installment' },
-
-  // Row 5
-  { key: 'module_gym', label: 'Gyms', canonical: 'gym' },
-  { key: 'module_repair', label: 'Repair', canonical: 'repair' },
-  { key: 'module_rental', label: 'Rental', canonical: 'rental' },
-  { key: 'module_concrete', label: 'Concrete', canonical: 'concrete' },
-  { key: 'module_truckings', label: 'Truckings', canonical: 'truckings' },
-  { key: 'module_clearance', label: 'Clearance', canonical: 'clearance' },
-
-  // Row 6
-  { key: 'reward_exchange', label: 'Reward Exchange', canonical: 'reward_exchange' },
-  { key: 'module_exchange', label: 'Money Exchange', canonical: 'money_change' },
-  { key: 'module_fuel', label: 'Module fuel', canonical: 'fuel' },
-  { key: 'module_e_ticket', label: 'E ticket', canonical: 'e_ticket', altKey: 'e_ticket' },
-  { key: 'module_expense', label: 'Module expense', canonical: 'expense' },
-];
-
-// Classic BPAS / AURA_v1 Sub-Modules (Exact match to c:\wamp64\www\school_new_version\themes\default\admin\views\settings\modules.php)
-export const CLASSIC_SUBMODULES = [
-  // Row 1
-  {
-    key: 'multi_level',
-    label: 'Multi level',
-    options: [
-      { value: 1, label: 'Yes' },
-      { value: 0, label: 'No' },
-    ],
-  },
-  {
-    key: 'multi_biller',
-    label: 'Multi biller',
-    options: [
-      { value: 1, label: 'Yes' },
-      { value: 0, label: 'No' },
-    ],
-  },
-  {
-    key: 'multi_warehouse',
-    label: 'Multi Warehouse',
-    options: [
-      { value: 1, label: 'Yes' },
-      { value: 0, label: 'No' },
-    ],
-  },
-  {
-    key: 'stock_using',
-    label: 'Stock using',
-    options: [
-      { value: 0, label: 'No' },
-      { value: 1, label: 'Yes' },
-    ],
-  },
-
-  // Row 2
-  {
-    key: 'sale_consignment',
-    label: 'Sale Consignment',
-    options: [
-      { value: 1, label: 'Yes' },
-      { value: 0, label: 'No' },
-    ],
-  },
-  {
-    key: 'quotation',
-    label: 'Quotation',
-    options: [
-      { value: 0, label: 'No' },
-      { value: 1, label: 'Yes' },
-    ],
-  },
-  {
-    key: 'sale_order',
-    label: 'Sale Order',
-    options: [
-      { value: 0, label: 'No' },
-      { value: 1, label: 'Yes' },
-    ],
-  },
-  {
-    key: 'monthly_auto_invoice',
-    label: 'Monthly auto invoice',
-    options: [
-      { value: 0, label: 'No' },
-      { value: 1, label: 'Yes' },
-    ],
-  },
-
-  // Row 3
-  {
-    key: 'purchase_request',
-    label: 'Purchase Request',
-    options: [
-      { value: 0, label: 'No' },
-      { value: 1, label: 'Yes' },
-    ],
-  },
-  {
-    key: 'purchase_order',
-    label: 'Purchase Order',
-    options: [
-      { value: 0, label: 'No' },
-      { value: 1, label: 'Yes' },
-    ],
-  },
-  {
-    key: 'sale_man',
-    label: 'Sale Man or Agency',
-    options: [
-      { value: 1, label: 'Yes' },
-      { value: 0, label: 'No' },
-    ],
-  },
-  {
-    key: 'commission',
-    label: 'Commission',
-    options: [
-      { value: 1, label: 'Yes' },
-      { value: 0, label: 'No' },
-    ],
-  },
-
-  // Row 4
-  {
-    key: 'maintenance',
-    label: 'Maintenance',
-    options: [
-      { value: 1, label: 'Yes' },
-      { value: 0, label: 'No' },
-    ],
-  },
-  {
-    key: 'delivery',
-    label: 'Delivery',
-    options: [
-      { value: 1, label: 'Yes' },
-      { value: 0, label: 'No' },
-    ],
-  },
-  {
-    key: 'driver',
-    label: 'Driver',
-    options: [
-      { value: 1, label: 'Yes' },
-      { value: 0, label: 'No' },
-    ],
-  },
-  {
-    key: 'school_level',
-    label: 'school level',
-    options: [
-      { value: 'all', label: 'All' },
-      { value: '0', label: 'University' },
-      { value: '1', label: 'School K12' },
-    ],
-  },
-];
-
 const categoryOrder = [
   'Core Operations',
   'Commerce & Orders',
+  'Logistics & Fleet',
+  'Operations & Servicing',
   'Finance & Banking',
   'Projects & Operations',
   'Manufacturing & Engineering',
@@ -340,6 +173,27 @@ const AdminModulesManager = () => {
   const adminTheme = useAdminTheme();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const { adminToken, token: authToken, user, isOwner, isAdmin, logout } = useAuth();
+  const effectiveUser = user?.user ? { ...user.user, ...user } : user;
+  const effectiveRole = (effectiveUser?.group_name || effectiveUser?.role || effectiveUser?.group?.name || '').toLowerCase();
+  const effectiveGroupId = Number(effectiveUser?.group_id || effectiveUser?.group?.id || 0);
+  const effectiveLevel = Number(effectiveUser?.level || effectiveUser?.group?.level || 0);
+  const canManageModules = Boolean(
+    isOwner ||
+    isAdmin ||
+    effectiveUser?.Owner ||
+    effectiveUser?.Admin ||
+    effectiveGroupId === 1 ||
+    effectiveGroupId === 2 ||
+    effectiveLevel === 1 ||
+    effectiveLevel === 2 ||
+    effectiveRole === 'owner' ||
+    effectiveRole === 'admin'
+  );
+  const currentRoleLabel = (effectiveUser?.group_name || effectiveUser?.role || 'Staff').toUpperCase();
+  const currentUserDisplay =
+    effectiveUser?.name ||
+    (effectiveUser?.first_name ? `${effectiveUser.first_name} ${effectiveUser.last_name || ''}`.trim() : effectiveUser?.username || 'Current User');
   const {
     moduleState,
     isModuleOpen,
@@ -354,26 +208,6 @@ const AdminModulesManager = () => {
     activeModulesCount,
     totalModulesCount
   } = useAdminModules();
-
-  // Active View Mode: 'classic' (BPAS / AURA_v1 System Control) | 'advanced' (Cards & Permissions Matrix)
-  const [activeViewMode, setActiveViewMode] = useState('classic');
-
-  // Classic System Control state (34 modules + 16 sub-modules)
-  const [classicModulesState, setClassicModulesState] = useState(() => {
-    const init = {};
-    CLASSIC_MODULES.forEach((m) => {
-      init[m.key] = 1;
-    });
-    return init;
-  });
-
-  const [classicSubmodulesState, setClassicSubmodulesState] = useState(() => {
-    const init = {};
-    CLASSIC_SUBMODULES.forEach((sub) => {
-      init[sub.key] = sub.key === 'school_level' ? 'all' : (sub.options?.[0]?.value ?? 1);
-    });
-    return init;
-  });
 
   // Active Website Template State
   const [selectedWebsiteTemplate, setSelectedWebsiteTemplate] = useState(
@@ -440,9 +274,19 @@ const AdminModulesManager = () => {
   const [creatingPerm, setCreatingPerm] = useState(false);
   const [createPermForm] = Form.useForm();
 
+  // Module Settings Configuration Modal State (Leasing / Vehicles & Repairs & Maintenance)
+  const [moduleConfigModalOpen, setModuleConfigModalOpen] = useState(false);
+  const [selectedModuleForConfig, setSelectedModuleForConfig] = useState(null);
+  const [savingModuleConfig, setSavingModuleConfig] = useState(false);
+  const [moduleConfigForm] = Form.useForm();
+
   const getAuthHeader = () => {
-    const token = localStorage.getItem('token');
-    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    const activeToken =
+      adminToken ||
+      localStorage.getItem('aura_admin_token') ||
+      authToken ||
+      localStorage.getItem('token');
+    const headers = activeToken ? { Authorization: `Bearer ${activeToken}` } : {};
     if (verifiedLicenseKey || licenseKeyInput) {
       headers['x-license-key'] = verifiedLicenseKey || licenseKeyInput;
     }
@@ -463,27 +307,6 @@ const AdminModulesManager = () => {
         const settingsObj = modRes.value.data.data?.settings || {};
         setDbModules(fetched);
 
-        // Populate classic view states from aura_settings
-        const cMods = {};
-        CLASSIC_MODULES.forEach((m) => {
-          const val = settingsObj[m.key] !== undefined
-            ? settingsObj[m.key]
-            : (m.altKey && settingsObj[m.altKey] !== undefined ? settingsObj[m.altKey] : 1);
-          cMods[m.key] = Number(val) === 1 ? 1 : 0;
-        });
-        setClassicModulesState(cMods);
-
-        const cSubs = {};
-        CLASSIC_SUBMODULES.forEach((sub) => {
-          if (sub.key === 'school_level') {
-            cSubs[sub.key] = settingsObj[sub.key] !== undefined ? String(settingsObj[sub.key]) : 'all';
-          } else {
-            const val = settingsObj[sub.key] !== undefined ? settingsObj[sub.key] : (sub.options?.[0]?.value ?? 1);
-            cSubs[sub.key] = Number(val) === 1 ? 1 : 0;
-          }
-        });
-        setClassicSubmodulesState(cSubs);
-
         if (settingsObj.license_key) {
           setLicenseKeyInput(settingsObj.license_key);
         }
@@ -492,11 +315,14 @@ const AdminModulesManager = () => {
         fetched.forEach((m) => {
           const k = m.name || m.key;
           modMap[k] = Boolean(m.enabled);
+          if (m.canonicalKey) modMap[m.canonicalKey] = Boolean(m.enabled);
         });
         setLocalModuleStates(modMap);
         setInitialModuleStates(modMap);
 
-        const subMap = {};
+        const serverMap = modRes.value.data.data?.modules_map || {};
+        const serverSubs = modRes.value.data.data?.classic_submodules || {};
+        const subMap = { ...serverSubs };
         fetched.forEach((m) => {
           if (m.submodules) {
             m.submodules.forEach((s) => {
@@ -504,9 +330,46 @@ const AdminModulesManager = () => {
             });
           }
         });
+        // Ensure UI *-toggle keys mirror authoritative serverMap / classic_submodules truth
+        const subAliasPairs = [
+          ['purchase-request-toggle', 'purchase_request'],
+          ['purchase-order-toggle', 'purchase_order'],
+          ['stock-received-toggle', 'stock_received'],
+          ['stock-using-toggle', 'stock_using'],
+          ['multi-biller-toggle', 'multi_biller'],
+          ['delivery-toggle', 'delivery'],
+          ['maintenance-toggle', 'maintenance'],
+          ['quotation', 'quotation'],
+          ['sale_order', 'sale_order'],
+        ];
+        subAliasPairs.forEach(([uiKey, dbKey]) => {
+          const authoritative =
+            serverMap[uiKey] !== undefined
+              ? Boolean(serverMap[uiKey])
+              : serverSubs[dbKey] !== undefined
+              ? Boolean(serverSubs[dbKey])
+              : serverMap[dbKey] !== undefined
+              ? Boolean(serverMap[dbKey])
+              : subMap[uiKey];
+          if (authoritative !== undefined) {
+            subMap[uiKey] = authoritative;
+            subMap[dbKey] = authoritative;
+          }
+        });
         setSubmoduleStates(subMap);
         setLocalSubmoduleStates(subMap);
         setInitialSubmoduleStates(subMap);
+
+        // Immediately synchronize global AdminModulesContext (and Left Sidebar) with DB truth
+        if (typeof setAllModuleStates === 'function') {
+          const syncedFromDb = {
+            ...subMap,
+            ...modMap,
+            ...serverSubs,
+            ...serverMap,
+          };
+          setAllModuleStates(syncedFromDb);
+        }
       }
 
       if (licRes.status === 'fulfilled' && licRes.value.data?.success) {
@@ -535,93 +398,55 @@ const AdminModulesManager = () => {
     fetchModuleData();
   }, []);
 
-  // Submit Classic System Settings (Modules & Sub-Modules)
-  const handleSubmitClassicSettings = async () => {
-    if (!licenseKeyInput || !licenseKeyInput.trim()) {
-      message.error(t('enter_license_key_msg', 'Please enter your License Activation Key to authorize module updates.'));
-      return;
-    }
-
-    setSubmittingModules(true);
-    try {
-      const res = await axios.post(
-        '/api/admin/modules/bulk-update',
-        {
-          user_name: licenseUserName.trim(),
-          license_key: licenseKeyInput.trim(),
-          modules: classicModulesState,
-          submodules: classicSubmodulesState,
-          active_template: selectedWebsiteTemplate
-        },
-        {
-          headers: {
-            ...getAuthHeader(),
-            'x-license-key': licenseKeyInput.trim()
-          }
-        }
-      );
-
-      if (res.data?.success) {
-        message.success(t('setting_updated', 'Setting updated successfully!'));
-        const verifiedKey = licenseKeyInput.trim();
-        setIsLicenseVerified(true);
-        setVerifiedLicenseKey(verifiedKey);
-        sessionStorage.setItem('aura_license_verified', 'true');
-        sessionStorage.setItem('aura_license_key', verifiedKey);
-        sessionStorage.setItem('aura_license_user', licenseUserName.trim());
-
-        // Sync with AdminModulesContext so application navigation reacts immediately
-        const contextMap = {};
-        CLASSIC_MODULES.forEach((m) => {
-          const val = classicModulesState[m.key];
-          contextMap[m.key] = val === 1 || val === true;
-          if (m.canonical) contextMap[m.canonical] = val === 1 || val === true;
-          if (m.altKey) contextMap[m.altKey] = val === 1 || val === true;
-        });
-        CLASSIC_SUBMODULES.forEach((sub) => {
-          const val = classicSubmodulesState[sub.key];
-          contextMap[sub.key] = val === 1 || val === '1' || val === true;
-        });
-        if (typeof setAllModuleStates === 'function') {
-          setAllModuleStates(contextMap);
-        }
-
-        fetchModuleData();
-      } else {
-        message.error(res.data?.message || t('invalid_license_key', 'Invalid License Activation Key. Module update denied.'));
-      }
-    } catch (err) {
-      const errMsg = err.response?.data?.message || t('license_verification_failed', 'Invalid License Activation Key. Module update denied.');
-      message.error(errMsg);
-    } finally {
-      setSubmittingModules(false);
-    }
-  };
-
   // Merge local registry with dbModules (sourced from aura_modules + aura_module_settings)
   const mergedModules = useMemo(() => {
     if (dbModules && dbModules.length > 0) {
       return dbModules.map((dbMod) => {
         const modKey = dbMod.name || dbMod.key;
-        const localMod = erpModules.find((m) => m.key === modKey) || {};
-        const isCurrentOpen = localModuleStates[modKey] !== undefined
-          ? Boolean(localModuleStates[modKey])
-          : (dbMod.enabled !== undefined ? Boolean(dbMod.enabled) : isModuleOpen(modKey));
-        const isInitialOpen = initialModuleStates[modKey] !== undefined
-          ? Boolean(initialModuleStates[modKey])
-          : Boolean(dbMod.enabled);
+        const localMod = erpModules.find((m) =>
+          m.key === modKey ||
+          m.key === dbMod.canonicalKey ||
+          (modKey === 'rental' && m.key === 'leasing') ||
+          (modKey === 'leasing' && m.key === 'rental') ||
+          (modKey === 'repair' && m.key === 'repairs') ||
+          (modKey === 'repairs' && m.key === 'repair')
+        ) || {};
+        const canonicalKey = localMod.key || dbMod.canonicalKey || modKey;
+        const isCurrentOpen = localModuleStates[canonicalKey] !== undefined
+          ? Boolean(localModuleStates[canonicalKey])
+          : (localModuleStates[modKey] !== undefined
+            ? Boolean(localModuleStates[modKey])
+            : (dbMod.enabled !== undefined ? Boolean(dbMod.enabled) : isModuleOpen(canonicalKey)));
+        const isInitialOpen = initialModuleStates[canonicalKey] !== undefined
+          ? Boolean(initialModuleStates[canonicalKey])
+          : (initialModuleStates[modKey] !== undefined
+            ? Boolean(initialModuleStates[modKey])
+            : Boolean(dbMod.enabled));
+
+        const resolvedSubmodules = dbMod.submodules && dbMod.submodules.length > 0
+          ? dbMod.submodules
+          : (localMod.submodules || []);
+        const hasSubDirty = resolvedSubmodules.some((s) => {
+          const currSub = localSubmoduleStates[s.key] !== undefined
+            ? Boolean(localSubmoduleStates[s.key])
+            : (s.enabled !== false);
+          const initSub = initialSubmoduleStates[s.key] !== undefined
+            ? Boolean(initialSubmoduleStates[s.key])
+            : (s.enabled !== false);
+          return currSub !== initSub;
+        });
 
         return {
           ...localMod,
           ...dbMod,
           name: modKey,
-          key: modKey,
+          key: canonicalKey,
           label: dbMod.title || dbMod.label || localMod.label || modKey,
           title: dbMod.title || dbMod.label || localMod.label || modKey,
-          category: dbMod.category || moduleCategories[modKey] || 'Core Operations',
+          category: dbMod.category || moduleCategories[canonicalKey] || moduleCategories[modKey] || 'Core Operations',
           enabled: isCurrentOpen,
-          isDirty: isCurrentOpen !== isInitialOpen,
-          submodules: dbMod.submodules || localMod.submodules || [],
+          isDirty: isCurrentOpen !== isInitialOpen || hasSubDirty,
+          submodules: resolvedSubmodules,
           image: dbMod.image,
           favicon: dbMod.favicon,
           style: dbMod.style,
@@ -639,16 +464,25 @@ const AdminModulesManager = () => {
         ? Boolean(initialModuleStates[m.key])
         : isModuleOpen(m.key);
 
+      const hasSubDirty = (m.submodules || []).some((s) => {
+        const currSub = localSubmoduleStates[s.key] !== undefined
+          ? Boolean(localSubmoduleStates[s.key])
+          : (s.enabled !== false);
+        const initSub = initialSubmoduleStates[s.key] !== undefined
+          ? Boolean(initialSubmoduleStates[s.key])
+          : (s.enabled !== false);
+        return currSub !== initSub;
+      });
       return {
         ...m,
         name: m.key,
         category: moduleCategories[m.key] || 'Core Operations',
         enabled: isCurrentOpen,
-        isDirty: isCurrentOpen !== isInitialOpen,
+        isDirty: isCurrentOpen !== isInitialOpen || hasSubDirty,
         submodules: m.submodules || []
       };
     });
-  }, [dbModules, localModuleStates, initialModuleStates, isModuleOpen]);
+  }, [dbModules, localModuleStates, initialModuleStates, localSubmoduleStates, initialSubmoduleStates, isModuleOpen]);
 
   // Statistics
   const currentTotalCount = mergedModules.length;
@@ -690,10 +524,24 @@ const AdminModulesManager = () => {
     });
   }, [mergedModules, selectedFilter, selectedCategory, searchQuery]);
 
+  // Dynamic ordered category list: guarantees every module category renders (zero hidden modules)
+  const orderedCategories = useMemo(() => {
+    const known = new Set(categoryOrder);
+    const extra = [];
+    mergedModules.forEach((m) => {
+      const cat = m.category || moduleCategories[m.key] || 'Core Operations';
+      if (cat && !known.has(cat)) {
+        known.add(cat);
+        extra.push(cat);
+      }
+    });
+    return [...categoryOrder, ...extra];
+  }, [mergedModules]);
+
   // Group modules by category
   const groupedModules = useMemo(() => {
     const groups = {};
-    categoryOrder.forEach((cat) => {
+    orderedCategories.forEach((cat) => {
       groups[cat] = [];
     });
 
@@ -704,7 +552,7 @@ const AdminModulesManager = () => {
     });
 
     return groups;
-  }, [filteredModules]);
+  }, [filteredModules, orderedCategories]);
 
   // --------------------------------------------------------------------------
   // CLICK ON AND OFF FREELY (BEFORE SUBMISSION)
@@ -712,37 +560,101 @@ const AdminModulesManager = () => {
   // Admin toggles switches on/off in local state without blocking prompts on each click!
   // --------------------------------------------------------------------------
   const handleModuleSwitch = (moduleKey, checked) => {
+    if (!canManageModules) {
+      message.warning(
+        t('owner_admin_required_modules', `Read-Only Access (${currentRoleLabel}): Only Owner or Admin accounts can modify ERP modules.`)
+      );
+      return;
+    }
     if (moduleKey === 'settings' && !checked) {
       message.error(t('security_cannot_disable_settings', 'Security Rule: Core System Administration cannot be disabled.'));
       return;
     }
 
-    setLocalModuleStates((prev) => ({
-      ...prev,
-      [moduleKey]: checked
-    }));
+    const matchedMod = mergedModules.find(
+      (item) => item.key === moduleKey || item.name === moduleKey || item.canonicalKey === moduleKey
+    );
+
+    setLocalModuleStates((prev) => {
+      const next = { ...prev, [moduleKey]: checked };
+      if (matchedMod) {
+        if (matchedMod.key) next[matchedMod.key] = checked;
+        if (matchedMod.name) next[matchedMod.name] = checked;
+        if (matchedMod.canonicalKey) next[matchedMod.canonicalKey] = checked;
+        if (matchedMod.altKey) next[matchedMod.altKey] = checked;
+      }
+      if (moduleKey === 'leasing' || moduleKey === 'rental') {
+        next.leasing = checked;
+        next.rental = checked;
+      }
+      if (moduleKey === 'repairs' || moduleKey === 'repair') {
+        next.repairs = checked;
+        next.repair = checked;
+      }
+      return next;
+    });
   };
 
   const handleSubmoduleSwitch = (subKey, checked) => {
-    setLocalSubmoduleStates((prev) => ({
-      ...prev,
-      [subKey]: checked
-    }));
+    if (!canManageModules) {
+      message.warning(
+        t('owner_admin_required_modules', `Read-Only Access (${currentRoleLabel}): Only Owner or Admin accounts can modify ERP modules.`)
+      );
+      return;
+    }
+    const aliasGroups = [
+      ['purchase-request-toggle', 'purchase_request'],
+      ['purchase-order-toggle', 'purchase_order'],
+      ['stock-received-toggle', 'stock_received'],
+      ['stock-using-toggle', 'stock_using'],
+      ['multi-biller-toggle', 'multi_biller'],
+      ['delivery-toggle', 'delivery'],
+      ['maintenance-toggle', 'maintenance'],
+      ['quotation', 'quotation-toggle'],
+      ['sale_order', 'sale-order-toggle'],
+    ];
+    const matchedGroup = aliasGroups.find((g) => g.includes(subKey));
+    setLocalSubmoduleStates((prev) => {
+      const next = { ...prev, [subKey]: checked };
+      if (matchedGroup) {
+        matchedGroup.forEach((k) => {
+          next[k] = checked;
+        });
+      }
+      return next;
+    });
   };
 
   const handleEnableAllLocal = () => {
+    if (!canManageModules) {
+      message.warning(
+        t('owner_admin_required_modules', `Read-Only Access (${currentRoleLabel}): Only Owner or Admin accounts can modify ERP modules.`)
+      );
+      return;
+    }
     const next = {};
     mergedModules.forEach((m) => {
       next[m.key] = true;
+      if (m.name) next[m.name] = true;
+      if (m.canonicalKey) next[m.canonicalKey] = true;
     });
     setLocalModuleStates(next);
     message.info(t('all_modules_selected_on', 'All modules toggled ON. Enter License Key and submit to commit.'));
   };
 
   const handleDisableNonCoreLocal = () => {
+    if (!canManageModules) {
+      message.warning(
+        t('owner_admin_required_modules', `Read-Only Access (${currentRoleLabel}): Only Owner or Admin accounts can modify ERP modules.`)
+      );
+      return;
+    }
     const next = {};
     mergedModules.forEach((m) => {
-      next[m.key] = m.key === 'settings';
+      const isSettings = m.key === 'settings';
+      next[m.key] = isSettings;
+      if (m.name) next[m.name] = isSettings;
+      if (m.canonicalKey) next[m.canonicalKey] = isSettings;
     });
     setLocalModuleStates(next);
     message.info(t('non_core_marked_off', 'Non-core modules toggled OFF. Enter License Key and submit to commit.'));
@@ -761,6 +673,15 @@ const AdminModulesManager = () => {
   // If true, commits changes across aura_modules, aura_settings, and aura_module_settings.
   // --------------------------------------------------------------------------
   const handleSubmitAllModuleSettings = async () => {
+    if (!canManageModules) {
+      message.error(
+        t(
+          'owner_admin_required_save',
+          `Access Denied (${currentRoleLabel}): Only Owner or Admin accounts can save ERP module settings.`
+        )
+      );
+      return;
+    }
     if (!licenseKeyInput || !licenseKeyInput.trim()) {
       message.error(t('enter_license_key_msg', 'Please enter your License Activation Key to authorize module updates.'));
       return;
@@ -794,11 +715,42 @@ const AdminModulesManager = () => {
         setVerifiedLicenseKey(verifiedKey);
         sessionStorage.setItem('aura_license_verified', 'true');
         sessionStorage.setItem('aura_license_key', verifiedKey);
+        if (licenseUserName && licenseUserName.trim()) {
+          sessionStorage.setItem('aura_license_user', licenseUserName.trim());
+        }
 
         setInitialModuleStates({ ...localModuleStates });
         setInitialSubmoduleStates({ ...localSubmoduleStates });
+        setSubmoduleStates({ ...localSubmoduleStates });
         if (typeof setAllModuleStates === 'function') {
-          setAllModuleStates(localModuleStates);
+          const synced = { ...localSubmoduleStates, ...localModuleStates };
+          if ('emenu' in synced || 'module_emenu' in synced) {
+            const em = Boolean(synced.emenu ?? synced.module_emenu);
+            synced.emenu = em;
+            synced.e_menu = em;
+            synced.module_emenu = em;
+          }
+          if (
+            'telegram' in synced ||
+            'enable_telegram' in synced ||
+            'telegram_mini_app' in synced ||
+            'tma' in synced ||
+            'module_telegram' in synced
+          ) {
+            const tg = Boolean(
+              synced.telegram ??
+                synced.enable_telegram ??
+                synced.telegram_mini_app ??
+                synced.tma ??
+                synced.module_telegram
+            );
+            synced.telegram = tg;
+            synced.enable_telegram = tg;
+            synced.telegram_mini_app = tg;
+            synced.tma = tg;
+            synced.module_telegram = tg;
+          }
+          setAllModuleStates(synced);
         }
         if (typeof setWebsiteTemplate === 'function') {
           setWebsiteTemplate(selectedWebsiteTemplate);
@@ -808,8 +760,13 @@ const AdminModulesManager = () => {
         message.error(res.data?.message || t('invalid_license_key', 'Invalid License Activation Key. Module update denied.'));
       }
     } catch (err) {
-      const errMsg = err.response?.data?.message || t('license_verification_failed', 'Invalid License Activation Key. Module update denied.');
-      message.error(errMsg);
+      const serverMsg = err.response?.data?.message;
+      const status = err.response?.status;
+      if (status === 403 && serverMsg && serverMsg.toLowerCase().includes('requires one of roles')) {
+        message.error(serverMsg);
+      } else {
+        message.error(serverMsg || t('license_verification_failed', 'Invalid License Activation Key. Module update denied.'));
+      }
     } finally {
       setSubmittingModules(false);
     }
@@ -817,6 +774,12 @@ const AdminModulesManager = () => {
 
   // Standalone License update submission (from top banner modal)
   const handleLicenseSubmit = async () => {
+    if (!canManageModules) {
+      message.error(
+        t('owner_admin_required_license', `Access Denied (${currentRoleLabel}): Only Owner or Admin accounts can update the license.`)
+      );
+      return;
+    }
     try {
       const values = await licenseForm.validateFields();
       const res = await axios.post('/api/admin/modules/license', values, {
@@ -834,6 +797,11 @@ const AdminModulesManager = () => {
         fetchModuleData();
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       message.error(err.response?.data?.message || t('failed_to_update_license', 'Failed to update license key'));
     }
   };
@@ -879,6 +847,10 @@ const AdminModulesManager = () => {
 
   // Save full permissions matrix for this module
   const handleSaveModulePermissions = async () => {
+    if (!canManageModules) {
+      message.error(t('owner_admin_required_perms', `Access Denied (${currentRoleLabel}): Only Owner or Admin accounts can edit permissions.`));
+      return;
+    }
     if (!selectedModuleForPerms) return;
     setSavingPerms(true);
     try {
@@ -899,6 +871,10 @@ const AdminModulesManager = () => {
 
   // Create new permission in this module
   const handleCreatePermissionSubmit = async () => {
+    if (!canManageModules) {
+      message.error(t('owner_admin_required_perms', `Access Denied (${currentRoleLabel}): Only Owner or Admin accounts can create permissions.`));
+      return;
+    }
     if (!selectedModuleForPerms) return;
     try {
       const values = await createPermForm.validateFields();
@@ -918,6 +894,11 @@ const AdminModulesManager = () => {
         openModulePermissions(selectedModuleForPerms);
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       message.error(err.response?.data?.message || t('failed_create_permission', 'Failed to create permission in module'));
     } finally {
       setCreatingPerm(false);
@@ -926,6 +907,10 @@ const AdminModulesManager = () => {
 
   // Delete permission key
   const handleDeletePermission = async (permKey) => {
+    if (!canManageModules) {
+      message.error(t('owner_admin_required_perms', `Access Denied (${currentRoleLabel}): Only Owner or Admin accounts can delete permissions.`));
+      return;
+    }
     if (!selectedModuleForPerms) return;
     try {
       const res = await axios.delete(
@@ -938,6 +923,69 @@ const AdminModulesManager = () => {
       }
     } catch (err) {
       message.error(err.response?.data?.message || t('failed_delete_permission', 'Failed to delete permission'));
+    }
+  };
+
+  // --------------------------------------------------------------------------
+  // MODULE SETTINGS CONFIGURATION MODAL (Leasing / Vehicles & Repairs & Maintenance)
+  // --------------------------------------------------------------------------
+  const openModuleConfigModal = (mod) => {
+    setSelectedModuleForConfig(mod);
+    const cfg = mod?.config || {};
+    if (mod?.key === 'leasing') {
+      moduleConfigForm.setFieldsValue({
+        contract_prefix: cfg.contract_prefix ?? 'LS-',
+        default_term_months: Number(cfg.default_term_months ?? 12),
+        default_interest_rate: Number(cfg.default_interest_rate ?? 10),
+        grace_period_days: Number(cfg.grace_period_days ?? 7),
+        blacklist_overdue_days: Number(cfg.blacklist_overdue_days ?? 60),
+        auto_generate_schedule: cfg.auto_generate_schedule !== false,
+        require_deposit: Boolean(cfg.require_deposit),
+      });
+    } else if (mod?.key === 'repairs') {
+      moduleConfigForm.setFieldsValue({
+        ticket_prefix: cfg.ticket_prefix ?? 'REP-',
+        maintenance_prefix: cfg.maintenance_prefix ?? 'MNT-',
+        default_warranty_days: Number(cfg.default_warranty_days ?? 90),
+        maintenance_reminder_days: Number(cfg.maintenance_reminder_days ?? 7),
+        default_labor_rate: Number(cfg.default_labor_rate ?? 25),
+        require_intake_checklist: cfg.require_intake_checklist !== false,
+        auto_notify_ready: cfg.auto_notify_ready !== false,
+      });
+    }
+    setModuleConfigModalOpen(true);
+  };
+
+  const handleSaveModuleConfig = async () => {
+    if (!canManageModules) {
+      message.error(
+        t('owner_admin_required_modules', `Access Denied (${currentRoleLabel}): Only Owner or Admin accounts can save module settings.`)
+      );
+      return;
+    }
+    if (!selectedModuleForConfig) return;
+    try {
+      const values = await moduleConfigForm.validateFields();
+      setSavingModuleConfig(true);
+      const res = await axios.put(
+        `/api/admin/modules/${selectedModuleForConfig.key}/config`,
+        { config: values },
+        { headers: getAuthHeader() }
+      );
+      if (res.data?.success) {
+        message.success(
+          t('module_config_saved', `Module settings for '${selectedModuleForConfig.label}' saved successfully!`)
+        );
+        setModuleConfigModalOpen(false);
+        fetchModuleData();
+      } else {
+        message.error(res.data?.message || t('failed_save_module_config', 'Failed to save module settings'));
+      }
+    } catch (err) {
+      if (err?.errorFields?.length > 0) return;
+      message.error(err.response?.data?.message || t('failed_save_module_config', 'Failed to save module settings'));
+    } finally {
+      setSavingModuleConfig(false);
     }
   };
 
@@ -957,6 +1005,23 @@ const AdminModulesManager = () => {
     });
   }, [modulePermsData.keys, permAreaFilter, permSearchQuery]);
 
+  const permissionSelection = useTableBulkSelection({
+    dataSource: filteredPermissionKeys,
+    rowKey: 'permission_key',
+  });
+
+  const deletePermissionByKey = async (permKey) => {
+    if (!selectedModuleForPerms) throw new Error('No module selected');
+    const res = await axios.delete(
+      `/api/admin/modules/${selectedModuleForPerms.key}/permissions/${encodeURIComponent(permKey)}`,
+      { headers: getAuthHeader() }
+    );
+    if (!res.data?.success) {
+      throw new Error(res.data?.message || `Failed to delete permission '${permKey}'`);
+    }
+    return res.data;
+  };
+
   const cardStyle = {
     borderRadius: 16,
     border: `1px solid ${adminTheme.border}`,
@@ -967,175 +1032,33 @@ const AdminModulesManager = () => {
 
   return (
     <Space direction="vertical" size={24} style={{ width: '100%' }}>
-      {/* Embedded Classic CSS matching AURA_v1 modules.php */}
-      <style
-        dangerouslySetInnerHTML={{
-          __html: `
-            .scheduler-border {
-              border: 1px solid #dcdfe6 !important;
-              padding: 0 1.25rem 1.25rem 1.25rem !important;
-              margin: 0 0 1.5rem 0 !important;
-              border-radius: 6px;
-            }
-            .scheduler-border legend {
-              font-size: 0.95rem !important;
-              font-weight: 600 !important;
-              text-align: left !important;
-              width: auto !important;
-              padding: 0 8px !important;
-              border-bottom: none !important;
-              margin-bottom: 12px !important;
-              background: transparent !important;
-            }
-            .classic-switch {
-              position: relative;
-              display: inline-block;
-              width: 52px;
-              height: 28px;
-              margin-top: 4px;
-            }
-            .classic-switch input {
-              opacity: 0;
-              width: 0;
-              height: 0;
-            }
-            .classic-slider {
-              position: absolute;
-              cursor: pointer;
-              top: 0; left: 0; right: 0; bottom: 0;
-              background-color: #cbd5e1;
-              transition: .3s;
-              border-radius: 28px;
-            }
-            .classic-slider:before {
-              position: absolute;
-              content: "";
-              height: 22px; width: 22px;
-              left: 3px; bottom: 3px;
-              background-color: white;
-              transition: .3s;
-              border-radius: 50%;
-              box-shadow: 0 1px 3px rgba(0,0,0,0.25);
-            }
-            .classic-switch input:checked + .classic-slider {
-              background-color: #2196F3;
-            }
-            .classic-switch input:checked + .classic-slider:before {
-              transform: translateX(24px);
-            }
-            .classic-select {
-              width: 100%;
-              height: 38px;
-              padding: 6px 12px;
-              font-size: 13px;
-              line-height: 1.42857143;
-              color: #334155;
-              border: 1px solid #cbd5e1;
-              border-radius: 4px;
-              box-shadow: inset 0 1px 1px rgba(0,0,0,.075);
-              transition: border-color ease-in-out .15s,box-shadow ease-in-out .15s;
-            }
-            .classic-select:focus {
-              border-color: #66afe9;
-              outline: 0;
-              box-shadow: inset 0 1px 1px rgba(0,0,0,.075), 0 0 8px rgba(102,175,233,.6);
-            }
-            .classic-input {
-              width: 100%;
-              height: 38px;
-              padding: 6px 12px;
-              font-size: 13px;
-              color: #334155;
-              border: 1px solid #cbd5e1;
-              border-radius: 4px;
-              box-shadow: inset 0 1px 1px rgba(0,0,0,.075);
-              transition: border-color ease-in-out .15s,box-shadow ease-in-out .15s;
-            }
-            .classic-input:focus {
-              border-color: #66afe9;
-              outline: 0;
-              box-shadow: inset 0 1px 1px rgba(0,0,0,.075), 0 0 8px rgba(102,175,233,.6);
-            }
-            @media (max-width: 991px) {
-              .modules-classic-grid {
-                grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-              }
-              .submodules-classic-grid {
-                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-              }
-            }
-            @media (max-width: 640px) {
-              .modules-classic-grid {
-                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-              }
-              .submodules-classic-grid {
-                grid-template-columns: repeat(1, minmax(0, 1fr)) !important;
-              }
-              .license-classic-grid {
-                grid-template-columns: repeat(1, minmax(0, 1fr)) !important;
-              }
-            }
-          `,
-        }}
-      />
-
-      {/* Global Top Header & Mode Switcher */}
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          paddingBottom: 14,
-          borderBottom: `1px solid ${adminTheme.isDark ? '#334155' : '#e2e8f0'}`,
-          marginBottom: 12,
-        }}
-      >
+      {/* 1. Header & Quick Actions */}
+      <Flex orientation="horizontal" justify="space-between" align="flex-start" wrap="wrap" gap={16}>
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 20, color: '#2563eb' }}>
+          <Flex align="center" gap={10}>
+            <span style={{ fontSize: 22, color: adminTheme.primary }}>
               <SettingOutlined />
             </span>
-            <h2
-              style={{
-                fontSize: 20,
-                fontWeight: 700,
-                color: '#2563eb',
-                margin: 0,
-              }}
-            >
-              {t('modules', 'Modules')}
-            </h2>
-          </div>
-          <p
-            style={{
-              fontSize: 13,
-              color: adminTheme.isDark ? '#94a3b8' : '#64748b',
-              margin: '4px 0 0 0',
-            }}
-          >
-            {t(
-              'update_info',
-              'Please update the information below. The field labels marked with * are required input fields.'
-            )}
-          </p>
+            <Title level={3} style={{ margin: 0, color: adminTheme.text, fontWeight: 700 }}>
+              {t('erp_modules_switchboard', 'ERP Modules & Feature Switchboard')}
+            </Title>
+            <Tag style={{ borderRadius: 8, fontWeight: 700, padding: '2px 10px', color: adminTheme.primary, background: `${adminTheme.primary}18`, borderColor: `${adminTheme.primary}33` }}>
+              {t('single_users_db_sync', 'Single Users Database • Real-time Sync')}
+            </Tag>
+          </Flex>
+          <Text style={{ color: adminTheme.subtext, fontSize: 13, marginTop: 4, display: 'block' }}>
+            {t('erp_modules_subtitle', 'Configure active ERP modules, assign sub-module capabilities, manage per-module permissions, and enforce enterprise license authentication. Changes synchronize instantly to navigation, APIs, and database tables.')}
+          </Text>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Radio.Group
-            value={activeViewMode}
-            onChange={(e) => setActiveViewMode(e.target.value)}
-            buttonStyle="solid"
-            size="middle"
+        <Space size={10} wrap>
+          <Button
+            icon={<DashboardOutlined />}
+            onClick={() => navigate('/admins/dashboard')}
+            style={{ borderRadius: 10, fontWeight: 600 }}
           >
-            <Radio.Button value="classic">
-              <AppstoreOutlined /> {t('system_control', 'System Control (Classic)')}
-            </Radio.Button>
-            <Radio.Button value="advanced">
-              <SlidersOutlined /> {t('cards_and_permissions', 'Cards & Permissions')}
-            </Radio.Button>
-          </Radio.Group>
+            {t('dashboard', 'Dashboard')}
+          </Button>
           <Button
             icon={<ReloadOutlined />}
             onClick={() => {
@@ -1143,321 +1066,70 @@ const AdminModulesManager = () => {
               fetchModuleData();
             }}
             loading={loading}
+            style={{ borderRadius: 10, fontWeight: 600 }}
           >
             {t('refresh', 'Refresh')}
           </Button>
-        </div>
-      </div>
-
-      {/* ---------------------------------------------------------------------- */}
-      {/* CLASSIC BPAS SYSTEM CONTROL (MODULES & SUB-MODULES)                     */}
-      {/* Exact match to media_1793440784750_25fd2fb6.png and AURA_v1 modules.php */}
-      {/* ---------------------------------------------------------------------- */}
-      {activeViewMode === 'classic' && (
-        <div
-          style={{
-            background: adminTheme.isDark ? '#1e293b' : '#ffffff',
-            borderRadius: 8,
-            padding: '24px 28px',
-            border: `1px solid ${adminTheme.isDark ? '#334155' : '#e2e8f0'}`,
-            boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-          }}
-        >
-          {/* Section 1: Modules (6 columns) */}
-          <fieldset
-            className="scheduler-border"
-            style={{
-              borderColor: adminTheme.isDark ? '#334155' : '#e2e8f0',
-              background: adminTheme.isDark ? '#1e293b' : '#ffffff',
-            }}
+          <Button
+            type="primary"
+            icon={<CheckOutlined />}
+            disabled={!canManageModules}
+            onClick={handleEnableAllLocal}
+            style={{ borderRadius: 10, fontWeight: 600, background: '#16a34a', borderColor: '#16a34a' }}
           >
-            <legend
-              className="scheduler-border"
-              style={{
-                color: adminTheme.isDark ? '#f1f5f9' : '#1e293b',
-              }}
-            >
-              {t('modules', 'Modules')}
-            </legend>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
-                gap: '24px 16px',
-                padding: '8px 0 16px 0',
-              }}
-              className="modules-classic-grid"
-            >
-              {CLASSIC_MODULES.map((m) => {
-                const isChecked = classicModulesState[m.key] === 1;
-                return (
-                  <div
-                    key={m.key}
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'flex-start',
-                    }}
-                  >
-                    <label
-                      style={{
-                        fontSize: 13,
-                        fontWeight: 600,
-                        color: adminTheme.isDark ? '#e2e8f0' : '#334155',
-                        marginBottom: 6,
-                        userSelect: 'none',
-                      }}
-                    >
-                      {t(m.canonical || m.key, m.label)}
-                    </label>
-                    <div className="controls">
-                      <label className="classic-switch">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setClassicModulesState((prev) => ({
-                              ...prev,
-                              [m.key]: checked ? 1 : 0,
-                            }));
-                          }}
-                        />
-                        <span className="classic-slider"></span>
-                      </label>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </fieldset>
-
-          {/* Section 2: sub_modules (4 columns) */}
-          <fieldset
-            className="scheduler-border"
-            style={{
-              borderColor: adminTheme.isDark ? '#334155' : '#e2e8f0',
-              background: adminTheme.isDark ? '#1e293b' : '#ffffff',
-              marginTop: 20,
-            }}
+            {t('enable_all_modules', 'Enable All Modules')}
+          </Button>
+          <Button
+            danger
+            icon={<CloseCircleOutlined />}
+            disabled={!canManageModules}
+            onClick={handleDisableNonCoreLocal}
+            style={{ borderRadius: 10, fontWeight: 600 }}
           >
-            <legend
-              className="scheduler-border"
-              style={{
-                color: adminTheme.isDark ? '#f1f5f9' : '#1e293b',
-              }}
-            >
-              {t('sub_modules', 'sub_modules')}
-            </legend>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                gap: '20px 24px',
-                padding: '8px 0 16px 0',
-              }}
-              className="submodules-classic-grid"
-            >
-              {CLASSIC_SUBMODULES.map((sub) => {
-                const currentVal =
-                  classicSubmodulesState[sub.key] !== undefined
-                    ? classicSubmodulesState[sub.key]
-                    : (sub.key === 'school_level' ? 'all' : 1);
-                return (
-                  <div key={sub.key}>
-                    <label
-                      style={{
-                        display: 'block',
-                        fontSize: 13,
-                        fontWeight: 600,
-                        color: adminTheme.isDark ? '#e2e8f0' : '#334155',
-                        marginBottom: 6,
-                      }}
-                    >
-                      {t(sub.key, sub.label)}
-                    </label>
-                    <select
-                      className="classic-select"
-                      style={{
-                        backgroundColor: adminTheme.isDark ? '#0f172a' : '#ffffff',
-                        borderColor: adminTheme.isDark ? '#334155' : '#cbd5e1',
-                        color: adminTheme.isDark ? '#f8fafc' : '#334155',
-                      }}
-                      value={currentVal}
-                      onChange={(e) => {
-                        const val =
-                          sub.key === 'school_level'
-                            ? e.target.value
-                            : Number(e.target.value);
-                        setClassicSubmodulesState((prev) => ({
-                          ...prev,
-                          [sub.key]: val,
-                        }));
-                      }}
-                    >
-                      {sub.options.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {t(String(opt.label).toLowerCase(), opt.label)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                );
-              })}
-            </div>
-          </fieldset>
+            {t('disable_non_core', 'Disable Non-Core')}
+          </Button>
+        </Space>
+      </Flex>
 
-          {/* Section 3: License Key (2 columns) */}
-          <fieldset
-            className="scheduler-border"
-            style={{
-              borderColor: adminTheme.isDark ? '#334155' : '#e2e8f0',
-              background: adminTheme.isDark ? '#1e293b' : '#ffffff',
-              marginTop: 20,
-            }}
-          >
-            <legend
-              className="scheduler-border"
-              style={{
-                color: adminTheme.isDark ? '#f1f5f9' : '#1e293b',
-              }}
-            >
-              {t('license_key', 'License Key')}
-            </legend>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                gap: '20px 24px',
-                padding: '8px 0 16px 0',
-              }}
-              className="license-classic-grid"
-            >
-              <div>
-                <label
-                  style={{
-                    display: 'block',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    color: adminTheme.isDark ? '#e2e8f0' : '#334155',
-                    marginBottom: 6,
-                  }}
-                >
-                  {t('user_name', 'User Name')} *
-                </label>
-                <input
-                  type="text"
-                  className="classic-input"
-                  style={{
-                    backgroundColor: adminTheme.isDark ? '#0f172a' : '#ffffff',
-                    borderColor: adminTheme.isDark ? '#334155' : '#cbd5e1',
-                    color: adminTheme.isDark ? '#f8fafc' : '#334155',
-                  }}
-                  value={licenseUserName}
-                  placeholder="e.g. sbcsolution or aura_erp"
-                  onChange={(e) => setLicenseUserName(e.target.value)}
-                  required
-                />
-              </div>
-              <div>
-                <label
-                  style={{
-                    display: 'block',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    color: adminTheme.isDark ? '#e2e8f0' : '#334155',
-                    marginBottom: 6,
-                  }}
-                >
-                  {t('license_key', 'License Key')} *
-                </label>
-                <input
-                  type="password"
-                  className="classic-input"
-                  style={{
-                    backgroundColor: adminTheme.isDark ? '#0f172a' : '#ffffff',
-                    borderColor: adminTheme.isDark ? '#334155' : '#cbd5e1',
-                    color: adminTheme.isDark ? '#f8fafc' : '#334155',
-                  }}
-                  value={licenseKeyInput}
-                  placeholder="e.g. Sbc@key4578"
-                  onChange={(e) => setLicenseKeyInput(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-          </fieldset>
-
-          {/* Action Button: Update Settings */}
-          <div style={{ marginTop: 24 }}>
-            <Button
-              type="primary"
-              size="large"
-              loading={submittingModules}
-              onClick={handleSubmitClassicSettings}
-              style={{
-                backgroundColor: '#337ab7',
-                borderColor: '#2e6da4',
-                borderRadius: 4,
-                fontWeight: 600,
-                fontSize: 14,
-                minWidth: 160,
-                height: 42,
-              }}
-            >
-              {t('update_settings', 'Update Settings')}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* ---------------------------------------------------------------------- */}
-      {/* ADVANCED VIEW: MODULE CARDS & PERMISSIONS MATRIX                       */}
-      {/* ---------------------------------------------------------------------- */}
-      {activeViewMode === 'advanced' && (
-        <>
-          {/* 1. Header & Quick Actions */}
-          <Flex orientation="horizontal" justify="space-between" align="flex-start" wrap="wrap" gap={16}>
-            <div>
-              <Flex align="center" gap={10}>
-                <Title level={3} style={{ margin: 0, color: adminTheme.text, fontWeight: 700 }}>
-                  {t('erp_modules_switchboard', 'ERP Modules & Feature Switchboard')}
-                </Title>
-                <Tag style={{ borderRadius: 8, fontWeight: 700, padding: '2px 10px', color: adminTheme.primary, background: `${adminTheme.primary}18`, borderColor: `${adminTheme.primary}33` }}>
-                  {t('single_users_db_sync', 'Single Users Database • Real-time Sync')}
-                </Tag>
-              </Flex>
-              <Text style={{ color: adminTheme.subtext, fontSize: 13, marginTop: 4, display: 'block' }}>
-                {t('erp_modules_subtitle', 'Configure active ERP modules, assign sub-module capabilities, manage per-module permissions, and enforce enterprise license authentication. Changes synchronize instantly to navigation, APIs, and database tables.')}
+      {!canManageModules && (
+        <Alert
+          type="warning"
+          showIcon
+          icon={<LockOutlined />}
+          style={{ borderRadius: 14, border: '1px solid #f59e0b' }}
+          message={
+            <Text strong style={{ fontSize: 14 }}>
+              {t('read_only_rbac_title', `Read-Only Access (${currentUserDisplay} • Role: ${currentRoleLabel})`)}
+            </Text>
+          }
+          description={
+            <div style={{ marginTop: 4 }}>
+              <Text style={{ fontSize: 13 }}>
+                {t(
+                  'read_only_rbac_desc',
+                  'Only Owner or Administrator accounts can enable/disable ERP modules, modify permissions, or update the enterprise license. Your current account cannot commit changes to /api/admin/modules/bulk-update.'
+                )}
               </Text>
+              <div style={{ marginTop: 10, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button size="small" onClick={() => navigate('/admins/dashboard')} style={{ borderRadius: 8 }}>
+                  {t('back_to_dashboard', 'Back to Dashboard')}
+                </Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  onClick={() => {
+                    if (typeof logout === 'function') logout();
+                    else navigate('/admins/login');
+                  }}
+                  style={{ borderRadius: 8 }}
+                >
+                  {t('switch_to_owner_admin', 'Switch to Owner / Admin Account')}
+                </Button>
+              </div>
             </div>
-
-            <Space size={10} wrap>
-              <Button
-                icon={<DashboardOutlined />}
-                onClick={() => navigate('/admins/dashboard')}
-                style={{ borderRadius: 10, fontWeight: 600 }}
-              >
-                {t('dashboard', 'Dashboard')}
-              </Button>
-              <Button
-                type="primary"
-                icon={<CheckOutlined />}
-                onClick={handleEnableAllLocal}
-                style={{ borderRadius: 10, fontWeight: 600, background: '#16a34a', borderColor: '#16a34a' }}
-              >
-                {t('enable_all_modules', 'Enable All Modules')}
-              </Button>
-              <Button
-                danger
-                icon={<CloseCircleOutlined />}
-                onClick={handleDisableNonCoreLocal}
-                style={{ borderRadius: 10, fontWeight: 600 }}
-              >
-                {t('disable_non_core', 'Disable Non-Core')}
-              </Button>
-            </Space>
-          </Flex>
+          }
+        />
+      )}
 
       {/* 2. Enterprise License Banner Card */}
       <Card
@@ -1518,6 +1190,7 @@ const AdminModulesManager = () => {
               </div>
               <Button
                 icon={<KeyOutlined />}
+                disabled={!canManageModules}
                 onClick={() => {
                   licenseForm.setFieldsValue({
                     license_key: verifiedLicenseKey || licenseKeyInput || licenseData?.license_key || 'hianyan@v1',
@@ -1657,11 +1330,11 @@ const AdminModulesManager = () => {
               <Select
                 value={selectedCategory}
                 onChange={setSelectedCategory}
-                style={{ width: 190 }}
+                style={{ width: 210 }}
                 placeholder={t('filter_by_category', 'Filter Category')}
                 options={[
                   { value: 'all', label: `📂 ${t('all_categories', 'All Categories')}` },
-                  ...categoryOrder.map((cat) => ({
+                  ...orderedCategories.map((cat) => ({
                     value: cat,
                     label: t(cat, cat)
                   }))
@@ -1673,7 +1346,7 @@ const AdminModulesManager = () => {
       </Card>
 
       {/* 5. Categorized Card Modules Grid */}
-      {categoryOrder.map((catName) => {
+      {orderedCategories.map((catName) => {
         const catModules = groupedModules[catName] || [];
         if (catModules.length === 0) return null;
 
@@ -1782,9 +1455,10 @@ const AdminModulesManager = () => {
                         </Flex>
 
                         <Flex vertical align="flex-end" gap={4}>
-                          <Tooltip title={m.isDirty ? t('pending_save_tooltip', 'Pending submission with License Key') : t('toggle_module_state', 'Click to turn module ON or OFF')}>
+                          <Tooltip title={!canManageModules ? t('owner_admin_only_tooltip', 'Owner or Admin account required to edit') : m.isDirty ? t('pending_save_tooltip', 'Pending submission with License Key') : t('toggle_module_state', 'Click to turn module ON or OFF')}>
                             <Switch
                               checked={isOpen}
+                              disabled={!canManageModules}
                               onChange={(checked) => handleModuleSwitch(m.key, checked)}
                               checkedChildren="ON"
                               unCheckedChildren="OFF"
@@ -1862,7 +1536,7 @@ const AdminModulesManager = () => {
                                         </div>
                                         <Switch
                                           size="small"
-                                          disabled={!isOpen}
+                                          disabled={!isOpen || !canManageModules}
                                           checked={subActive && isOpen}
                                           onChange={(checked) => handleSubmoduleSwitch(sub.key, checked)}
                                         />
@@ -1910,7 +1584,7 @@ const AdminModulesManager = () => {
                               handleSubmoduleSwitch(`ecommerce-${e.target.value}`, true);
                             }}
                             style={{ width: '100%' }}
-                            disabled={!isOpen}
+                            disabled={!isOpen || !canManageModules}
                           >
                             <Space direction="vertical" size={6} style={{ width: '100%' }}>
                               {Object.values(WEBSITE_TEMPLATES).map((tmpl) => {
@@ -1919,7 +1593,7 @@ const AdminModulesManager = () => {
                                   <div
                                     key={tmpl.id}
                                     onClick={() => {
-                                      if (isOpen) {
+                                      if (isOpen && canManageModules) {
                                         setSelectedWebsiteTemplate(tmpl.id);
                                         handleSubmoduleSwitch(`ecommerce-${tmpl.id}`, true);
                                       }
@@ -1977,23 +1651,102 @@ const AdminModulesManager = () => {
                         </div>
                       )}
 
-                      {/* Footer Actions: Permissions Manager & Navigation */}
-                      <Divider style={{ margin: '10px 0' }} />
-                      <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
-                        <Button
-                          size="small"
-                          icon={<SafetyCertificateOutlined />}
-                          onClick={() => openModulePermissions(m)}
+                      {/* Leasing & Repairs Module Settings Quick Summary Strip */}
+                      {(m.key === 'leasing' || m.key === 'repairs') && (
+                        <div
                           style={{
-                            borderRadius: 8,
-                            fontSize: 11.5,
-                            fontWeight: 600,
-                            borderColor: primary,
-                            color: primary
+                            marginBottom: 12,
+                            padding: '9px 12px',
+                            borderRadius: 10,
+                            background: isDark ? 'rgba(255, 255, 255, 0.03)' : '#f8fafc',
+                            border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.08)' : '#e2e8f0'}`
                           }}
                         >
-                          {t('module_permissions', 'Permissions')}
-                        </Button>
+                          <Flex justify="space-between" align="center" style={{ marginBottom: 6 }}>
+                            <Flex align="center" gap={6}>
+                              <SettingOutlined style={{ color: m.accent || primary, fontSize: 13 }} />
+                              <Text strong style={{ fontSize: 11.5, color: adminTheme.text }}>
+                                {t('module_settings_parameters', 'Module Settings')}
+                              </Text>
+                            </Flex>
+                            <Button
+                              size="small"
+                              type="link"
+                              disabled={!canManageModules}
+                              onClick={() => openModuleConfigModal(m)}
+                              style={{ padding: 0, height: 'auto', fontSize: 11.5, fontWeight: 600, color: m.accent || primary }}
+                            >
+                              {t('configure', 'Configure')}
+                            </Button>
+                          </Flex>
+                          {m.key === 'leasing' ? (
+                            <Flex gap={6} wrap="wrap">
+                              <Tag style={{ margin: 0, borderRadius: 6, fontSize: 10.5 }}>
+                                Prefix: <strong>{m.config?.contract_prefix || 'LS-'}</strong>
+                              </Tag>
+                              <Tag style={{ margin: 0, borderRadius: 6, fontSize: 10.5 }}>
+                                Term: <strong>{m.config?.default_term_months ?? 12}m</strong>
+                              </Tag>
+                              <Tag style={{ margin: 0, borderRadius: 6, fontSize: 10.5 }}>
+                                Interest: <strong>{m.config?.default_interest_rate ?? 10}%</strong>
+                              </Tag>
+                              <Tag style={{ margin: 0, borderRadius: 6, fontSize: 10.5 }}>
+                                Blacklist: <strong>{m.config?.blacklist_overdue_days ?? 60}d</strong>
+                              </Tag>
+                            </Flex>
+                          ) : (
+                            <Flex gap={6} wrap="wrap">
+                              <Tag style={{ margin: 0, borderRadius: 6, fontSize: 10.5 }}>
+                                Prefix: <strong>{m.config?.ticket_prefix || 'REP-'}</strong>
+                              </Tag>
+                              <Tag style={{ margin: 0, borderRadius: 6, fontSize: 10.5 }}>
+                                Warranty: <strong>{m.config?.default_warranty_days ?? 90}d</strong>
+                              </Tag>
+                              <Tag style={{ margin: 0, borderRadius: 6, fontSize: 10.5 }}>
+                                Alert: <strong>{m.config?.maintenance_reminder_days ?? 7}d</strong>
+                              </Tag>
+                              <Tag style={{ margin: 0, borderRadius: 6, fontSize: 10.5 }}>
+                                Labor: <strong>${m.config?.default_labor_rate ?? 25}</strong>
+                              </Tag>
+                            </Flex>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Footer Actions: Permissions Manager, Module Settings & Navigation */}
+                      <Divider style={{ margin: '10px 0' }} />
+                      <Flex justify="space-between" align="center" wrap="wrap" gap={8}>
+                        <Flex align="center" gap={6} wrap="wrap">
+                          <Button
+                            size="small"
+                            icon={<SafetyCertificateOutlined />}
+                            onClick={() => openModulePermissions(m)}
+                            style={{
+                              borderRadius: 8,
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                              borderColor: primary,
+                              color: primary
+                            }}
+                          >
+                            {t('module_permissions', 'Permissions')}
+                          </Button>
+                          {(m.key === 'leasing' || m.key === 'repairs') && (
+                            <Button
+                              size="small"
+                              icon={<SettingOutlined />}
+                              disabled={!canManageModules}
+                              onClick={() => openModuleConfigModal(m)}
+                              style={{
+                                borderRadius: 8,
+                                fontSize: 11.5,
+                                fontWeight: 600
+                              }}
+                            >
+                              {t('settings', 'Settings')}
+                            </Button>
+                          )}
+                        </Flex>
 
                         {isOpen ? (
                           <Flex align="center" gap={8}>
@@ -2008,11 +1761,40 @@ const AdminModulesManager = () => {
                                 {t('live_store', 'Live Store')}
                               </Button>
                             )}
+                            {m.key === 'emenu' && (
+                              <Button
+                                type="default"
+                                size="small"
+                                icon={<ExportOutlined />}
+                                onClick={() => window.open('/menu', '_blank')}
+                                style={{ borderRadius: 6, fontSize: 11.5 }}
+                              >
+                                {t('live_emenu', 'Live eMenu')}
+                              </Button>
+                            )}
+                            {m.key === 'telegram' && (
+                              <Button
+                                type="default"
+                                size="small"
+                                icon={<ExportOutlined />}
+                                onClick={() => window.open('/tma/sbc-store', '_blank')}
+                                style={{ borderRadius: 6, fontSize: 11.5 }}
+                              >
+                                {t('live_tma', 'Live TMA')}
+                              </Button>
+                            )}
                             <Button
                               type="link"
                               size="small"
                               icon={<EyeOutlined />}
-                              onClick={() => navigate(`/admins?module=${m.controller || m.key}`)}
+                              onClick={() => {
+                                const targetMod = m.key === 'leasing'
+                                  ? 'leasing'
+                                  : m.key === 'repairs'
+                                  ? 'repairs'
+                                  : (m.controller || m.key);
+                                navigate(`/admins?module=${targetMod}`);
+                              }}
                               style={{ padding: 0, fontWeight: 600, color: primary }}
                             >
                               {t('explore_module', 'Explore Module')}
@@ -2111,6 +1893,7 @@ const AdminModulesManager = () => {
                 type="primary"
                 icon={<SaveOutlined />}
                 loading={submittingModules}
+                disabled={!canManageModules}
                 onClick={handleSubmitAllModuleSettings}
                 style={{
                   height: 42,
@@ -2174,6 +1957,7 @@ const AdminModulesManager = () => {
               type="primary"
               icon={<SaveOutlined />}
               loading={submittingModules}
+              disabled={!canManageModules}
               onClick={handleSubmitAllModuleSettings}
               style={{
                 borderRadius: 10,
@@ -2192,8 +1976,6 @@ const AdminModulesManager = () => {
             </Button>
           </Space>
         </div>
-      )}
-      </>
       )}
 
       {/* ---------------------------------------------------------------------- */}
@@ -2290,6 +2072,7 @@ const AdminModulesManager = () => {
               <Button
                 type="primary"
                 icon={<PlusOutlined />}
+                disabled={!canManageModules}
                 onClick={() => {
                   createPermForm.setFieldsValue({
                     module: selectedModuleForPerms?.key,
@@ -2369,6 +2152,7 @@ const AdminModulesManager = () => {
                 <Button
                   type="primary"
                   icon={<SaveOutlined />}
+                  disabled={!canManageModules}
                   onClick={handleSaveModulePermissions}
                   loading={savingPerms}
                   style={{
@@ -2388,9 +2172,36 @@ const AdminModulesManager = () => {
           </Card>
 
           {/* Permissions Table & Role Checkboxes */}
+          <ListBulkActionsBar
+            selectedCount={permissionSelection.selectedCount}
+            totalCount={filteredPermissionKeys.length}
+            itemLabel="permissions"
+            onExportSelected={() =>
+              permissionSelection.exportSelected({
+                columns: [
+                  { title: 'Permission Key', dataIndex: 'permission_key' },
+                  { title: 'Action', dataIndex: 'action' },
+                  { title: 'Label', dataIndex: 'label' },
+                  { title: 'Module', dataIndex: 'module' },
+                  { title: 'Area', dataIndex: 'area' },
+                ],
+                fileName: `${selectedModuleForPerms?.key || 'module'}_permissions`,
+                fallbackRows: filteredPermissionKeys,
+              })
+            }
+            onBulkDelete={() =>
+              permissionSelection.runBulkDelete((key) => deletePermissionByKey(key), {
+                onRefresh: () => selectedModuleForPerms && openModulePermissions(selectedModuleForPerms),
+                entityLabel: 'permission',
+              })
+            }
+            bulkDeleting={permissionSelection.bulkDeleting}
+            onClear={permissionSelection.clearSelection}
+          />
           <Table
             dataSource={filteredPermissionKeys}
             rowKey="permission_key"
+            rowSelection={permissionSelection.rowSelection}
             loading={loadingPerms}
             pagination={{
               pageSize: 15,
@@ -2488,6 +2299,7 @@ const AdminModulesManager = () => {
                     return (
                       <Checkbox
                         checked={isAllowed}
+                        disabled={!canManageModules}
                         onChange={(e) => handleMatrixCellToggle(record.permission_key, grp.id, e.target.checked)}
                       />
                     );
@@ -2506,9 +2318,10 @@ const AdminModulesManager = () => {
                     onConfirm={() => handleDeletePermission(record.permission_key)}
                     okText={t('yes', 'Yes')}
                     cancelText={t('no', 'No')}
+                    disabled={!canManageModules}
                   >
                     <Tooltip title={t('delete_permission_key', 'Delete custom permission key')}>
-                      <Button type="text" danger size="small" icon={<DeleteOutlined />} />
+                      <Button type="text" danger size="small" disabled={!canManageModules} icon={<DeleteOutlined />} />
                     </Tooltip>
                   </Popconfirm>
                 )
@@ -2603,6 +2416,204 @@ const AdminModulesManager = () => {
               </Row>
             </Checkbox.Group>
           </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* ---------------------------------------------------------------------- */}
+      {/* MODAL: MODULE SETTINGS CONFIGURATION (Leasing & Repairs & Maintenance) */}
+      {/* ---------------------------------------------------------------------- */}
+      <Modal
+        title={
+          <Flex align="center" gap={10}>
+            <span
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                background: `${selectedModuleForConfig?.accent || adminTheme.primary}18`,
+                color: selectedModuleForConfig?.accent || adminTheme.primary,
+                display: 'grid',
+                placeItems: 'center',
+                fontSize: 18
+              }}
+            >
+              {selectedModuleForConfig?.key === 'leasing' ? <CarOutlined /> : <ToolOutlined />}
+            </span>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 15 }}>
+                {t('module_settings_title', 'Module Settings')}: {selectedModuleForConfig?.label}
+              </div>
+              <div style={{ fontSize: 11.5, fontWeight: 400, color: adminTheme.subtext }}>
+                {selectedModuleForConfig?.key === 'leasing'
+                  ? t('leasing_settings_subtitle', 'Configure default contract numbering, financing terms, grace period, and blacklist thresholds.')
+                  : t('repairs_settings_subtitle', 'Configure workshop ticket prefixes, warranty terms, maintenance alert lead times, and labor rates.')}
+              </div>
+            </div>
+          </Flex>
+        }
+        open={moduleConfigModalOpen}
+        onOk={handleSaveModuleConfig}
+        onCancel={() => setModuleConfigModalOpen(false)}
+        confirmLoading={savingModuleConfig}
+        okText={t('save_module_settings', 'Save Module Settings')}
+        cancelText={t('cancel', 'Cancel')}
+        width={600}
+        destroyOnHidden
+      >
+        <Form form={moduleConfigForm} layout="vertical" style={{ marginTop: 18 }}>
+          {selectedModuleForConfig?.key === 'leasing' ? (
+            <>
+              <Row gutter={16}>
+                <Col xs={24} sm={12}>
+                  <Form.Item
+                    name="contract_prefix"
+                    label={t('leasing_contract_prefix', 'Contract Reference Prefix')}
+                    rules={[{ required: true, message: t('required_field', 'Required') }]}
+                  >
+                    <Input placeholder="LS-" />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Form.Item
+                    name="default_term_months"
+                    label={t('leasing_default_term', 'Default Lease Term (Months)')}
+                    rules={[{ required: true, message: t('required_field', 'Required') }]}
+                  >
+                    <InputNumber min={1} max={120} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+              </Row>
+
+              <Row gutter={16}>
+                <Col xs={24} sm={8}>
+                  <Form.Item
+                    name="default_interest_rate"
+                    label={t('leasing_default_interest', 'Default Interest Rate (%)')}
+                    rules={[{ required: true, message: t('required_field', 'Required') }]}
+                  >
+                    <InputNumber min={0} max={100} step={0.5} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={8}>
+                  <Form.Item
+                    name="grace_period_days"
+                    label={t('leasing_grace_period', 'Grace Period (Days)')}
+                    rules={[{ required: true, message: t('required_field', 'Required') }]}
+                  >
+                    <InputNumber min={0} max={90} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={8}>
+                  <Form.Item
+                    name="blacklist_overdue_days"
+                    label={t('leasing_blacklist_days', 'Blacklist Overdue (Days)')}
+                    rules={[{ required: true, message: t('required_field', 'Required') }]}
+                  >
+                    <InputNumber min={1} max={365} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+              </Row>
+
+              <Divider style={{ margin: '8px 0 14px' }} />
+
+              <Row gutter={16}>
+                <Col xs={24} sm={12}>
+                  <Form.Item
+                    name="auto_generate_schedule"
+                    label={t('leasing_auto_schedule', 'Auto-Generate Amortization Schedule')}
+                    valuePropName="checked"
+                  >
+                    <Switch checkedChildren="ON" unCheckedChildren="OFF" />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Form.Item
+                    name="require_deposit"
+                    label={t('leasing_require_deposit', 'Require Security Deposit')}
+                    valuePropName="checked"
+                  >
+                    <Switch checkedChildren="ON" unCheckedChildren="OFF" />
+                  </Form.Item>
+                </Col>
+              </Row>
+            </>
+          ) : (
+            <>
+              <Row gutter={16}>
+                <Col xs={24} sm={12}>
+                  <Form.Item
+                    name="ticket_prefix"
+                    label={t('repair_ticket_prefix', 'Repair Ticket Prefix')}
+                    rules={[{ required: true, message: t('required_field', 'Required') }]}
+                  >
+                    <Input placeholder="REP-" />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Form.Item
+                    name="maintenance_prefix"
+                    label={t('maintenance_contract_prefix', 'Maintenance Contract Prefix')}
+                    rules={[{ required: true, message: t('required_field', 'Required') }]}
+                  >
+                    <Input placeholder="MNT-" />
+                  </Form.Item>
+                </Col>
+              </Row>
+
+              <Row gutter={16}>
+                <Col xs={24} sm={8}>
+                  <Form.Item
+                    name="default_warranty_days"
+                    label={t('repair_default_warranty', 'Default Warranty (Days)')}
+                    rules={[{ required: true, message: t('required_field', 'Required') }]}
+                  >
+                    <InputNumber min={0} max={1825} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={8}>
+                  <Form.Item
+                    name="maintenance_reminder_days"
+                    label={t('maintenance_reminder_days', 'Due Alert Lead Time (Days)')}
+                    rules={[{ required: true, message: t('required_field', 'Required') }]}
+                  >
+                    <InputNumber min={1} max={90} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={8}>
+                  <Form.Item
+                    name="default_labor_rate"
+                    label={t('repair_default_labor_rate', 'Standard Labor Rate ($)')}
+                    rules={[{ required: true, message: t('required_field', 'Required') }]}
+                  >
+                    <InputNumber min={0} step={5} style={{ width: '100%' }} />
+                  </Form.Item>
+                </Col>
+              </Row>
+
+              <Divider style={{ margin: '8px 0 14px' }} />
+
+              <Row gutter={16}>
+                <Col xs={24} sm={12}>
+                  <Form.Item
+                    name="require_intake_checklist"
+                    label={t('repair_require_intake', 'Require Pre-Repair Intake Checklist')}
+                    valuePropName="checked"
+                  >
+                    <Switch checkedChildren="ON" unCheckedChildren="OFF" />
+                  </Form.Item>
+                </Col>
+                <Col xs={24} sm={12}>
+                  <Form.Item
+                    name="auto_notify_ready"
+                    label={t('repair_auto_notify', 'Auto-Notify Customer When Ready')}
+                    valuePropName="checked"
+                  >
+                    <Switch checkedChildren="ON" unCheckedChildren="OFF" />
+                  </Form.Item>
+                </Col>
+              </Row>
+            </>
+          )}
         </Form>
       </Modal>
     </Space>

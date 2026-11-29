@@ -289,7 +289,7 @@ export default function Shops() {
                   onLike={(s) => messageApi.success(`You liked ${s.name}!`)}
                   onShare={handleShare}
                   onOpenTelegram={(s) => setTelegramShop(s)}
-                  onOpenEMenu={(s) => navigate(`/shop/menu/${s.slug || s.id}`)}
+                  onOpenEMenu={(s) => navigate(`/menu/${s.slug || s.id}`)}
                 />
               </Col>
             );

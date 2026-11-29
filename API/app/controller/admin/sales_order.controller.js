@@ -28,12 +28,14 @@ exports.getSalesOrders = async (req, res) => {
       limit = 20
     } = req.query;
 
+    const scopedIds = req.storeScope?.effectiveBillerIds ?? null;
     const result = await SalesOrderModel.getSalesOrders({
       search,
       sale_status,
       order_status,
       customer_id,
-      biller_id,
+      biller_id: scopedIds ? null : biller_id,
+      biller_ids: scopedIds,
       warehouse_id,
       start_date,
       end_date,
@@ -70,8 +72,10 @@ exports.getMetadata = async (req, res) => {
 
     res.json({
       status: true,
+      success: true,
       data: {
         ...meta,
+        nextReference: nextRef,
         nextReferenceNo: nextRef
       }
     });
@@ -92,12 +96,14 @@ exports.getSaleOrderById = async (req, res) => {
     if (!order) {
       return res.status(404).json({
         status: false,
+        success: false,
         message: 'Sales order not found'
       });
     }
 
     res.json({
       status: true,
+      success: true,
       data: order
     });
   } catch (err) {
@@ -126,6 +132,7 @@ exports.createSaleOrder = async (req, res) => {
     if (!rawOrder || !rawOrder.customer_id) {
       return res.status(400).json({
         status: false,
+        success: false,
         message: 'Customer is required for creating a Sales Order'
       });
     }
@@ -133,6 +140,7 @@ exports.createSaleOrder = async (req, res) => {
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({
         status: false,
+        success: false,
         message: 'Please add at least one line item to the Sales Order'
       });
     }
@@ -142,6 +150,7 @@ exports.createSaleOrder = async (req, res) => {
 
     res.status(201).json({
       status: true,
+      success: true,
       message: 'Sales Order created successfully',
       data: result
     });
@@ -163,6 +172,7 @@ exports.updateSaleOrder = async (req, res) => {
     if (!rawOrder || !rawOrder.customer_id) {
       return res.status(400).json({
         status: false,
+        success: false,
         message: 'Customer is required'
       });
     }
@@ -170,6 +180,7 @@ exports.updateSaleOrder = async (req, res) => {
     if (!items || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({
         status: false,
+        success: false,
         message: 'Please provide at least one product line item'
       });
     }
@@ -179,6 +190,7 @@ exports.updateSaleOrder = async (req, res) => {
 
     res.json({
       status: true,
+      success: true,
       message: 'Sales Order updated successfully',
       data: result
     });

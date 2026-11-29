@@ -10,7 +10,8 @@ const PosRegisterDetailsModal = ({
   themeMode,
   t,
 }) => {
-  const isDark = themeMode === 'dark';
+  // POS modals strictly run in clean default light theme
+  const isDark = false;
 
   const cashInHand = parseFloat(shiftSummary?.cash_in_hand || currentRegister?.cash_in_hand || 0);
   const cashSales = parseFloat(shiftSummary?.cash_sales || 0);
@@ -36,25 +37,34 @@ const PosRegisterDetailsModal = ({
       open={visible}
       onCancel={onClose}
       footer={null}
-      width={520}
+      width="min(520px, 96vw)"
       centered
       destroyOnClose
-      style={{ borderRadius: 20, overflow: 'hidden' }}
-      styles={{ body: { padding: '24px 28px' } }}
+      className="pos-modal pos-responsive-modal"
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
-            Register Shift Details
+      <div className="pos-modal-header">
+        <div className="pos-modal-header-main">
+          <div
+            className="pos-modal-header-icon"
+            style={{ background: 'rgba(47, 111, 237, 0.12)', color: '#2F6FED' }}
+          >
+            <DollarCircleOutlined />
           </div>
-          <div style={{ fontSize: 12, color: '#94a3b8' }}>
-            Shift #{currentRegister?.id || 'Active'} • {currentRegister?.date ? new Date(currentRegister.date).toLocaleString() : 'Now'}
+          <div style={{ minWidth: 0 }}>
+            <div className="pos-modal-header-title">
+              Register Shift Details
+            </div>
+            <div className="pos-modal-header-sub">
+              Shift #{currentRegister?.id || 'Active'} • {currentRegister?.date ? new Date(currentRegister.date).toLocaleString() : 'Now'}
+            </div>
           </div>
         </div>
 
-        <Button icon={<PrinterOutlined />} onClick={handlePrint} size="middle" style={{ borderRadius: 8 }}>
-          Print Details
-        </Button>
+        <div className="pos-modal-header-actions">
+          <Button icon={<PrinterOutlined />} onClick={handlePrint} size="middle" style={{ borderRadius: 10 }}>
+            Print Details
+          </Button>
+        </div>
       </div>
 
       {(() => {

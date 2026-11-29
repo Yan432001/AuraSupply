@@ -62,6 +62,9 @@ import { useTranslation } from '../../contexts/LanguageContext';
 import { exportSingleOrderPdf, exportOrderHistoryPdf } from '../../utils/orderPdfExporter';
 import OrderReceiptModal from '../../components/common/OrderReceiptModal';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Text, Title } = Typography;
 
@@ -86,6 +89,10 @@ const OrdersManagement = () => {
   };
 
   const [orders, setOrders] = useState([]);
+  const orderSelection = useTableBulkSelection({
+    dataSource: orders,
+    rowKey: (r) => r.referenceNo || r.id,
+  });
   const [stores, setStores] = useState([]);
   const [loading, setLoading] = useState(false);
   const [selectedStore, setSelectedStore] = useState('all');
@@ -760,9 +767,9 @@ const OrdersManagement = () => {
             icon={<QrcodeOutlined />}
             onClick={() => navigate('/admins/qrcode')}
             style={{
-              borderColor: '#3b82f6',
-              color: '#1d4ed8',
-              background: '#eff6ff',
+              borderColor: adminTheme.isDark ? 'rgba(59, 130, 246, 0.45)' : '#3b82f6',
+              color: adminTheme.isDark ? '#60a5fa' : '#1d4ed8',
+              background: adminTheme.isDark ? 'rgba(37, 99, 235, 0.16)' : '#eff6ff',
               fontWeight: 600,
             }}
           >
@@ -853,9 +860,9 @@ const OrdersManagement = () => {
             <Button
               icon={<ExperimentOutlined style={{ color: '#0284c7' }} />}
               style={{
-                borderColor: '#bae6fd',
-                color: '#0284c7',
-                background: '#f0f9ff',
+                borderColor: adminTheme.isDark ? 'rgba(56, 189, 248, 0.4)' : '#bae6fd',
+                color: adminTheme.isDark ? '#38bdf8' : '#0284c7',
+                background: adminTheme.isDark ? 'rgba(2, 132, 199, 0.16)' : '#f0f9ff',
                 fontWeight: 600,
               }}
             >
@@ -1036,10 +1043,22 @@ const OrdersManagement = () => {
       </Card>
 
       <Card style={cardStyle} styles={{ body: { padding: 20 } }}>
+        <ListBulkActionsBar
+          selectedCount={orderSelection.selectedCount}
+          totalCount={orders.length}
+          itemLabel={t('orders', 'orders')}
+          onExportSelected={() => orderSelection.exportSelected({ columns, fileName: 'aura_orders' })}
+          onClear={orderSelection.clearSelection}
+        />
         <Table
           columns={columns}
           dataSource={orders}
           rowKey={(r) => r.referenceNo || r.id}
+          rowSelection={orderSelection.rowSelection}
+          onRow={buildDetailRowProps((record) => {
+            setSelectedOrder(record);
+            setDetailModalOpen(true);
+          })}
           loading={loading}
           pagination={{ pageSize: 10, size: 'small' }}
           size="middle"
@@ -1223,8 +1242,15 @@ const OrdersManagement = () => {
             </div>
 
             {selectedOrder.dispatchInfo && (
-              <div style={{ background: '#eff6ff', borderRadius: 12, padding: '10px 14px', border: '1px solid #bfdbfe' }}>
-                <Text strong style={{ color: '#1e40af', fontSize: 12, display: 'block', marginBottom: 4 }}>
+              <div
+                style={{
+                  background: adminTheme.isDark ? 'rgba(37, 99, 235, 0.16)' : '#eff6ff',
+                  borderRadius: 12,
+                  padding: '10px 14px',
+                  border: adminTheme.isDark ? '1px solid rgba(59, 130, 246, 0.35)' : '1px solid #bfdbfe',
+                }}
+              >
+                <Text strong style={{ color: adminTheme.isDark ? '#93c5fd' : '#1e40af', fontSize: 12, display: 'block', marginBottom: 4 }}>
                   Telegram Store Destination: {selectedOrder.dispatchInfo.groupName}
                 </Text>
                 <div style={{ fontSize: 11, color: '#3b82f6' }}>

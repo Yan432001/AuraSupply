@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Space,
   Button,
@@ -33,10 +33,13 @@ import {
   ThunderboltFilled,
   ClockCircleOutlined,
   CoffeeOutlined,
+  QrcodeOutlined,
 } from '@ant-design/icons';
+import { PosTableQrModal } from './PosTableQrModal';
 
 const PosCart = ({
   cart = [],
+  posPerms = {},
   updateItemQuantity,
   onUpdateCartItem,
   removeItemFromCart,
@@ -48,12 +51,17 @@ const PosCart = ({
   onOpenViewCustomer,
   currentTable,
   setCurrentTable,
+  selectedTableId = null,
+  onSelectTableFromPicker = null,
+  onClearActiveTable = null,
   activeSubBillName = null,
   setActiveSubBillName,
   activeSubBillId = null,
   tables = ['Takeaway / Walk-in', 'Table 1', 'Table 2', 'Table 3', 'Table 4', 'VIP Room 1', 'VIP Room 2'],
   tablesList = [],
   onOpenTablePlan,
+  posProfile = null,
+  onStoreEmenuEnabled = null,
   heldOrders = [],
   resumeHeldOrder,
   onHoldOrder,
@@ -82,14 +90,40 @@ const PosCart = ({
   customSettings,
   t,
 }) => {
-  const isDark = Boolean(adminTheme?.isDark || themeMode === 'dark');
-  const primaryColor = adminTheme?.colorPrimary || adminTheme?.primary || '#2F6FED';
-  const borderRadius = customSettings?.borderRadius ?? 10;
-  const cardBorderRadius = customSettings?.borderRadius ? Math.max(8, customSettings.borderRadius) : 14;
+  // POS strictly runs in clean default light theme (like website default)
+  const isDark = false;
+  const primaryColor = '#2F6FED';
+  const borderRadius = 10;
+
+  // Per-User POS Permissions (default true only when omitted in standalone previews)
+  const canCheckout = posPerms.canCheckout !== false;
+  const canCancelItem = posPerms.canCancelItem !== false;
+  const canVoidCart = posPerms.canVoidCart !== false;
+  const canProductDiscount = posPerms.canProductDiscount !== false;
+  const canOrderDiscount = posPerms.canOrderDiscount !== false;
+  const canEditPrice = posPerms.canEditPrice !== false;
+  const canOrderTax = posPerms.canOrderTax !== false;
+  const canShipping = posPerms.canShipping !== false;
+  const canHold = posPerms.canHold !== false;
+  const canPrintBill = posPerms.canPrintBill !== false;
+  const cardBorderRadius = 12;
   const totalKHR = Math.round(grandTotal * khrExchangeRate);
-  const totalTHB = (grandTotal * thbExchangeRate).toFixed(2);
+  const totalTHB = Number(grandTotal * thbExchangeRate).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
   const isOrderDiscountPercent = orderDiscountType === 'percent' || orderDiscountType === 'percentage';
   const orderDiscountPercentEquiv = subtotal > 0 ? ((orderDiscountAmount / subtotal) * 100).toFixed(0) : 0;
+  const hasSpaces = posProfile ? Boolean(posProfile.hasSpaces) : true;
+  const showRoomsOnly = posProfile ? (posProfile.hasRoom && !posProfile.hasTable) : false;
+  const showPrecheckBill = posProfile ? Boolean(posProfile.hasSplitBill || posProfile.hasSpaces) : true;
+  const isTableOrderActive = Boolean(selectedTableId || (currentTable && currentTable !== 'Takeaway / Walk-in'));
+  const activeTableObj = tablesList.find((x) => x.id === selectedTableId || x.name === currentTable) || null;
+  const allowQrInCart = Boolean(posProfile?.billerSlug && posProfile?.globalFlags?.globalHasEmenu !== false);
+  const allowActiveTableQr = Boolean(allowQrInCart && isTableOrderActive);
+  const isBranchEmenuOn = posProfile ? Boolean(posProfile.branchEmenuAllowed !== false) : true;
+  const [tableQrOpen, setTableQrOpen] = useState(false);
+  const [takeawayQrOpen, setTakeawayQrOpen] = useState(false);
 
   return (
     <div
@@ -159,86 +193,209 @@ const PosCart = ({
           </Tooltip>
         </div>
 
-        {/* Table / Room Selector + Shared Group Badge + Floor Plan Button */}
-        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Select
-            value={currentTable}
-            onChange={(val) => {
-              setCurrentTable(val);
-              if (val === 'Takeaway / Walk-in' && setActiveSubBillName) {
-                setActiveSubBillName(null);
-              }
-            }}
-            style={{ width: activeSubBillName ? 130 : 150 }}
-            size="small"
-            popupMatchSelectWidth={false}
-            options={
-              tablesList && tablesList.length > 0
-                ? [
-                    { value: 'Takeaway / Walk-in', label: '🚶 Takeaway / Walk-in' },
-                    ...tablesList.map((tbl) => ({
-                      value: tbl.name,
-                      label: `${tbl.is_occupied ? (tbl.is_shared ? '🟣' : '🔴') : '🟢'} ${tbl.name} (${tbl.seats || 4}p)${tbl.is_shared ? ` • ${tbl.total_bills}G` : ''}`,
-                    })),
-                  ]
-                : tables.map((tbl) => ({ value: tbl, label: `📍 ${tbl}` }))
-            }
-          />
+        {/* Table / Room Selector + Active Table Context Banner */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {!hasSpaces ? (
+            <Tag
+              style={{
+                borderRadius: 6,
+                fontWeight: 700,
+                fontSize: 11,
+                margin: 0,
+                padding: '3px 10px',
+                background: '#f1f5f9',
+                borderColor: '#cbd5e1',
+                color: '#334155',
+              }}
+            >
+              Quick Retail / Mart Counter (Walk-in Mode)
+            </Tag>
+          ) : (
+            <>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <Select
+                  showSearch
+                  value={currentTable}
+                  onChange={(val) => {
+                    if (onSelectTableFromPicker) {
+                      onSelectTableFromPicker(val);
+                    } else {
+                      setCurrentTable(val);
+                      if (val === 'Takeaway / Walk-in' && setActiveSubBillName) {
+                        setActiveSubBillName(null);
+                      }
+                    }
+                  }}
+                  filterOption={(input, option) =>
+                    (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
+                  }
+                  style={{ flex: 1, minWidth: 0 }}
+                  size="middle"
+                  popupMatchSelectWidth={false}
+                  options={
+                    tablesList && tablesList.length > 0
+                      ? [
+                          { value: 'Takeaway / Walk-in', label: '🚶 Takeaway / Walk-in' },
+                          ...tablesList.map((tbl) => {
+                            const statusDot = tbl.is_occupied ? (tbl.is_shared ? '🟣' : '🔴') : tbl.is_booked ? '🟡' : '🟢';
+                            const billTag = tbl.is_occupied && tbl.bill_total > 0
+                              ? ` • $${Number(tbl.bill_total).toFixed(2)}`
+                              : '';
+                            return {
+                              value: tbl.name,
+                              label: `${statusDot} ${tbl.name} (${tbl.seats || 4}p)${billTag}`,
+                            };
+                          }),
+                        ]
+                      : tables.map((tbl) => ({ value: tbl, label: `📍 ${tbl}` }))
+                  }
+                />
 
-          {/* Active Sub-Bill Badge if sharing a table */}
-          {activeSubBillName && (
-            <Tooltip title={`Multi-group billing active: ${activeSubBillName}`}>
-              <Tag
-                color="purple"
-                style={{
-                  borderRadius: 6,
-                  fontWeight: 800,
-                  fontSize: 10.5,
-                  margin: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 3,
-                  padding: '1px 6px',
-                }}
-              >
-                👥 {activeSubBillName}
-              </Tag>
-            </Tooltip>
+                {allowQrInCart && (
+                  <Tooltip title={isTableOrderActive ? `Show eMenu QR for ${currentTable}` : 'Show Takeaway eMenu QR'}>
+                    <Button
+                      size="middle"
+                      icon={<QrcodeOutlined />}
+                      onClick={() => (isTableOrderActive ? setTableQrOpen(true) : setTakeawayQrOpen(true))}
+                      style={{
+                        borderRadius: 8,
+                        color: isTableOrderActive ? '#047857' : '#c2410c',
+                        borderColor: isTableOrderActive ? '#a7f3d0' : '#fdba74',
+                        background: isTableOrderActive ? '#ecfdf5' : '#fff7ed',
+                        padding: '0 9px',
+                        flexShrink: 0,
+                      }}
+                    />
+                  </Tooltip>
+                )}
+
+                {onOpenTablePlan && (
+                  <Tooltip title={showRoomsOnly ? 'Open Rooms & VIP Plan (F3)' : 'Open Floor Plan (F3)'}>
+                    <Button
+                      size="middle"
+                      icon={<CoffeeOutlined />}
+                      onClick={onOpenTablePlan}
+                      style={{
+                        borderRadius: 8,
+                        fontWeight: 700,
+                        fontSize: 12,
+                        background: '#fffaf5',
+                        borderColor: '#f59e0b',
+                        color: '#b45309',
+                        padding: '0 10px',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {showRoomsOnly ? 'Rooms' : 'Floor Plan'}
+                    </Button>
+                  </Tooltip>
+                )}
+              </div>
+
+              {/* Active Dine-In Table Quick Banner */}
+              {isTableOrderActive && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    background: activeTableObj?.is_occupied ? '#fef2f2' : '#eff6ff',
+                    border: `1px solid ${activeTableObj?.is_occupied ? '#fecaca' : '#bfdbfe'}`,
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 12, fontWeight: 800, color: activeTableObj?.is_occupied ? '#991b1b' : '#1d4ed8' }}>
+                      {showRoomsOnly ? '🛏️' : '🍽️'} {currentTable}
+                    </span>
+                    {activeSubBillName && (
+                      <Tag color="purple" style={{ borderRadius: 6, fontWeight: 800, fontSize: 10.5, margin: 0 }}>
+                        {activeSubBillName}
+                      </Tag>
+                    )}
+                    {activeSubBillId ? (
+                      <Tag color="red" style={{ borderRadius: 6, fontWeight: 700, fontSize: 10, margin: 0 }}>
+                        Open Order
+                      </Tag>
+                    ) : (
+                      <Tag color="blue" style={{ borderRadius: 6, fontWeight: 700, fontSize: 10, margin: 0 }}>
+                        New Seat
+                      </Tag>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                    {allowActiveTableQr && (
+                      <Tooltip title={`Show / Print eMenu QR for ${currentTable}`}>
+                        <Button
+                          size="small"
+                          icon={<QrcodeOutlined />}
+                          onClick={() => setTableQrOpen(true)}
+                          style={{
+                            height: 24,
+                            width: 26,
+                            padding: 0,
+                            borderRadius: 6,
+                            color: '#047857',
+                            borderColor: '#a7f3d0',
+                            background: '#ecfdf5',
+                          }}
+                        />
+                      </Tooltip>
+                    )}
+                    {cart.length > 0 && (
+                      <Button
+                        size="small"
+                        type="primary"
+                        onClick={onHoldOrder}
+                        style={{
+                          height: 24,
+                          fontSize: 11,
+                          fontWeight: 700,
+                          borderRadius: 6,
+                          background: '#d97706',
+                          borderColor: '#d97706',
+                        }}
+                      >
+                        Save Table
+                      </Button>
+                    )}
+                    <Tooltip title="Detach back to Walk-in / New Counter Order">
+                      <Button
+                        size="small"
+                        type="text"
+                        onClick={() => {
+                          if (onClearActiveTable) onClearActiveTable();
+                          else if (onSelectTableFromPicker) onSelectTableFromPicker('Takeaway / Walk-in');
+                          else setCurrentTable('Takeaway / Walk-in');
+                        }}
+                        style={{ height: 24, padding: '0 6px', fontSize: 11, fontWeight: 700, color: '#64748b' }}
+                      >
+                        Walk-in ✕
+                      </Button>
+                    </Tooltip>
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
-          {onOpenTablePlan && (
-            <Tooltip title="Open Restaurant Floor Plan (ផែនការតុ)">
-              <Button
-                size="small"
-                icon={<CoffeeOutlined />}
-                onClick={onOpenTablePlan}
-                style={{
-                  borderRadius: 6,
-                  fontWeight: 700,
-                  fontSize: 11,
-                  background: isDark ? 'rgba(245, 158, 11, 0.15)' : '#fffaf5',
-                  borderColor: isDark ? 'rgba(245, 158, 11, 0.3)' : '#fed7aa',
-                  color: isDark ? '#fbbf24' : '#b45309',
-                  padding: '0 8px',
-                }}
-              >
-                Plan
-              </Button>
-            </Tooltip>
-          )}
-
-          {/* Held Orders Quick Chips */}
-          <div
-            style={{
-              flex: 1,
-              display: 'flex',
-              gap: 6,
-              overflowX: 'auto',
-              paddingBottom: 2,
-            }}
-          >
-            {heldOrders.length > 0 ? (
-              heldOrders.map((h, idx) => (
+          {/* Held Walk-in Orders Quick Chips (only visible when any walk-in order is held) */}
+          {heldOrders.length > 0 && (
+            <div
+              className="pos-no-scrollbar"
+              style={{
+                display: 'flex',
+                gap: 6,
+                overflowX: 'auto',
+                scrollbarWidth: 'none',
+                msOverflowStyle: 'none',
+                paddingTop: 2,
+              }}
+            >
+              {heldOrders.map((h, idx) => (
                 <div
                   key={h.id || idx}
                   onClick={() => resumeHeldOrder(h.id)}
@@ -253,22 +410,21 @@ const PosCart = ({
                     display: 'inline-flex',
                     alignItems: 'center',
                     gap: 6,
-                    background: isDark ? 'rgba(255, 255, 255, 0.08)' : `${primaryColor}14`,
-                    border: `1px solid ${isDark ? 'rgba(255, 255, 255, 0.15)' : `${primaryColor}40`}`,
-                    color: isDark ? '#93c5fd' : primaryColor,
+                    background: `${primaryColor}14`,
+                    border: `1px solid ${primaryColor}40`,
+                    color: primaryColor,
                     whiteSpace: 'nowrap',
-                    boxShadow: `0 1px 3px ${primaryColor}22`,
                   }}
                 >
                   <ClockCircleOutlined style={{ fontSize: 11, color: primaryColor }} />
-                  <span>{h.reference || `Hold #${idx + 1}`}</span>
-                  <span style={{ fontSize: 10.5, fontWeight: 800, color: primaryColor }}>(${parseFloat(h.total || 0).toFixed(2)})</span>
+                  <span>{h.table && h.table !== 'Takeaway / Walk-in' ? `${h.table} • ` : ''}{h.reference || `Hold #${idx + 1}`}</span>
+                  <span style={{ fontSize: 10.5, fontWeight: 800, color: primaryColor }}>
+                    (${parseFloat(h.total || 0).toFixed(2)})
+                  </span>
                 </div>
-              ))
-            ) : (
-              <span style={{ fontSize: 11, color: '#94a3b8' }}>No held sales</span>
-            )}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -360,10 +516,64 @@ const PosCart = ({
                       </div>
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 3, flexWrap: 'wrap' }}>
                         <span style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>{item.code}</span>
-                        {item.unit_name && (
-                          <Tag style={{ fontSize: 10, borderRadius: 4, margin: 0, padding: '0 5px', background: isDark ? '#1e293b' : '#f1f5f9' }}>
-                            {item.unit_name}
-                          </Tag>
+                        {item.units && item.units.length > 1 ? (
+                          <Select
+                            size="small"
+                            bordered={false}
+                            value={item.unit_id}
+                            onChange={(newUnitId) => {
+                              const matchedUnit = item.units.find(
+                                (u) => (u.unit_id || u.id) === newUnitId
+                              );
+                              if (matchedUnit && onUpdateCartItem) {
+                                const newPrice = parseFloat(
+                                  matchedUnit.unit_price !== undefined
+                                    ? matchedUnit.unit_price
+                                    : matchedUnit.price || item.unit_price
+                                );
+                                const newName = matchedUnit.unit_name || matchedUnit.name;
+                                const newCode = matchedUnit.unit_code || matchedUnit.code;
+                                const newCost = parseFloat(
+                                  matchedUnit.unit_cost !== undefined
+                                    ? matchedUnit.unit_cost
+                                    : matchedUnit.cost || item.cost
+                                );
+                                const newBarcode = matchedUnit.product_code || item.code;
+                                onUpdateCartItem(index, {
+                                  unit_id: newUnitId,
+                                  unit_name: newName,
+                                  unit_code: newCode,
+                                  unit_price: newPrice,
+                                  cost: newCost,
+                                  code: newBarcode,
+                                  cart_item_id: `${item.product_id}_u${newUnitId}`,
+                                });
+                              }
+                            }}
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 700,
+                              background: isDark ? '#1e293b' : '#eff6ff',
+                              color: '#2563eb',
+                              borderRadius: 6,
+                              border: '1px solid #bfdbfe',
+                              padding: '0 2px',
+                              height: 22,
+                              lineHeight: '22px',
+                            }}
+                            options={item.units.map((u) => ({
+                              value: u.unit_id || u.id,
+                              label: `${u.unit_name || u.name} ($${parseFloat(
+                                u.unit_price !== undefined ? u.unit_price : u.price || 0
+                              ).toFixed(2)})`,
+                            }))}
+                          />
+                        ) : (
+                          item.unit_name && (
+                            <Tag style={{ fontSize: 10, borderRadius: 4, margin: 0, padding: '0 5px', background: isDark ? '#1e293b' : '#f1f5f9' }}>
+                              {item.unit_name}
+                            </Tag>
+                          )
                         )}
                         {/* Discount Badge showing both Percentage (%) and Price ($) */}
                         {discountUnitUSD > 0 && (
@@ -485,46 +695,61 @@ const PosCart = ({
                         </button>
                       </Tooltip>
 
-                      {/* Remove Item Button */}
-                      <button
-                        type="button"
-                        onClick={() => removeItemFromCart(index)}
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          color: '#ef4444',
-                          cursor: 'pointer',
-                          fontSize: 14,
-                          width: 28,
-                          height: 28,
-                          borderRadius: 7,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          opacity: 0.85,
-                        }}
-                        title="Remove item"
+                      {/* Remove / Cancel Item Button (Guarded by pos-cancel_item / remove_item) */}
+                      <Tooltip
+                        title={
+                          canCancelItem
+                            ? 'Remove / Cancel item'
+                            : 'អ្នកមិនមានសិទ្ធិ Cancel / លុបផលិតផលទេ (No permission: Cancel Product)'
+                        }
                       >
-                        <DeleteOutlined />
-                      </button>
+                        <button
+                          type="button"
+                          disabled={!canCancelItem}
+                          onClick={() => canCancelItem && removeItemFromCart(index)}
+                          style={{
+                            background: 'transparent',
+                            border: 'none',
+                            color: canCancelItem ? '#ef4444' : '#cbd5e1',
+                            cursor: canCancelItem ? 'pointer' : 'not-allowed',
+                            fontSize: 14,
+                            width: 28,
+                            height: 28,
+                            borderRadius: 7,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            opacity: canCancelItem ? 0.85 : 0.5,
+                          }}
+                        >
+                          <DeleteOutlined />
+                        </button>
+                      </Tooltip>
                     </div>
                   </div>
 
                   {/* Item Row 2: Direct Price & Dual Discount Control (% vs $) + Stepper + Line Total */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, paddingTop: 2 }}>
+                  <div className="pos-cart-row-footer" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, paddingTop: 2 }}>
                     {/* Direct Price & Discount Controls */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      {/* Direct Unit Price Input */}
-                      <Tooltip title="Directly adjust unit price without opening pencil modal">
+                      {/* Direct Unit Price Input (Guarded by pos-change_price / edit_price) */}
+                      <Tooltip
+                        title={
+                          canEditPrice
+                            ? 'Directly adjust unit price without opening pencil modal'
+                            : 'អ្នកមិនមានសិទ្ធិកែប្រែតម្លៃផលិតផលទេ (No permission: Edit Price)'
+                        }
+                      >
                         <div
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
-                            background: isDark ? '#1e293b' : '#f8fafc',
+                            background: canEditPrice ? (isDark ? '#1e293b' : '#f8fafc') : '#f1f5f9',
                             border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
                             borderRadius: 8,
                             padding: '1px 6px',
                             height: 28,
+                            opacity: canEditPrice ? 1 : 0.72,
                           }}
                         >
                           <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b', marginRight: 2 }}>$</span>
@@ -532,9 +757,12 @@ const PosCart = ({
                             type="number"
                             step="0.01"
                             min="0"
+                            disabled={!canEditPrice}
+                            readOnly={!canEditPrice}
                             className="pos-clean-number-input"
                             value={item.unit_price ?? ''}
                             onChange={(e) => {
+                              if (!canEditPrice) return;
                               const val = parseFloat(e.target.value) || 0;
                               const updatedDiscountUSD = isItemPercent
                                 ? (val * Math.min(100, Math.max(0, rawDiscountVal))) / 100
@@ -553,19 +781,28 @@ const PosCart = ({
                               outline: 'none',
                               fontWeight: 700,
                               fontSize: 12.5,
-                              color: isDark ? '#f8fafc' : '#0f172a',
+                              color: canEditPrice ? (isDark ? '#f8fafc' : '#0f172a') : '#64748b',
+                              cursor: canEditPrice ? 'text' : 'not-allowed',
                             }}
                           />
                         </div>
                       </Tooltip>
 
-                      {/* Dual Discount Control (% vs $) with Segmented Switcher, Clean Input, and ⚡ Quick Presets */}
-                      <Tooltip title={`Discount Concept: ${isItemPercent ? 'Percentage (%)' : 'Fixed Price ($)'}. Click % or $ to switch.`}>
+                      {/* Dual Discount Control (% vs $) — Guarded by pos-product_discount */}
+                      <Tooltip
+                        title={
+                          canProductDiscount
+                            ? `Discount Concept: ${isItemPercent ? 'Percentage (%)' : 'Fixed Price ($)'}. Click % or $ to switch.`
+                            : 'អ្នកមិនមានសិទ្ធិបញ្ចុះតម្លៃលើផលិតផលទេ (No permission: Product Discount)'
+                        }
+                      >
                         <div
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
-                            background: discountUnitUSD > 0
+                            background: !canProductDiscount
+                              ? '#f1f5f9'
+                              : discountUnitUSD > 0
                               ? (isDark ? 'rgba(239, 68, 68, 0.15)' : '#fff1f2')
                               : (isDark ? '#1e293b' : '#f8fafc'),
                             border: `1px solid ${
@@ -577,6 +814,7 @@ const PosCart = ({
                             padding: '2px 4px',
                             height: 28,
                             gap: 3,
+                            opacity: canProductDiscount ? 1 : 0.55,
                             boxShadow: discountUnitUSD > 0 ? '0 0 0 1px rgba(244, 63, 94, 0.2)' : 'none',
                             transition: 'all 0.15s ease',
                           }}
@@ -593,7 +831,9 @@ const PosCart = ({
                           >
                             <button
                               type="button"
+                              disabled={!canProductDiscount}
                               onClick={() => {
+                                if (!canProductDiscount) return;
                                 if (!isItemPercent) {
                                   const nextPercent = unitPrice > 0 ? Math.round((discountUnitUSD / unitPrice) * 100) : rawDiscountVal;
                                   const nextDiscountUSD = (unitPrice * Math.min(100, Math.max(0, nextPercent))) / 100;
@@ -615,7 +855,7 @@ const PosCart = ({
                                 fontWeight: 800,
                                 height: 20,
                                 padding: '0 5px',
-                                cursor: 'pointer',
+                                cursor: canProductDiscount ? 'pointer' : 'not-allowed',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
@@ -627,7 +867,9 @@ const PosCart = ({
                             </button>
                             <button
                               type="button"
+                              disabled={!canProductDiscount}
                               onClick={() => {
+                                if (!canProductDiscount) return;
                                 if (isItemPercent) {
                                   const nextFixed = parseFloat(discountUnitUSD.toFixed(2));
                                   const nextDiscountUSD = Math.min(unitPrice, Math.max(0, nextFixed));
@@ -649,7 +891,7 @@ const PosCart = ({
                                 fontWeight: 800,
                                 height: 20,
                                 padding: '0 5px',
-                                cursor: 'pointer',
+                                cursor: canProductDiscount ? 'pointer' : 'not-allowed',
                                 display: 'inline-flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
@@ -665,10 +907,13 @@ const PosCart = ({
                           <input
                             type="text"
                             inputMode="decimal"
+                            disabled={!canProductDiscount}
+                            readOnly={!canProductDiscount}
                             className="pos-clean-number-input"
                             placeholder={isItemPercent ? '0%' : '0.00'}
                             value={rawDiscountVal > 0 ? `${rawDiscountVal}` : ''}
                             onChange={(e) => {
+                              if (!canProductDiscount) return;
                               let rawText = e.target.value.trim();
                               let isPercentInput = isItemPercent;
                               if (rawText.includes('%')) {
@@ -698,11 +943,13 @@ const PosCart = ({
                               fontWeight: 800,
                               fontSize: 12,
                               textAlign: 'center',
+                              cursor: canProductDiscount ? 'text' : 'not-allowed',
                               color: discountUnitUSD > 0 ? '#dc2626' : (isDark ? '#cbd5e1' : '#64748b'),
                             }}
                           />
 
-                          {/* Quick Presets Popover ⚡ */}
+                          {/* Quick Presets Popover ⚡ (only interactive if user canProductDiscount) */}
+                          {canProductDiscount && (
                           <Popover
                             trigger="click"
                             placement="bottom"
@@ -823,9 +1070,10 @@ const PosCart = ({
                               ⚡
                             </button>
                           </Popover>
+                          )}
 
                           {/* Quick Clear "×" Button when discount > 0 */}
-                          {discountUnitUSD > 0 && (
+                          {canProductDiscount && discountUnitUSD > 0 && (
                             <button
                               type="button"
                               onClick={() => {
@@ -869,26 +1117,36 @@ const PosCart = ({
                           border: `1px solid ${isDark ? '#334155' : '#cbd5e1'}`,
                         }}
                       >
-                        <button
-                          type="button"
-                          className="pos-stepper-btn"
-                          onClick={() => updateItemQuantity(index, (item.quantity || 1) - 1)}
-                          style={{
-                            width: 28,
-                            height: 28,
-                            borderRadius: 7,
-                            background: 'transparent',
-                            border: 'none',
-                            color: isDark ? '#f8fafc' : '#0f172a',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
+                        <Tooltip
+                          title={
+                            !canCancelItem && (item.quantity || 1) <= 1
+                              ? 'មិនអាចលុបផលិតផលបានទេ (No permission: Cancel Product)'
+                              : undefined
+                          }
                         >
-                          <MinusOutlined style={{ fontSize: 11 }} />
-                        </button>
+                          <button
+                            type="button"
+                            className="pos-stepper-btn"
+                            disabled={!canCancelItem && (item.quantity || 1) <= 1}
+                            onClick={() => updateItemQuantity(index, (item.quantity || 1) - 1)}
+                            style={{
+                              width: 28,
+                              height: 28,
+                              opacity: !canCancelItem && (item.quantity || 1) <= 1 ? 0.35 : 1,
+                              borderRadius: 7,
+                              background: 'transparent',
+                              border: 'none',
+                              color: isDark ? '#f8fafc' : '#0f172a',
+                              fontWeight: 700,
+                              cursor: !canCancelItem && (item.quantity || 1) <= 1 ? 'not-allowed' : 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
+                          >
+                            <MinusOutlined style={{ fontSize: 11 }} />
+                          </button>
+                        </Tooltip>
 
                         <input
                           type="number"
@@ -958,65 +1216,74 @@ const PosCart = ({
           background: isDark ? 'rgba(15, 23, 42, 0.8)' : '#f8fafc',
         }}
       >
-        {/* Adjustment Quick Buttons: Discount, Tax, Shipping */}
+        {/* Adjustment Quick Buttons: Discount, Tax, Shipping (Guarded by Per-User Permissions) */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginBottom: 10 }}>
-          <Button
-            size="small"
-            className="pos-press"
-            icon={<PercentageOutlined />}
-            onClick={onOpenOrderDiscount}
-            style={{
-              borderRadius: Math.min(8, borderRadius),
-              fontSize: 11,
-              fontWeight: 700,
-              height: 30,
-              color: orderDiscountValue > 0 ? '#ef4444' : undefined,
-              borderColor: orderDiscountValue > 0 ? '#fca5a5' : undefined,
-              background: orderDiscountValue > 0 ? 'rgba(239, 68, 68, 0.08)' : undefined,
-            }}
-          >
-            {orderDiscountValue > 0
-              ? (isOrderDiscountPercent
-                  ? `-${orderDiscountValue}% (-$${orderDiscountAmount.toFixed(2)})`
-                  : `-$${parseFloat(orderDiscountValue).toFixed(2)} (-${orderDiscountPercentEquiv}%)`)
-              : 'Discount (% / $)'}
-          </Button>
+          <Tooltip title={canOrderDiscount ? 'Apply Order Total Discount' : 'អ្នកមិនមានសិទ្ធិបញ្ចុះតម្លៃលើវិក្កយបត្រសរុបទេ (No permission: Order Discount)'}>
+            <Button
+              size="small"
+              className="pos-press"
+              icon={<PercentageOutlined />}
+              disabled={!canOrderDiscount}
+              onClick={onOpenOrderDiscount}
+              style={{
+                borderRadius: Math.min(8, borderRadius),
+                fontSize: 11,
+                fontWeight: 700,
+                height: 30,
+                color: orderDiscountValue > 0 ? '#ef4444' : undefined,
+                borderColor: orderDiscountValue > 0 ? '#fca5a5' : undefined,
+                background: orderDiscountValue > 0 ? 'rgba(239, 68, 68, 0.08)' : undefined,
+              }}
+            >
+              {orderDiscountValue > 0
+                ? (isOrderDiscountPercent
+                    ? `-${orderDiscountValue}% (-$${orderDiscountAmount.toFixed(2)})`
+                    : `-$${parseFloat(orderDiscountValue).toFixed(2)} (-${orderDiscountPercentEquiv}%)`)
+                : 'Discount (% / $)'}
+            </Button>
+          </Tooltip>
 
-          <Button
-            size="small"
-            className="pos-press"
-            icon={<TagOutlined />}
-            onClick={onOpenOrderTax}
-            style={{
-              borderRadius: Math.min(8, borderRadius),
-              fontSize: 11.5,
-              fontWeight: 700,
-              height: 30,
-              color: orderTaxRate > 0 ? primaryColor : undefined,
-              borderColor: orderTaxRate > 0 ? `${primaryColor}66` : undefined,
-              background: orderTaxRate > 0 ? `${primaryColor}15` : undefined,
-            }}
-          >
-            {orderTaxRate > 0 ? `Tax ${orderTaxRate}%` : 'Order Tax'}
-          </Button>
+          <Tooltip title={canOrderTax ? 'Apply / Edit Order Tax' : 'អ្នកមិនមានសិទ្ធិកែប្រែពន្ធលើវិក្កយបត្រទេ (No permission: Order Tax)'}>
+            <Button
+              size="small"
+              className="pos-press"
+              icon={<TagOutlined />}
+              disabled={!canOrderTax}
+              onClick={onOpenOrderTax}
+              style={{
+                borderRadius: Math.min(8, borderRadius),
+                fontSize: 11.5,
+                fontWeight: 700,
+                height: 30,
+                color: orderTaxRate > 0 ? primaryColor : undefined,
+                borderColor: orderTaxRate > 0 ? `${primaryColor}66` : undefined,
+                background: orderTaxRate > 0 ? `${primaryColor}15` : undefined,
+              }}
+            >
+              {orderTaxRate > 0 ? `Tax ${orderTaxRate}%` : 'Order Tax'}
+            </Button>
+          </Tooltip>
 
-          <Button
-            size="small"
-            className="pos-press"
-            icon={<CarOutlined />}
-            onClick={onOpenDeliveryFee}
-            style={{
-              borderRadius: 8,
-              fontSize: 11.5,
-              fontWeight: 700,
-              height: 30,
-              color: shippingFee > 0 ? '#d97706' : undefined,
-              borderColor: shippingFee > 0 ? '#fcd34d' : undefined,
-              background: shippingFee > 0 ? 'rgba(245, 158, 11, 0.08)' : undefined,
-            }}
-          >
-            {shippingFee > 0 ? `+$${shippingFee}` : 'Shipping'}
-          </Button>
+          <Tooltip title={canShipping ? 'Apply / Edit Shipping Fee' : 'អ្នកមិនមានសិទ្ធិកែប្រែថ្លៃដឹកជញ្ជូនទេ (No permission: Shipping Fee)'}>
+            <Button
+              size="small"
+              className="pos-press"
+              icon={<CarOutlined />}
+              disabled={!canShipping}
+              onClick={onOpenDeliveryFee}
+              style={{
+                borderRadius: 8,
+                fontSize: 11.5,
+                fontWeight: 700,
+                height: 30,
+                color: shippingFee > 0 ? '#d97706' : undefined,
+                borderColor: shippingFee > 0 ? '#fcd34d' : undefined,
+                background: shippingFee > 0 ? 'rgba(245, 158, 11, 0.08)' : undefined,
+              }}
+            >
+              {shippingFee > 0 ? `+$${shippingFee}` : 'Shipping'}
+            </Button>
+          </Tooltip>
         </div>
 
         {/* Calculation Rows: Subtotal, Item Discounts, Order Discount, Total Savings */}
@@ -1098,102 +1365,174 @@ const PosCart = ({
           }}
         >
           <div>
-            <div style={{ fontSize: 11, fontWeight: 800, textTransform: 'uppercase', color: primaryColor, letterSpacing: '0.6px' }}>
+            <div style={{ fontSize: 'clamp(10px, 0.85vw, 11px)', fontWeight: 800, textTransform: 'uppercase', color: primaryColor, letterSpacing: '0.6px' }}>
               Total Payable
             </div>
-            <div style={{ fontSize: 13, fontWeight: 700, color: '#059669', marginTop: 2 }}>
-              ៛{totalKHR.toLocaleString()} KHR <span style={{ fontSize: 11, color: '#64748b' }}>• ฿{totalTHB} THB</span>
+            <div style={{ fontSize: 'clamp(11.5px, 0.95vw, 13px)', fontWeight: 700, color: '#059669', marginTop: 2 }}>
+              ៛{totalKHR.toLocaleString()} KHR <span style={{ fontSize: 'clamp(10px, 0.85vw, 11px)', color: '#64748b' }}>• ฿{totalTHB} THB</span>
             </div>
           </div>
           <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: 27, fontWeight: 900, color: primaryColor, lineHeight: 1 }}>
+            <div style={{ fontSize: 'clamp(21px, 2vw, 27px)', fontWeight: 900, color: primaryColor, lineHeight: 1 }}>
               ${grandTotal.toFixed(2)}
             </div>
           </div>
         </div>
 
-        {/* 4. ACTION BUTTONS: Void, Hold, Bill */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginBottom: 8 }}>
-          <Tooltip title="Void / Clear Entire Cart (F8)">
+        {/* 4. ACTION BUTTONS: Void, Hold, Bill (Guarded by Per-User Permissions) */}
+        <div style={{ display: 'grid', gridTemplateColumns: showPrecheckBill ? '1fr 1fr 1fr' : '1fr 1fr', gap: 6, marginBottom: 8 }}>
+          <Tooltip title={canVoidCart ? 'Void / Clear Entire Cart (F8)' : 'អ្នកមិនមានសិទ្ធិ Void / លុបវិក្កយបត្រទាំងមូលទេ (No permission: Void Bill)'}>
             <Button
               danger
               icon={<ClearOutlined />}
               onClick={clearCart}
-              disabled={cart.length === 0}
+              disabled={cart.length === 0 || !canVoidCart}
               className="pos-press"
-              style={{ borderRadius: 10, height: 38, fontWeight: 700, fontSize: 12 }}
+              style={{
+                borderRadius: 10,
+                height: 38,
+                fontWeight: 700,
+                fontSize: 'clamp(11px, 0.95vw, 12px)',
+                background: cart.length === 0 || !canVoidCart ? '#f8fafc' : '#ffffff',
+                color: cart.length === 0 || !canVoidCart ? '#94a3b8' : '#ef4444',
+                borderColor: cart.length === 0 || !canVoidCart ? '#e2e8f0' : '#fca5a5',
+              }}
             >
-              Void <span style={{ fontSize: 10, opacity: 0.75 }}>F8</span>
+              Void <span className="pos-kbd-hint" style={{ fontSize: 10, opacity: 0.75 }}>F8</span>
             </Button>
           </Tooltip>
 
-          <Tooltip title="Hold / Suspend Order (F7)">
+          <Tooltip title={!canHold ? 'អ្នកមិនមានសិទ្ធិ Hold / រក្សាទុកវិក្កយបត្រទេ (No permission: Hold Bill)' : (isTableOrderActive ? 'Save order to Table & Kitchen (F7)' : 'Hold / Suspend Walk-in Order (F7)')}>
             <Button
               icon={<PauseCircleOutlined />}
               onClick={onHoldOrder}
-              disabled={cart.length === 0}
+              disabled={cart.length === 0 || !canHold}
               className="pos-press"
-              style={{ borderRadius: 10, height: 38, fontWeight: 700, fontSize: 12, color: '#d97706', borderColor: '#fcd34d' }}
+              style={{
+                borderRadius: 10,
+                height: 38,
+                fontWeight: 700,
+                fontSize: 'clamp(11px, 0.95vw, 12px)',
+                background: cart.length === 0 || !canHold ? '#f8fafc' : '#fffbeb',
+                color: cart.length === 0 || !canHold ? '#94a3b8' : '#b45309',
+                borderColor: cart.length === 0 || !canHold ? '#e2e8f0' : '#fcd34d',
+              }}
             >
-              Hold <span style={{ fontSize: 10, opacity: 0.75 }}>F7</span>
+              {isTableOrderActive ? 'Save Table' : 'Hold'} <span className="pos-kbd-hint" style={{ fontSize: 10, opacity: 0.75 }}>F7</span>
             </Button>
           </Tooltip>
 
-          <Tooltip title="Print Pre-check Table Bill (F6)">
-            <Button
-              icon={<PrinterOutlined />}
-              onClick={onPrintBill}
-              disabled={cart.length === 0}
-              className="pos-press"
-              style={{ borderRadius: 10, height: 38, fontWeight: 700, fontSize: 12, color: '#0284c7', borderColor: '#7dd3fc' }}
-            >
-              Bill <span style={{ fontSize: 10, opacity: 0.75 }}>F6</span>
-            </Button>
-          </Tooltip>
+          {showPrecheckBill && (
+            <Tooltip title={canPrintBill ? 'Print Pre-check Table Bill (F6)' : 'អ្នកមិនមានសិទ្ធិព្រីនវិក្កយបត្រមុនគិតលុយទេ (No permission: Print Bill)'}>
+              <Button
+                icon={<PrinterOutlined />}
+                onClick={onPrintBill}
+                disabled={cart.length === 0 || !canPrintBill}
+                className="pos-press"
+                style={{
+                  borderRadius: 10,
+                  height: 38,
+                  fontWeight: 700,
+                  fontSize: 'clamp(11px, 0.95vw, 12px)',
+                  background: cart.length === 0 || !canPrintBill ? '#f8fafc' : '#ffffff',
+                  color: cart.length === 0 || !canPrintBill ? '#94a3b8' : '#0284c7',
+                  borderColor: cart.length === 0 || !canPrintBill ? '#e2e8f0' : '#7dd3fc',
+                }}
+              >
+                Bill <span className="pos-kbd-hint" style={{ fontSize: 10, opacity: 0.75 }}>F6</span>
+              </Button>
+            </Tooltip>
+          )}
         </div>
 
-        {/* Primary Pay / Checkout Button with Gradient & Shortcut Tag */}
-        <Button
-          type="primary"
-          block
-          size="large"
-          icon={<CreditCardOutlined style={{ fontSize: 18 }} />}
-          onClick={onOpenCheckout}
-          disabled={cart.length === 0}
-          className="pos-checkout-btn pos-press"
-          style={{
-            height: 52,
-            borderRadius: cardBorderRadius,
-            fontSize: 16,
-            fontWeight: 800,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 10,
-            background: cart.length > 0 ? `linear-gradient(135deg, ${primaryColor} 0%, #1D4ED8 100%)` : undefined,
-            boxShadow: cart.length > 0 ? `0 8px 24px ${primaryColor}55` : 'none',
-            border: 'none',
-            cursor: cart.length === 0 ? 'not-allowed' : 'pointer',
-          }}
-        >
-          <span>CHECKOUT</span>
-          <span style={{ fontSize: 17, fontWeight: 900 }}>(${grandTotal.toFixed(2)})</span>
-          <Tag
+        {/* Primary Pay / Checkout Button with Crisp Disabled & Active Contrast */}
+        <Tooltip title={!canCheckout ? 'អ្នកមិនមានសិទ្ធិ Checkout លក់ក្នុង POS ទេ (No permission: Complete Sale & Checkout)' : undefined}>
+          <Button
+            type="primary"
+            block
+            size="large"
+            icon={<CreditCardOutlined style={{ fontSize: 'clamp(16px, 1.3vw, 18px)' }} />}
+            onClick={onOpenCheckout}
+            disabled={cart.length === 0 || !canCheckout}
+            className="pos-checkout-btn pos-press"
+            style={{
+              height: 'clamp(44px, 5.8vh, 52px)',
+              borderRadius: cardBorderRadius,
+              fontSize: 'clamp(14px, 1.25vw, 16px)',
+              fontWeight: 800,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              background: cart.length > 0 && canCheckout ? `linear-gradient(135deg, ${primaryColor} 0%, #1D4ED8 100%)` : '#e2e8f0',
+              color: cart.length > 0 && canCheckout ? '#ffffff' : '#64748b',
+              boxShadow: cart.length > 0 && canCheckout ? `0 8px 24px ${primaryColor}55` : 'none',
+              border: 'none',
+              cursor: cart.length === 0 || !canCheckout ? 'not-allowed' : 'pointer',
+            }}
+          >
+            <span>CHECKOUT</span>
+            <span style={{ fontSize: 'clamp(14.5px, 1.35vw, 17px)', fontWeight: 900 }}>(${grandTotal.toFixed(2)})</span>
+            <Tag
+            className="pos-kbd-hint"
             style={{
               borderRadius: 6,
               fontSize: 11,
               fontWeight: 800,
               padding: '1px 6px',
               margin: 0,
-              background: 'rgba(255, 255, 255, 0.25)',
+              background: cart.length > 0 ? 'rgba(255, 255, 255, 0.25)' : 'rgba(15, 23, 42, 0.08)',
               border: 'none',
-              color: '#ffffff',
+              color: cart.length > 0 ? '#ffffff' : '#475569',
             }}
           >
             ↵ Enter / F4
           </Tag>
         </Button>
+        </Tooltip>
       </div>
+
+      {allowActiveTableQr && (
+        <PosTableQrModal
+          visible={tableQrOpen}
+          onClose={() => setTableQrOpen(false)}
+          table={
+            activeTableObj || {
+              id: selectedTableId || '',
+              name: currentTable,
+              floor_name: 'Main Area',
+              seats: 4,
+              type: showRoomsOnly ? 'room' : 'table',
+            }
+          }
+          storeSlug={posProfile?.billerSlug || ''}
+          storeName={posProfile?.billerName || 'Aura eMenu'}
+          billerId={posProfile?.billerId || null}
+          isBranchEmenuOn={isBranchEmenuOn}
+          onStoreEmenuEnabled={onStoreEmenuEnabled}
+          primaryColor={primaryColor}
+        />
+      )}
+
+      {allowQrInCart && (
+        <PosTableQrModal
+          visible={takeawayQrOpen}
+          onClose={() => setTakeawayQrOpen(false)}
+          table={{
+            id: 'takeaway-counter',
+            name: 'Takeaway / Pickup',
+            floor_name: 'Counter Self-Order',
+            type: 'takeaway',
+            isTakeaway: true,
+          }}
+          storeSlug={posProfile?.billerSlug || ''}
+          storeName={posProfile?.billerName || 'Aura eMenu'}
+          billerId={posProfile?.billerId || null}
+          isBranchEmenuOn={isBranchEmenuOn}
+          onStoreEmenuEnabled={onStoreEmenuEnabled}
+          primaryColor={primaryColor}
+        />
+      )}
     </div>
   );
 };

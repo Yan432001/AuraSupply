@@ -53,9 +53,14 @@ import {
 import { useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
 import { formatCurrency } from '../../utils/uiTheme';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
+import { useAdminModules } from '../../hooks/useAdminModules';
 import { useTranslation } from '../../contexts/LanguageContext';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
+import BpasItemEditModal from '../../components/common/BpasItemEditModal';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -67,11 +72,12 @@ const BpasPurchasesWorkspace = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const adminTheme = useAdminTheme();
+  const { isSubmoduleOpen, moduleState } = useAdminModules() || {};
   const themeTokens = adminTheme?.themeTokens || adminTheme || {};
 
   // Navigation search params
   const searchParams = new URLSearchParams(location.search);
-  const initialTab = searchParams.get('tab') || 'list';
+  const initialTab = searchParams.get('tab') || (location.pathname.endsWith('/add') ? 'form' : 'list');
 
   // State management
   const [activeTab, setActiveTab] = useState(initialTab);
@@ -100,24 +106,57 @@ const BpasPurchasesWorkspace = () => {
   const [supplierFilter, setSupplierFilter] = useState('all');
   const [warehouseFilter, setWarehouseFilter] = useState('all');
   const [pagination, setPagination] = useState({ page: 1, limit: 20, totalRecords: 0 });
+  const purchaseSelection = useTableBulkSelection({ dataSource: purchases, rowKey: 'id' });
 
-  // Metadata (Suppliers, Warehouses, Units, Next Ref)
+  // Metadata (Suppliers, Warehouses, Units, Next Ref, Live Procurement Submodule Flags)
   const [metadata, setMetadata] = useState({
     suppliers: [],
     warehouses: [],
     units: [],
-    nextReference: ''
+    nextReference: '',
+    stockReceivedEnabled: undefined,
+    purchaseRequestEnabled: undefined,
+    purchaseOrderEnabled: undefined,
   });
+
+  // Authoritative live procurement workflow flags (AURA_v1 concept):
+  // - stockReceivedEnabled = true  -> GRN required (Purchase starts Pending/Ordered; stock added via Stock Received)
+  // - stockReceivedEnabled = false -> Direct Receive (Setting Purchase status = Received adds stock immediately!)
+  const stockReceivedEnabled = useMemo(() => {
+    if (metadata.stockReceivedEnabled !== undefined) return Boolean(metadata.stockReceivedEnabled);
+    return isSubmoduleOpen ? Boolean(isSubmoduleOpen('stock_received')) : true;
+  }, [metadata.stockReceivedEnabled, isSubmoduleOpen, moduleState]);
+
+  const purchaseRequestEnabled = useMemo(() => {
+    if (metadata.purchaseRequestEnabled !== undefined) return Boolean(metadata.purchaseRequestEnabled);
+    return isSubmoduleOpen ? Boolean(isSubmoduleOpen('purchase_request')) : true;
+  }, [metadata.purchaseRequestEnabled, isSubmoduleOpen, moduleState]);
+
+  const purchaseOrderEnabled = useMemo(() => {
+    if (metadata.purchaseOrderEnabled !== undefined) return Boolean(metadata.purchaseOrderEnabled);
+    return isSubmoduleOpen ? Boolean(isSubmoduleOpen('purchase_order')) : true;
+  }, [metadata.purchaseOrderEnabled, isSubmoduleOpen, moduleState]);
 
   // Modals state
   const [viewModalVisible, setViewModalVisible] = useState(false);
   const [selectedPurchase, setSelectedPurchase] = useState(null);
   const [viewLoading, setViewLoading] = useState(false);
+  const [editItemModalOpen, setEditItemModalOpen] = useState(false);
+  const [editingFormItem, setEditingFormItem] = useState(null);
 
   // Receiving Modal state
   const [receiveModalVisible, setReceiveModalVisible] = useState(false);
   const [receiveItems, setReceiveItems] = useState([]);
   const [submittingReceive, setSubmittingReceive] = useState(false);
+  const [receiveMeta, setReceiveMeta] = useState({
+    re_reference_no: '',
+    si_reference_no: '',
+    dn_reference: '',
+    received_by: '',
+    warehouse_id: null,
+    note: '',
+  });
+  const [sourcePoMeta, setSourcePoMeta] = useState(null);
 
   // Payment Modal state
   const [paymentModalVisible, setPaymentModalVisible] = useState(false);
@@ -154,7 +193,13 @@ const BpasPurchasesWorkspace = () => {
         params: { search: query, limit: 30 }
       });
       if (res.data && res.data.data) {
-        setAvailableProducts(res.data.data);
+        const seen = new Set();
+        const unique = res.data.data.filter(p => {
+          if (!p || !p.id || seen.has(p.id)) return false;
+          seen.add(p.id);
+          return true;
+        });
+        setAvailableProducts(unique);
       }
     } catch (err) {
       console.error('Failed to search products:', err);
@@ -204,6 +249,115 @@ const BpasPurchasesWorkspace = () => {
     fetchMetadata();
     fetchProductsForPicker('');
   }, []);
+
+  // React to URL query / route changes (?tab=form, ?po_id=, ?pr_id=)
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const queryTab = params.get('tab');
+    const queryPoId = params.get('po_id') || params.get('purchase_order_id');
+    const queryPrId = params.get('pr_id') || params.get('purchase_request_id');
+    const defaultStatus = stockReceivedEnabled ? 'pending' : 'received';
+
+    if (queryPoId) {
+      setActiveTab('form');
+      axios.get(`/api/admin/purchase_orders/${queryPoId}`).then((res) => {
+        const po = res.data?.data;
+        if (po) {
+          setEditingPurchaseId(null);
+          setSourcePoMeta({
+            purchase_order_id: po.id,
+            order_ref: po.reference_no || '',
+            request_ref: po.purchase_ref || '',
+          });
+          purchaseForm.setFieldsValue({
+            supplier_id: po.supplier_id,
+            warehouse_id: po.warehouse_id,
+            date: new Date().toISOString().slice(0, 10),
+            status: defaultStatus,
+            order_discount: parseFloat(po.order_discount || 0),
+            order_tax: parseFloat(po.order_tax || 0),
+            shipping: parseFloat(po.shipping || 0),
+            paid: 0,
+            paid_by: 'cash',
+            note: `Purchase created from PO ${po.reference_no}${po.note ? ` - ${po.note}` : ''}`,
+          });
+          setFormItems((po.items || []).map((it, idx) => ({
+            key: `po_${it.id || idx}_${Date.now()}`,
+            product_id: it.product_id,
+            product_code: it.product_code || it.current_product_code || '',
+            product_name: it.product_name || it.current_product_name || 'Product',
+            option_id: it.option_id || null,
+            variant_name: it.variant_name || null,
+            product_unit_id: it.product_unit_id || 1,
+            product_unit_code: it.product_unit_code || 'Unit',
+            quantity: parseFloat(it.quantity || 1),
+            unit_cost: parseFloat(it.unit_cost || 0),
+            item_discount: parseFloat(it.item_discount || 0),
+            item_tax: parseFloat(it.item_tax || 0),
+            subtotal: parseFloat(it.subtotal || ((parseFloat(it.quantity || 1) * parseFloat(it.unit_cost || 0)) || 0)),
+          })));
+          message.success(`Loaded Purchase Order ${po.reference_no} into purchase form.`);
+        }
+      }).catch((err) => {
+        console.warn('Failed to preload PO into purchase form:', err?.message || err);
+      });
+    } else if (queryPrId) {
+      setActiveTab('form');
+      axios.get(`/api/admin/purchase_requests/${queryPrId}`).then((res) => {
+        const pr = res.data?.data;
+        if (pr) {
+          setEditingPurchaseId(null);
+          setSourcePoMeta({
+            purchase_request_id: pr.id,
+            request_ref: pr.reference_no || '',
+          });
+          purchaseForm.setFieldsValue({
+            supplier_id: pr.supplier_id || metadata.suppliers[0]?.id || 1,
+            warehouse_id: pr.warehouse_id || metadata.warehouses[0]?.id || 1,
+            date: new Date().toISOString().slice(0, 10),
+            status: defaultStatus,
+            order_discount: parseFloat(pr.order_discount || 0),
+            order_tax: parseFloat(pr.order_tax || 0),
+            shipping: parseFloat(pr.shipping || 0),
+            paid: 0,
+            paid_by: 'cash',
+            note: `Purchase created from PR ${pr.reference_no}${pr.note ? ` - ${pr.note}` : ''}`,
+          });
+          setFormItems((pr.items || []).map((it, idx) => ({
+            key: `pr_${it.id || idx}_${Date.now()}`,
+            product_id: it.product_id,
+            product_code: it.product_code || it.current_product_code || '',
+            product_name: it.product_name || it.current_product_name || 'Product',
+            option_id: it.option_id || null,
+            variant_name: it.variant_name || null,
+            product_unit_id: it.product_unit_id || 1,
+            product_unit_code: it.product_unit_code || 'Unit',
+            quantity: parseFloat(it.quantity || 1),
+            unit_cost: parseFloat(it.unit_cost || 0),
+            item_discount: parseFloat(it.item_discount || 0),
+            item_tax: parseFloat(it.item_tax || 0),
+            subtotal: parseFloat(it.subtotal || ((parseFloat(it.quantity || 1) * parseFloat(it.unit_cost || 0)) || 0)),
+          })));
+          message.success(`Loaded Purchase Request ${pr.reference_no} into purchase form.`);
+        }
+      }).catch((err) => {
+        console.warn('Failed to preload PR into purchase form:', err?.message || err);
+      });
+    } else if (queryTab === 'form' || location.pathname.endsWith('/add')) {
+      setEditingPurchaseId(null);
+      setSourcePoMeta(null);
+      purchaseForm.setFieldsValue({
+        reference_no: metadata.nextReference || purchaseForm.getFieldValue('reference_no'),
+        supplier_id: purchaseForm.getFieldValue('supplier_id') || metadata.suppliers[0]?.id || 1,
+        warehouse_id: purchaseForm.getFieldValue('warehouse_id') || metadata.warehouses[0]?.id || 1,
+        date: new Date().toISOString().slice(0, 10),
+        status: defaultStatus,
+      });
+      setActiveTab('form');
+    } else if (queryTab === 'list') {
+      setActiveTab('list');
+    }
+  }, [location.search, location.pathname, stockReceivedEnabled]);
 
   useEffect(() => {
     fetchPurchases();
@@ -280,12 +434,25 @@ const BpasPurchasesWorkspace = () => {
     setSubmittingReceive(true);
     try {
       const res = await axios.post(`${API_BASE}/${selectedPurchase.id}/receive`, {
-        items: itemsToSubmit
+        items: itemsToSubmit,
+        warehouse_id: receiveMeta.warehouse_id || selectedPurchase.warehouseId,
+        re_reference_no: receiveMeta.re_reference_no || undefined,
+        si_reference_no: receiveMeta.si_reference_no || undefined,
+        dn_reference: receiveMeta.dn_reference || undefined,
+        received_by: receiveMeta.received_by || undefined,
+        note: receiveMeta.note || undefined,
       });
 
       if (res.data && res.data.status) {
-        message.success(t('goods_received_successfully', 'Goods received and inventory updated successfully!'));
+        const grnRef = res.data?.data?.latestStockReceived?.referenceNo;
+        window.dispatchEvent(new Event('aura_live_products_updated'));
+        message.success(
+          grnRef
+            ? `${t('goods_received_successfully', 'Goods received!')} (GRN: ${grnRef})`
+            : t('goods_received_successfully', 'Goods received and inventory updated successfully!')
+        );
         setReceiveModalVisible(false);
+        setReceiveMeta({ re_reference_no: '', si_reference_no: '', dn_reference: '', received_by: '', warehouse_id: null, note: '' });
         fetchPurchases();
         if (viewModalVisible && selectedPurchase?.id) {
           handleViewPurchase(selectedPurchase.id);
@@ -348,12 +515,19 @@ const BpasPurchasesWorkspace = () => {
     }
   };
 
-  // Transition Workflow Status
+  // Transition Workflow Status (including Direct Receive -> Stock-In when Stock Received GRN is OFF)
   const handleStatusChange = async (purchaseId, newStatus) => {
     try {
       const res = await axios.put(`${API_BASE}/${purchaseId}/status`, { status: newStatus });
       if (res.data && res.data.status) {
-        message.success(t('status_updated', `Purchase status transitioned to ${newStatus}`));
+        message.success(
+          newStatus === 'received'
+            ? t('direct_receive_success', 'ទទួលចូលស្តុកផ្ទាល់បានជោគជ័យ! (Purchase marked Received & Stock updated)')
+            : t('status_updated', `Purchase status transitioned to ${newStatus}`)
+        );
+        if (newStatus === 'received' || newStatus === 'cancelled') {
+          window.dispatchEvent(new Event('aura_live_products_updated'));
+        }
         fetchPurchases();
         if (viewModalVisible) {
           handleViewPurchase(purchaseId);
@@ -428,7 +602,7 @@ const BpasPurchasesWorkspace = () => {
         supplier_id: metadata.suppliers[0]?.id || 1,
         warehouse_id: metadata.warehouses[0]?.id || 1,
         date: new Date().toISOString().slice(0, 10),
-        status: 'received',
+        status: stockReceivedEnabled ? 'pending' : 'received',
         order_discount: 0,
         order_tax: 0,
         shipping: 0,
@@ -496,6 +670,34 @@ const BpasPurchasesWorkspace = () => {
     setFormItems(updated);
   };
 
+  // Save changes from BpasItemEditModal (Product Unit, Expiry, Tax, Discount, Unit Cost, Description)
+  const handleSavePurchaseModalItem = (updatedItem) => {
+    setFormItems((prev) =>
+      prev.map((it) => {
+        if (it.key !== updatedItem.key) return it;
+        const qty = Number(updatedItem.unit_quantity ?? updatedItem.quantity ?? it.quantity) || 1;
+        const cost = Number(updatedItem.unit_cost ?? updatedItem.real_unit_cost ?? it.unit_cost) || 0;
+        const disc = Number(updatedItem.item_discount || 0);
+        const tax = Number(updatedItem.item_tax || 0);
+        const sub = Number(updatedItem.subtotal) || Math.max(0, qty * cost - disc + tax);
+        return {
+          ...it,
+          ...updatedItem,
+          quantity: qty,
+          unit_quantity: qty,
+          unit_cost: cost,
+          product_unit_id: updatedItem.product_unit_id || updatedItem.unit_id || it.product_unit_id,
+          product_unit_code: updatedItem.product_unit_code || updatedItem.unit_name || it.product_unit_code,
+          item_discount: disc,
+          item_tax: tax,
+          expiry: updatedItem.expiry || null,
+          subtotal: sub,
+        };
+      })
+    );
+    setEditItemModalOpen(false);
+  };
+
   // Calculate Form Totals
   const formCalculations = useMemo(() => {
     const itemsSubtotal = formItems.reduce((acc, it) => acc + (parseFloat(it.subtotal) || 0), 0);
@@ -528,16 +730,20 @@ const BpasPurchasesWorkspace = () => {
     try {
       const payload = {
         ...values,
+        ...(sourcePoMeta || {}),
         items: formItems.map(it => ({
           product_id: it.product_id,
           product_code: it.product_code,
           product_name: it.product_name,
           option_id: it.option_id,
           product_unit_id: it.product_unit_id,
+          product_unit_code: it.product_unit_code,
           quantity: it.quantity,
           unit_cost: it.unit_cost,
           item_discount: it.item_discount,
           item_tax: it.item_tax,
+          expiry: it.expiry || null,
+          description: it.description || '',
           subtotal: it.subtotal
         }))
       };
@@ -550,6 +756,10 @@ const BpasPurchasesWorkspace = () => {
         message.success(t('purchase_created_successfully', 'Purchase order created successfully!'));
       }
 
+      if (values.status === 'received') {
+        window.dispatchEvent(new Event('aura_live_products_updated'));
+      }
+      setSourcePoMeta(null);
       setActiveTab('list');
       fetchPurchases();
       fetchMetadata();
@@ -640,8 +850,28 @@ const BpasPurchasesWorkspace = () => {
       title: t('purchase_status', 'Status'),
       dataIndex: 'status',
       key: 'status',
-      width: 140,
-      render: (val) => getStatusTag(val)
+      width: 175,
+      render: (val, record) => (
+        <div>
+          <div>{getStatusTag(val)}</div>
+          {(record.totalQuantity > 0 || record.stockReceivedCount > 0) && (
+            <div style={{ marginTop: 4, display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              <Tag color="cyan" style={{ fontSize: 11, margin: 0 }}>
+                {parseFloat(record.totalReceivedQuantity || 0)}/{parseFloat(record.totalQuantity || 0)} Rcvd
+              </Tag>
+              {record.stockReceivedCount > 0 && (
+                <Tag
+                  color="blue"
+                  style={{ fontSize: 11, margin: 0, cursor: 'pointer' }}
+                  onClick={() => navigate('/admins/stock-received')}
+                >
+                  {record.stockReceivedCount} GRN
+                </Tag>
+              )}
+            </div>
+          )}
+        </div>
+      )
     },
     {
       title: t('grand_total', 'Grand Total'),
@@ -695,13 +925,38 @@ const BpasPurchasesWorkspace = () => {
             label: t('view_details', 'View Details'),
             onClick: () => handleViewPurchase(record.id)
           },
-          {
-            key: 'receive',
-            icon: <InboxOutlined style={{ color: '#16a34a' }} />,
-            label: t('receive_goods', 'Receive Goods'),
-            disabled: isReceived || isCancelled,
-            onClick: () => handleOpenReceiveModal(record)
-          },
+          ...(!(isReceived || isCancelled || record.status === 'returned')
+            ? (stockReceivedEnabled
+                ? [
+                    {
+                      key: 'add_stock_received',
+                      icon: <InboxOutlined style={{ color: '#2563eb' }} />,
+                      label: t('add_stock_received', 'Add Stock Received (GRN)'),
+                      onClick: () => navigate(`/admins/stock-received/add?purchase_id=${record.id}`)
+                    },
+                    {
+                      key: 'receive',
+                      icon: <CheckCircleOutlined style={{ color: '#16a34a' }} />,
+                      label: t('receive_goods_quick', 'Receive Goods (Quick GRN)'),
+                      onClick: () => handleOpenReceiveModal(record)
+                    }
+                  ]
+                : [
+                    {
+                      key: 'direct_receive',
+                      icon: <CheckCircleOutlined style={{ color: '#16a34a' }} />,
+                      label: t('direct_receive_stock', 'Receive Into Stock (Direct / ចូលស្តុកផ្ទាល់)'),
+                      onClick: () => {
+                        Modal.confirm({
+                          title: t('confirm_direct_receive', 'ទទួលទំនិញចូលស្តុកផ្ទាល់? (Direct Stock-In)'),
+                          content: t('confirm_direct_receive_desc', `Mark purchase ${record.referenceNo} as Received and immediately add all remaining items into warehouse stock without a separate GRN?`),
+                          okText: t('yes_receive_now', 'Yes, Receive Into Stock'),
+                          onOk: () => handleStatusChange(record.id, 'received')
+                        });
+                      }
+                    }
+                  ])
+            : []),
           {
             key: 'payment',
             icon: <DollarOutlined style={{ color: '#d97706' }} />,
@@ -766,7 +1021,7 @@ const BpasPurchasesWorkspace = () => {
   ];
 
   return (
-    <div style={{ padding: '24px', minHeight: '100vh', background: themeTokens.colorBgLayout || '#f8fafc' }}>
+    <div style={{ padding: '24px', minHeight: '100vh', background: themeTokens.colorBgLayout || (adminTheme?.isDark ? '#0b1120' : '#f8fafc') }}>
       {/* Header and Action Banner */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
         <div>
@@ -801,6 +1056,52 @@ const BpasPurchasesWorkspace = () => {
           )}
         </Space>
       </div>
+
+      {/* Active Procurement Workflow Pipeline Banner (Synced with Module Settings & AURA_v1) */}
+      <Alert
+        type={stockReceivedEnabled ? 'info' : 'success'}
+        showIcon
+        style={{ marginBottom: 16, borderRadius: 10 }}
+        message={
+          <Space wrap size={6}>
+            <Text strong>Procurement Workflow:</Text>
+            {purchaseRequestEnabled && (
+              <>
+                <Button size="small" type="link" style={{ padding: 0, height: 'auto' }} onClick={() => navigate('/admins/purchase_requests')}>
+                  1. Purchase Request (PR)
+                </Button>
+                <Text type="secondary">→</Text>
+              </>
+            )}
+            {purchaseOrderEnabled && (
+              <>
+                <Button size="small" type="link" style={{ padding: 0, height: 'auto' }} onClick={() => navigate('/admins/purchases_orders')}>
+                  {purchaseRequestEnabled ? '2.' : '1.'} Purchase Order (PO)
+                </Button>
+                <Text type="secondary">→</Text>
+              </>
+            )}
+            <Tag color="blue" style={{ margin: 0, fontWeight: 700 }}>
+              Purchase Final (Invoice)
+            </Tag>
+            <Text type="secondary">→</Text>
+            {stockReceivedEnabled ? (
+              <Button size="small" type="link" style={{ padding: 0, height: 'auto', fontWeight: 700 }} onClick={() => navigate('/admins/stock-received')}>
+                Stock Received (GRN → +Stock)
+              </Button>
+            ) : (
+              <Tag color="green" style={{ margin: 0, fontWeight: 700 }}>
+                Direct Receive Mode (Status = Received → ចូលស្តុកផ្ទាល់ភ្លាមៗ)
+              </Tag>
+            )}
+          </Space>
+        }
+        description={
+          stockReceivedEnabled
+            ? 'Stock Received (GRN) sub-module is ON — new Purchases start as Pending/Ordered, and inventory is added when you click "Add Stock Received". Turn OFF "Stock Received" in Module Settings to receive stock directly on Purchase Final.'
+            : 'Stock Received (GRN) sub-module is OFF — setting a Purchase status to "Received" immediately adds stock directly into the selected warehouse without requiring a separate Stock Received voucher.'
+        }
+      />
 
       {/* Top Metrics Cards (5 evenly spaced cards in one row) */}
       <div
@@ -932,11 +1233,28 @@ const BpasPurchasesWorkspace = () => {
             </Row>
           </div>
 
+          <ListBulkActionsBar
+            selectedCount={purchaseSelection.selectedCount}
+            totalCount={pagination.totalRecords || purchases.length}
+            itemLabel={t('purchases', 'purchases')}
+            onExportSelected={() => purchaseSelection.exportSelected({ columns, fileName: 'aura_purchases' })}
+            onBulkDelete={() =>
+              purchaseSelection.runBulkDelete(
+                (id) => axios.delete(`${API_BASE}/${id}`),
+                { onRefresh: fetchPurchases, entityLabel: 'purchase order' }
+              )
+            }
+            bulkDeleting={purchaseSelection.bulkDeleting}
+            onClear={purchaseSelection.clearSelection}
+          />
+
           {/* Purchases Table */}
           <Table
             columns={columns}
             dataSource={purchases}
             rowKey="id"
+            rowSelection={purchaseSelection.rowSelection}
+            onRow={buildDetailRowProps((record) => handleViewPurchase(record.id))}
             loading={loading}
             pagination={{
               current: pagination.page,
@@ -951,7 +1269,15 @@ const BpasPurchasesWorkspace = () => {
         </Card>
       ) : (
         /* Add / Edit Purchase Form */
-        <Card bordered={false} style={{ borderRadius: 8, boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+        <Card
+          bordered={false}
+          style={{
+            borderRadius: 8,
+            background: adminTheme?.isDark ? (adminTheme.card || '#111827') : '#ffffff',
+            borderColor: adminTheme?.isDark ? (adminTheme.border || 'rgba(255,255,255,0.1)') : '#e2e8f0',
+            boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+          }}
+        >
           <div style={{ marginBottom: 20 }}>
             <Title level={4} style={{ margin: 0 }}>
               {editingPurchaseId ? t('edit_purchase', 'Edit Purchase Order') : t('new_purchase_order', 'Create New Purchase Order')}
@@ -965,6 +1291,13 @@ const BpasPurchasesWorkspace = () => {
             form={purchaseForm}
             layout="vertical"
             onFinish={handleSubmitPurchaseForm}
+            onFinishFailed={(errInfo) => {
+              const missing = errInfo.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+              message.warning({
+                content: `សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`,
+                duration: 4
+              });
+            }}
           >
             <Row gutter={16}>
               <Col xs={24} md={6}>
@@ -1007,11 +1340,18 @@ const BpasPurchasesWorkspace = () => {
                   name="status"
                   label={t('purchase_status', 'Purchase Status')}
                   rules={[{ required: true }]}
+                  extra={
+                    stockReceivedEnabled
+                      ? 'Stock Received (GRN) is ON — create as Pending/Ordered then receive via Stock Received.'
+                      : 'Stock Received (GRN) is OFF — choose Received to post stock directly into warehouse.'
+                  }
                 >
                   <Select>
-                    <Option value="received">{t('status_received_desc', 'Received (Stock added immediately)')}</Option>
+                    {!stockReceivedEnabled && (
+                      <Option value="received">{t('status_received_desc', 'Received (Direct Stock-In / ចូលស្តុកផ្ទាល់)')}</Option>
+                    )}
+                    <Option value="pending">{t('status_pending_desc', 'Pending (Awaiting Stock Receive / Approval)')}</Option>
                     <Option value="ordered">{t('status_ordered_desc', 'Ordered (Awaiting shipment)')}</Option>
-                    <Option value="pending">{t('status_pending_desc', 'Pending Approval')}</Option>
                     <Option value="draft">{t('status_draft_desc', 'Draft')}</Option>
                   </Select>
                 </Form.Item>
@@ -1044,7 +1384,15 @@ const BpasPurchasesWorkspace = () => {
             </Divider>
 
             {/* Product Quick-Add Search Bar */}
-            <div style={{ marginBottom: 16, background: '#f1f5f9', padding: 12, borderRadius: 6 }}>
+            <div
+              style={{
+                marginBottom: 16,
+                background: adminTheme?.isDark ? (adminTheme.cardMuted || 'rgba(255,255,255,0.04)') : '#f1f5f9',
+                padding: 12,
+                borderRadius: 8,
+                border: `1px solid ${adminTheme?.isDark ? (adminTheme.border || 'rgba(255,255,255,0.1)') : '#e2e8f0'}`,
+              }}
+            >
               <Row gutter={12} align="middle">
                 <Col xs={24} md={18}>
                   <Select
@@ -1061,15 +1409,15 @@ const BpasPurchasesWorkspace = () => {
                       }
                     }}
                   >
-                    {availableProducts.map(p => (
-                      <Option key={p.id} value={p.id}>
+                    {availableProducts.map((p, idx) => (
+                      <Option key={`${p.id}-${idx}`} value={p.id}>
                         {p.code} - {p.name} (Cost: {formatCurrency(p.cost || 0)})
                       </Option>
                     ))}
                   </Select>
                 </Col>
                 <Col xs={24} md={6}>
-                  <Text type="secondary" style={{ fontSize: 13 }}>
+                  <Text type="secondary" style={{ fontSize: 13, color: adminTheme?.isDark ? adminTheme.subtext : undefined }}>
                     {availableProducts.length} {t('products_available', 'products available in catalog')}
                   </Text>
                 </Col>
@@ -1164,22 +1512,42 @@ const BpasPurchasesWorkspace = () => {
                 {
                   title: '',
                   key: 'remove',
-                  width: 60,
+                  width: 90,
                   align: 'center',
                   render: (_, item) => (
-                    <Button
-                      type="text"
-                      danger
-                      icon={<DeleteOutlined />}
-                      onClick={() => handleRemoveFormItem(item.key)}
-                    />
+                    <Space size={4}>
+                      <Tooltip title={t('edit_item_detail', 'Edit Item Details & Unit')}>
+                        <Button
+                          type="text"
+                          icon={<EditOutlined style={{ color: '#2563eb' }} />}
+                          onClick={() => {
+                            setEditingFormItem(item);
+                            setEditItemModalOpen(true);
+                          }}
+                        />
+                      </Tooltip>
+                      <Button
+                        type="text"
+                        danger
+                        icon={<DeleteOutlined />}
+                        onClick={() => handleRemoveFormItem(item.key)}
+                      />
+                    </Space>
                   )
                 }
               ]}
             />
 
             {/* Calculations Summary Section */}
-            <div style={{ marginTop: 24, padding: 16, background: '#f8fafc', borderRadius: 8 }}>
+            <div
+              style={{
+                marginTop: 24,
+                padding: 16,
+                background: adminTheme?.isDark ? (adminTheme.cardMuted || 'rgba(255,255,255,0.04)') : '#f8fafc',
+                borderRadius: 8,
+                border: `1px solid ${adminTheme?.isDark ? (adminTheme.border || 'rgba(255,255,255,0.1)') : '#e2e8f0'}`,
+              }}
+            >
               <Row gutter={24}>
                 <Col xs={24} md={12}>
                   <Row gutter={16}>
@@ -1219,7 +1587,14 @@ const BpasPurchasesWorkspace = () => {
                 </Col>
 
                 <Col xs={24} md={12}>
-                  <Card size="small" style={{ background: '#fff', borderRadius: 6 }}>
+                  <Card
+                    size="small"
+                    style={{
+                      background: adminTheme?.isDark ? (adminTheme.card || '#111827') : '#ffffff',
+                      borderRadius: 6,
+                      borderColor: adminTheme?.isDark ? (adminTheme.border || 'rgba(255,255,255,0.1)') : '#e2e8f0',
+                    }}
+                  >
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                       <Text type="secondary">{t('items_subtotal', 'Items Subtotal')}:</Text>
                       <Text strong>{formatCurrency(formCalculations.itemsSubtotal)}</Text>
@@ -1236,7 +1611,7 @@ const BpasPurchasesWorkspace = () => {
                       <Text type="secondary">{t('shipping', 'Shipping')}:</Text>
                       <Text>+ {formatCurrency(formCalculations.shipping)}</Text>
                     </div>
-                    <Divider style={{ margin: '8px 0' }} />
+                    <Divider style={{ margin: '8px 0', borderColor: adminTheme?.isDark ? (adminTheme.border || 'rgba(255,255,255,0.1)') : undefined }} />
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
                       <Title level={4} style={{ margin: 0 }}>{t('grand_total', 'Grand Total')}:</Title>
                       <Title level={4} style={{ margin: 0, color: themeTokens.colorPrimary }}>
@@ -1285,18 +1660,50 @@ const BpasPurchasesWorkspace = () => {
           <Button key="print" icon={<PrinterOutlined />} onClick={() => window.print()}>
             {t('print', 'Print Purchase Voucher')}
           </Button>,
-          selectedPurchase?.status !== 'received' && selectedPurchase?.status !== 'cancelled' && (
+          selectedPurchase?.status !== 'received' && selectedPurchase?.status !== 'cancelled' && selectedPurchase?.status !== 'returned' && stockReceivedEnabled && (
+            <Button
+              key="add_sr"
+              type="primary"
+              icon={<InboxOutlined />}
+              onClick={() => {
+                setViewModalVisible(false);
+                navigate(`/admins/stock-received/add?purchase_id=${selectedPurchase.id}`);
+              }}
+              style={{ background: '#2563eb' }}
+            >
+              {t('add_stock_received', 'Add Stock Received (GRN)')}
+            </Button>
+          ),
+          selectedPurchase?.status !== 'received' && selectedPurchase?.status !== 'cancelled' && selectedPurchase?.status !== 'returned' && stockReceivedEnabled && (
             <Button
               key="rcv"
               type="primary"
-              icon={<InboxOutlined />}
+              icon={<CheckCircleOutlined />}
               onClick={() => {
                 setViewModalVisible(false);
                 handleOpenReceiveModal(selectedPurchase);
               }}
               style={{ background: '#16a34a' }}
             >
-              {t('receive_goods', 'Receive Goods')}
+              {t('receive_goods_quick', 'Quick Receive GRN')}
+            </Button>
+          ),
+          selectedPurchase?.status !== 'received' && selectedPurchase?.status !== 'cancelled' && selectedPurchase?.status !== 'returned' && !stockReceivedEnabled && (
+            <Button
+              key="direct_rcv"
+              type="primary"
+              icon={<CheckCircleOutlined />}
+              onClick={() => {
+                Modal.confirm({
+                  title: t('confirm_direct_receive', 'ទទួលទំនិញចូលស្តុកផ្ទាល់? (Direct Stock-In)'),
+                  content: `Mark ${selectedPurchase.referenceNo} as Received and immediately add all items into warehouse stock?`,
+                  okText: 'Yes, Receive Now',
+                  onOk: () => handleStatusChange(selectedPurchase.id, 'received'),
+                });
+              }}
+              style={{ background: '#16a34a' }}
+            >
+              {t('direct_receive_stock', 'Receive Into Stock (Direct)')}
             </Button>
           ),
           selectedPurchase?.paymentStatus !== 'paid' && selectedPurchase?.status !== 'cancelled' && (
@@ -1487,6 +1894,36 @@ const BpasPurchasesWorkspace = () => {
               </div>
             )}
 
+            {/* Linked Stock Received Vouchers (GRN) */}
+            {selectedPurchase.stockReceipts && selectedPurchase.stockReceipts.length > 0 && (
+              <div style={{ marginTop: 24 }}>
+                <Divider orientation="left">
+                  <Space>
+                    <InboxOutlined style={{ color: '#2563eb' }} />
+                    <span>{t('stock_received_vouchers', 'Stock Received Vouchers (GRN)')}</span>
+                    <Button size="small" type="link" onClick={() => { setViewModalVisible(false); navigate('/admins/stock-received'); }}>
+                      Open Stock Received List →
+                    </Button>
+                  </Space>
+                </Divider>
+                <Table
+                  dataSource={selectedPurchase.stockReceipts}
+                  rowKey="id"
+                  pagination={false}
+                  size="small"
+                  columns={[
+                    { title: t('date', 'Date'), dataIndex: 'date', render: (val) => new Date(val).toLocaleString() },
+                    { title: 'GRN Ref', dataIndex: 'referenceNo', render: (val, sr) => <Tag color="blue">{val || `STR-${sr.id}`}</Tag> },
+                    { title: t('warehouse', 'Warehouse'), dataIndex: 'warehouseName' },
+                    { title: 'SI / DN Ref', render: (_, sr) => [sr.siReferenceNo && `SI: ${sr.siReferenceNo}`, sr.dnReference && `DN: ${sr.dnReference}`].filter(Boolean).join(' | ') || '-' },
+                    { title: 'Received By', dataIndex: 'receivedBy', render: (val) => val || '-' },
+                    { title: t('status', 'Status'), dataIndex: 'status', render: (val) => <Tag color={val === 'cancelled' ? 'red' : 'green'}>{val?.toUpperCase()}</Tag> },
+                    { title: t('quantity', 'Total Qty'), dataIndex: 'totalQty', align: 'right', render: (val) => <Text strong>{val}</Text> },
+                  ]}
+                />
+              </div>
+            )}
+
             {/* Stock Movement Goods Receipt History */}
             {selectedPurchase.stockMovements && selectedPurchase.stockMovements.length > 0 && (
               <div style={{ marginTop: 24 }}>
@@ -1498,9 +1935,28 @@ const BpasPurchasesWorkspace = () => {
                   size="small"
                   columns={[
                     { title: t('date', 'Date'), dataIndex: 'date', render: (val) => new Date(val).toLocaleString() },
+                    {
+                      title: 'Type / GRN',
+                      render: (_, sm) => (
+                        <Space size={4}>
+                          <Tag color={sm.transaction === 'Purchase Reversal' ? 'red' : 'cyan'}>{sm.transaction}</Tag>
+                          {sm.grnReferenceNo && <Text type="secondary" style={{ fontSize: 12 }}>({sm.grnReferenceNo})</Text>}
+                        </Space>
+                      )
+                    },
                     { title: t('reference', 'Ref'), dataIndex: 'referenceNo' },
-                    { title: t('product', 'Product'), dataIndex: 'productName' },
-                    { title: t('quantity_received', 'Qty Received'), dataIndex: 'quantity', align: 'right', render: (val, sm) => <Tag color="green">+{val} {sm.unitCode || 'Unit'}</Tag> },
+                    { title: t('warehouse', 'Warehouse'), dataIndex: 'warehouseName', render: (v) => v || '-' },
+                    { title: t('product', 'Product'), dataIndex: 'productName', render: (v, sm) => sm.variantName ? `${v} (${sm.variantName})` : v },
+                    {
+                      title: t('quantity_received', 'Qty Change'),
+                      dataIndex: 'quantity',
+                      align: 'right',
+                      render: (val, sm) => (
+                        <Tag color={val >= 0 ? 'green' : 'red'}>
+                          {val >= 0 ? `+${val}` : val} {sm.unitCode || 'Unit'}
+                        </Tag>
+                      )
+                    },
                     { title: t('unit_cost', 'Cost'), dataIndex: 'realUnitCost', align: 'right', render: (val) => formatCurrency(val) }
                   ]}
                 />
@@ -1611,6 +2067,85 @@ const BpasPurchasesWorkspace = () => {
             }
           ]}
         />
+
+        {/* Stock Received (GRN) Metadata */}
+        <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid rgba(148,163,184,0.25)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <Text strong>Stock Received (GRN) Details</Text>
+            {selectedPurchase?.id && (
+              <Button
+                type="link"
+                size="small"
+                icon={<FileTextOutlined />}
+                onClick={() => {
+                  setReceiveModalVisible(false);
+                  navigate(`/admins/stock-received/add?purchase_id=${selectedPurchase.id}`);
+                }}
+              >
+                Open Full Stock Received Form →
+              </Button>
+            )}
+          </div>
+          <Row gutter={[12, 12]}>
+            <Col xs={24} sm={8}>
+              <Text type="secondary" style={{ fontSize: 12 }}>Destination Warehouse</Text>
+              <Select
+                style={{ width: '100%', marginTop: 4 }}
+                value={receiveMeta.warehouse_id || selectedPurchase?.warehouseId}
+                onChange={(val) => setReceiveMeta(prev => ({ ...prev, warehouse_id: val }))}
+              >
+                {(metadata.warehouses || []).map(wh => (
+                  <Option key={wh.id} value={wh.id}>{wh.name} ({wh.code})</Option>
+                ))}
+              </Select>
+            </Col>
+            <Col xs={24} sm={8}>
+              <Text type="secondary" style={{ fontSize: 12 }}>GRN Reference (blank = auto)</Text>
+              <Input
+                style={{ marginTop: 4 }}
+                placeholder="Auto STR-YYYYMM-XXXX"
+                value={receiveMeta.re_reference_no}
+                onChange={(e) => setReceiveMeta(prev => ({ ...prev, re_reference_no: e.target.value }))}
+              />
+            </Col>
+            <Col xs={24} sm={8}>
+              <Text type="secondary" style={{ fontSize: 12 }}>Received By</Text>
+              <Input
+                style={{ marginTop: 4 }}
+                placeholder="Warehouse Staff"
+                value={receiveMeta.received_by}
+                onChange={(e) => setReceiveMeta(prev => ({ ...prev, received_by: e.target.value }))}
+              />
+            </Col>
+            <Col xs={24} sm={8}>
+              <Text type="secondary" style={{ fontSize: 12 }}>Supplier Invoice Ref (SI)</Text>
+              <Input
+                style={{ marginTop: 4 }}
+                placeholder="SI Reference"
+                value={receiveMeta.si_reference_no}
+                onChange={(e) => setReceiveMeta(prev => ({ ...prev, si_reference_no: e.target.value }))}
+              />
+            </Col>
+            <Col xs={24} sm={8}>
+              <Text type="secondary" style={{ fontSize: 12 }}>Delivery Note Ref (DN)</Text>
+              <Input
+                style={{ marginTop: 4 }}
+                placeholder="DN Reference"
+                value={receiveMeta.dn_reference}
+                onChange={(e) => setReceiveMeta(prev => ({ ...prev, dn_reference: e.target.value }))}
+              />
+            </Col>
+            <Col xs={24} sm={8}>
+              <Text type="secondary" style={{ fontSize: 12 }}>Receipt Note</Text>
+              <Input
+                style={{ marginTop: 4 }}
+                placeholder="Receiving remarks..."
+                value={receiveMeta.note}
+                onChange={(e) => setReceiveMeta(prev => ({ ...prev, note: e.target.value }))}
+              />
+            </Col>
+          </Row>
+        </div>
       </Modal>
 
       {/* Add Payment Modal */}
@@ -1699,6 +2234,17 @@ const BpasPurchasesWorkspace = () => {
           </div>
         </Form>
       </Modal>
+
+      {/* Edit Item Detail & Multi-Unit Modal (AURA_v1 Concept) */}
+      <BpasItemEditModal
+        open={editItemModalOpen}
+        onClose={() => setEditItemModalOpen(false)}
+        item={editingFormItem}
+        units={metadata.units || []}
+        taxRates={metadata.taxRates || []}
+        onSave={handleSavePurchaseModalItem}
+        mode="procurement"
+      />
     </div>
   );
 };

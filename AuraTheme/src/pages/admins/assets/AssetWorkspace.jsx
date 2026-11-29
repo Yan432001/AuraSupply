@@ -38,13 +38,43 @@ const AssetWorkspace = ({ initialTab = 'dashboard' }) => {
   const menuKey = searchParams.get('menu');
   const tabParam = searchParams.get('tab');
 
-  // Map sidebar menuKey to activeTab
+  // Map sidebar menuKey / tabParam to activeTab (AURA_v1 asset concept support)
   const resolveTab = () => {
-    if (tabParam) return tabParam;
-    if (menuKey === 'assets-list' || menuKey === 'list-assets') return 'register';
-    if (menuKey === 'add-asset' || menuKey === 'create-asset') return 'add-asset';
-    if (menuKey === 'asset-depreciation' || menuKey === 'asset-evaluation') return 'depreciation';
-    if (menuKey === 'asset-expenses' || menuKey === 'asset-stock-using') return 'maintenance';
+    if (tabParam) {
+      if (tabParam === 'list-assets' || tabParam === 'assets-list') return 'register';
+      return tabParam;
+    }
+    const menuToTabMap = {
+      'assets-dashboard': 'dashboard',
+      dashboard: 'dashboard',
+      assets: 'register',
+      'assets-list': 'register',
+      'list-assets': 'register',
+      'add-asset': 'add-asset',
+      'create-asset': 'add-asset',
+      'asset-categories': 'categories',
+      categories: 'categories',
+      'asset-assignments': 'assignments',
+      assignments: 'assignments',
+      'asset-transfers': 'transfers',
+      transfers: 'transfers',
+      'asset-maintenance': 'maintenance',
+      'asset-expenses': 'maintenance',
+      expenses: 'maintenance',
+      'asset-depreciation': 'depreciation',
+      depreciation: 'depreciation',
+      'asset-evaluation': 'reports',
+      evaluation: 'reports',
+      'asset-stock-using': 'maintenance',
+      'using-stock': 'maintenance',
+      'asset-disposals': 'disposals',
+      disposals: 'disposals',
+      'asset-reports': 'reports',
+      reports: 'reports'
+    };
+    if (menuKey && menuToTabMap[menuKey]) {
+      return menuToTabMap[menuKey];
+    }
     return initialTab || 'dashboard';
   };
 
@@ -57,7 +87,22 @@ const AssetWorkspace = ({ initialTab = 'dashboard' }) => {
   const handleTabChange = (key) => {
     setActiveTab(key);
     const params = new URLSearchParams(location.search);
+    const tabToMenuMap = {
+      dashboard: 'assets-dashboard',
+      register: 'assets-list',
+      'add-asset': 'add-asset',
+      categories: 'asset-categories',
+      assignments: 'asset-assignments',
+      transfers: 'asset-transfers',
+      maintenance: 'asset-maintenance',
+      expenses: 'asset-expenses',
+      depreciation: 'asset-depreciation',
+      disposals: 'asset-disposals',
+      reports: 'asset-reports'
+    };
+    params.set('module', 'asset');
     params.set('tab', key);
+    params.set('menu', tabToMenuMap[key] || key);
     navigate({ search: params.toString() }, { replace: true });
   };
 
@@ -78,7 +123,12 @@ const AssetWorkspace = ({ initialTab = 'dashboard' }) => {
           <AppstoreOutlined /> {t('asset_register', 'Asset Register')}
         </span>
       ),
-      children: <AssetRegisterPage onAddNewAsset={() => handleTabChange('add-asset')} />
+      children: (
+        <AssetRegisterPage
+          onAddNewAsset={() => handleTabChange('add-asset')}
+          onNavigateTab={handleTabChange}
+        />
+      )
     },
     {
       key: 'add-asset',
@@ -91,6 +141,7 @@ const AssetWorkspace = ({ initialTab = 'dashboard' }) => {
         <AddAssetPage
           onSuccess={() => handleTabChange('register')}
           onCancel={() => handleTabChange('register')}
+          onNavigateTab={handleTabChange}
         />
       )
     },
@@ -101,7 +152,11 @@ const AssetWorkspace = ({ initialTab = 'dashboard' }) => {
           <TagsOutlined /> {t('categories', 'Categories')}
         </span>
       ),
-      children: <AssetCategoriesPage />
+      children: (
+        <AssetCategoriesPage
+          onNavigateTab={handleTabChange}
+        />
+      )
     },
     {
       key: 'assignments',

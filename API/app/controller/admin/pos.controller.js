@@ -8,7 +8,38 @@
  * - POS sale checkout with multi-payment tender, inventory stock decrement, and receipt data
  */
 
+const crypto = require('crypto');
 const { pool } = require('../../config/dbPool');
+const StockLedger = require('../../services/stockLedger.service');
+const accessControlService = require('../../services/accessControl.service');
+
+/**
+ * Authoritative server-side POS permission guard
+ * Evaluates effective per-user permissions (Owner bypass -> Group -> Per-User Allow/Deny overrides).
+ */
+async function checkPosPermission(req, permissionKey) {
+  if (!req.user) return true; // Unauthenticated legacy/internal call fallback
+  if (req.Owner || Number(req.user.group_id) === 1 || Number(req.user.level) === 1 || req.user.role === 'owner') {
+    return true;
+  }
+  if (typeof req.can === 'function') {
+    return Boolean(req.can(permissionKey));
+  }
+  return await accessControlService.userCan(req.user.id, permissionKey);
+}
+
+async function denyIfMissingPosPermission(req, res, permissionKey, code, message) {
+  const allowed = await checkPosPermission(req, permissionKey);
+  if (allowed) return false;
+  res.status(403).json({
+    success: false,
+    status: false,
+    code: code || 'ERR_FORBIDDEN_POS_ACTION',
+    permission: permissionKey,
+    message: message || `Access denied: Missing permission (${Array.isArray(permissionKey) ? permissionKey.join(' / ') : permissionKey})`
+  });
+  return true;
+}
 
 // Scoping Helper: Super Admin & Admin have full access across all billers/warehouses.
 // Standard biller/branch users are strictly scoped to their assigned biller_id and warehouse_id.
@@ -41,11 +72,21 @@ async function resolveScope(req) {
   let billerId = null;
   let warehouseId = null;
 
+  const headerBiller = req.headers['x-active-biller-id'];
+  const headerBillerNum = headerBiller && headerBiller !== 'all' && /^\d+$/.test(String(headerBiller).trim())
+    ? Number(headerBiller)
+    : null;
+
   if (isSuperAdmin) {
-    billerId = req.query.biller_id ? Number(req.query.biller_id) : (req.body?.biller_id ? Number(req.body.biller_id) : null);
+    billerId = req.query.biller_id
+      ? Number(req.query.biller_id)
+      : (req.body?.biller_id ? Number(req.body.biller_id) : headerBillerNum);
     warehouseId = req.query.warehouse_id ? Number(req.query.warehouse_id) : (req.body?.warehouse_id ? Number(req.body.warehouse_id) : null);
   } else {
-    billerId = user?.biller_id ? Number(user.biller_id) : null;
+    const allowedIds = Array.isArray(req.branchIds) ? req.branchIds : [];
+    billerId = (headerBillerNum && allowedIds.includes(headerBillerNum))
+      ? headerBillerNum
+      : (user?.biller_id ? Number(user.biller_id) : (allowedIds[0] || null));
     warehouseId = user?.warehouse_id ? Number(user.warehouse_id) : null;
   }
 
@@ -269,6 +310,9 @@ exports.getRegisterSummary = async (req, res) => {
 // 4. Close Cash Register
 exports.closeRegister = async (req, res) => {
   try {
+    if (await denyIfMissingPosPermission(req, res, 'pos-close_register', 'ERR_FORBIDDEN_CLOSE_REGISTER', 'អ្នកមិនមានសិទ្ធិបិទ Cash Register ទេ (No permission: Close Cash Register)')) {
+      return;
+    }
     const {
       register_id,
       total_cash_submitted,
@@ -366,9 +410,16 @@ exports.getPosProducts = async (req, res) => {
         p.id, 
         p.code, 
         p.name, 
+        p.type,
+        p.track_quantity,
         p.price, 
+        p.promo_price,
+        p.promotion,
+        p.start_date,
+        p.end_date,
         p.cost, 
-        COALESCE(wp.quantity, p.quantity, 0) as quantity, 
+        COALESCE(wp.quantity, 0) as quantity, 
+        COALESCE(p.quantity, 0) as total_quantity,
         p.image, 
         p.category_id, 
         p.unit as unit_id,
@@ -413,17 +464,20 @@ exports.getPosProducts = async (req, res) => {
 
     const [products] = await pool.query(query, params);
 
-    // Fetch multi-units & product variants for each product
+    // Fetch multi-units & product variants for each product (AURA_v1 Multi-Unit Control)
     const productIds = products.map(p => p.id);
     let multiUnitsMap = {};
     let variantsMap = {};
 
     if (productIds.length > 0) {
       const [unitRows] = await pool.query(
-        `SELECT pu.product_id, pu.unit_id, pu.unit_qty, pu.unit_price, u.name as unit_name, u.code as unit_code, u.operator, u.operation_value
-         FROM aura_product_units pu
-         JOIN aura_units u ON u.id = pu.unit_id
-         WHERE pu.product_id IN (?)`,
+        `SELECT cp.product_id, cp.unit_id, cp.price as unit_price, cp.cost as unit_cost, cp.product_code,
+                u.name as unit_name, u.code as unit_code, u.base_unit, u.operator, u.operation_value,
+                COALESCE(CAST(u.operation_value AS DECIMAL(15,4)), 1) AS unit_qty
+         FROM aura_cost_price_by_units cp
+         JOIN aura_units u ON u.id = cp.unit_id
+         WHERE cp.product_id IN (?)
+         ORDER BY (u.id = u.base_unit OR u.base_unit IS NULL) DESC, cp.id ASC`,
         [productIds]
       );
 
@@ -431,12 +485,59 @@ exports.getPosProducts = async (req, res) => {
         if (!multiUnitsMap[row.product_id]) {
           multiUnitsMap[row.product_id] = [];
         }
-        multiUnitsMap[row.product_id].push(row);
+        multiUnitsMap[row.product_id].push({
+          id: row.unit_id,
+          unit_id: row.unit_id,
+          name: row.unit_name,
+          unit_name: row.unit_name,
+          code: row.unit_code,
+          unit_code: row.unit_code,
+          unit_qty: parseFloat(row.unit_qty) || 1,
+          price: parseFloat(row.unit_price) || 0,
+          unit_price: parseFloat(row.unit_price) || 0,
+          cost: parseFloat(row.unit_cost) || 0,
+          unit_cost: parseFloat(row.unit_cost) || 0,
+          operation_value: parseFloat(row.operation_value) || parseFloat(row.unit_qty) || 1,
+          product_code: row.product_code || ''
+        });
       });
+
+      // Fallback to legacy aura_product_units for any products not yet in aura_cost_price_by_units
+      const missingUnitProductIds = productIds.filter(pid => !multiUnitsMap[pid] || multiUnitsMap[pid].length === 0);
+      if (missingUnitProductIds.length > 0) {
+        const [legacyUnitRows] = await pool.query(
+          `SELECT pu.product_id, pu.unit_id, pu.unit_qty, pu.unit_price, u.name as unit_name, u.code as unit_code, u.operator, u.operation_value
+           FROM aura_product_units pu
+           JOIN aura_units u ON u.id = pu.unit_id
+           WHERE pu.product_id IN (?)`,
+          [missingUnitProductIds]
+        );
+
+        legacyUnitRows.forEach(row => {
+          if (!multiUnitsMap[row.product_id]) {
+            multiUnitsMap[row.product_id] = [];
+          }
+          multiUnitsMap[row.product_id].push({
+            id: row.unit_id,
+            unit_id: row.unit_id,
+            name: row.unit_name,
+            unit_name: row.unit_name,
+            code: row.unit_code,
+            unit_code: row.unit_code,
+            unit_qty: parseFloat(row.unit_qty) || 1,
+            price: parseFloat(row.unit_price) || 0,
+            unit_price: parseFloat(row.unit_price) || 0,
+            cost: 0,
+            unit_cost: 0,
+            operation_value: parseFloat(row.operation_value) || parseFloat(row.unit_qty) || 1,
+            product_code: ''
+          });
+        });
+      }
 
       // Fetch variants with warehouse-specific stock
       const [variantRows] = await pool.query(
-        `SELECT pv.*, COALESCE(wpv.quantity, pv.quantity, 0) AS warehouse_quantity
+        `SELECT pv.*, COALESCE(wpv.quantity, 0) AS warehouse_quantity
          FROM aura_product_variants pv
          LEFT JOIN aura_warehouses_products_variants wpv 
            ON wpv.option_id = pv.id AND wpv.warehouse_id = ?
@@ -470,6 +571,38 @@ exports.getPosProducts = async (req, res) => {
       });
     }
 
+    // Fetch active dimensional buckets (Batch / Expiry / Rack) for POS awareness & FEFO preview
+    const batchesMap = {};
+    if (productIds.length > 0 && warehouseId) {
+      try {
+        const [batchRows] = await pool.query(
+          `SELECT sb.product_id, sb.option_id, sb.rack_id,
+                  COALESCE(NULLIF(sb.rack_code, ''), pr.code) AS rack_code,
+                  sb.batch_no, DATE_FORMAT(sb.expiry, '%Y-%m-%d') AS expiry,
+                  sb.serial_no, sb.quantity
+           FROM aura_stock_balances sb
+           LEFT JOIN aura_product_rack pr ON pr.id = sb.rack_id
+           WHERE sb.warehouse_id = ? AND sb.product_id IN (?)
+             AND sb.quantity > 0
+             AND (sb.batch_no IS NOT NULL OR sb.expiry IS NOT NULL OR sb.rack_id IS NOT NULL OR sb.serial_no IS NOT NULL)
+           ORDER BY (sb.expiry IS NULL) ASC, sb.expiry ASC, sb.first_in_date ASC`,
+          [warehouseId, productIds]
+        );
+        for (const b of batchRows) {
+          if (!batchesMap[b.product_id]) batchesMap[b.product_id] = [];
+          batchesMap[b.product_id].push({
+            option_id: b.option_id ? Number(b.option_id) : null,
+            rack_id: b.rack_id ? Number(b.rack_id) : null,
+            rack_code: b.rack_code || null,
+            batch_no: b.batch_no || null,
+            expiry: b.expiry || null,
+            serial_no: b.serial_no || null,
+            quantity: parseFloat(b.quantity) || 0,
+          });
+        }
+      } catch (_) {}
+    }
+
     const [settingsRows] = await pool.query('SELECT overselling FROM aura_settings LIMIT 1');
     const globalOversell = parseInt(settingsRows[0]?.overselling || 0, 10) === 1;
     let warehouseOversell = true;
@@ -482,38 +615,93 @@ exports.getPosProducts = async (req, res) => {
     const overselling = (globalOversell && warehouseOversell) ? 1 : 0;
 
     const items = products.map(p => {
-      const isService = p.type === 'service' || p.type === 'digital';
-      const canOversell = overselling === 1 || isService;
+      const tracksStock = StockLedger.shouldTrackQuantity(p);
+      const isUntrackedService = !tracksStock;
+      const canOversell = overselling === 1 || isUntrackedService;
+
+      // Promotion timeline calculation for POS
+      const regularPrice = parseFloat(p.price) || 0;
+      const promoPrice = p.promo_price !== null && p.promo_price !== undefined ? parseFloat(p.promo_price) : null;
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+
+      let isPromoActive = false;
+      if (Boolean(p.promotion) && promoPrice !== null && promoPrice > 0) {
+        let isWithin = true;
+        if (p.start_date) {
+          const s = new Date(p.start_date);
+          s.setHours(0, 0, 0, 0);
+          if (today < s) isWithin = false;
+        }
+        if (p.end_date) {
+          const e = new Date(p.end_date);
+          e.setHours(23, 59, 59, 999);
+          if (today > e) isWithin = false;
+        }
+        isPromoActive = isWithin;
+      }
+
+      const effectivePrice = isPromoActive ? promoPrice : regularPrice;
+
       return {
         ...p,
-        price: parseFloat(p.price) || 0,
+        price: effectivePrice,
+        regular_price: regularPrice,
+        promo_price: promoPrice,
+        promotion: isPromoActive ? 1 : 0,
+        is_promo: isPromoActive,
+        start_date: p.start_date,
+        end_date: p.end_date,
         cost: parseFloat(p.cost) || 0,
         quantity: parseFloat(p.quantity) || 0,
+        track_quantity: tracksStock ? 1 : 0,
+        tracks_stock: tracksStock,
         overselling,
         can_oversell: canOversell,
         variants: variantsMap[p.id] || [],
         has_variants: (variantsMap[p.id] || []).length > 0,
-        image_url: p.image && p.image !== 'no_image.png' 
-          ? (p.image.startsWith('http') || p.image.startsWith('/assets') ? p.image : `/assets/uploads/${p.image}`)
-          : null,
-        units: [
-          {
-            unit_id: p.unit_id || 1,
-            unit_name: p.unit_name || 'Piece',
-            unit_code: p.unit_code || 'pcs',
-            unit_qty: 1,
-            unit_price: parseFloat(p.price) || 0,
-            operation_value: 1
-          },
-          ...(multiUnitsMap[p.id] || []).map(u => ({
-            unit_id: u.unit_id,
-            unit_name: u.unit_name,
-            unit_code: u.unit_code,
-            unit_qty: parseFloat(u.unit_qty) || 1,
-            unit_price: parseFloat(u.unit_price) > 0 ? parseFloat(u.unit_price) : (parseFloat(p.price) * (parseFloat(u.operation_value) || 1)),
-            operation_value: parseFloat(u.operation_value) || parseFloat(u.unit_qty) || 1
-          }))
-        ]
+        batches: batchesMap[p.id] || [],
+        image_url: p.image && p.image !== 'no_image.png' && !p.image.includes('unsplash.com') && !p.image.includes('via.placeholder')
+          ? (p.image.startsWith('/assets') ? p.image : (p.image.startsWith('http') ? p.image : `/assets/uploads/${p.image}`))
+          : '/assets/uploads/no_image.png',
+        unit_prices: (multiUnitsMap[p.id] && multiUnitsMap[p.id].length > 0)
+          ? multiUnitsMap[p.id]
+          : [
+              {
+                id: p.unit_id || 1,
+                unit_id: p.unit_id || 1,
+                name: p.unit_name || 'Piece',
+                unit_name: p.unit_name || 'Piece',
+                code: p.unit_code || 'pcs',
+                unit_code: p.unit_code || 'pcs',
+                unit_qty: 1,
+                price: effectivePrice,
+                unit_price: effectivePrice,
+                cost: parseFloat(p.cost) || 0,
+                unit_cost: parseFloat(p.cost) || 0,
+                operation_value: 1,
+                product_code: p.code || ''
+              }
+            ],
+        units: (multiUnitsMap[p.id] && multiUnitsMap[p.id].length > 0)
+          ? multiUnitsMap[p.id]
+          : [
+              {
+                id: p.unit_id || 1,
+                unit_id: p.unit_id || 1,
+                name: p.unit_name || 'Piece',
+                unit_name: p.unit_name || 'Piece',
+                code: p.unit_code || 'pcs',
+                unit_code: p.unit_code || 'pcs',
+                unit_qty: 1,
+                price: effectivePrice,
+                unit_price: effectivePrice,
+                cost: parseFloat(p.cost) || 0,
+                unit_cost: parseFloat(p.cost) || 0,
+                operation_value: 1,
+                product_code: p.code || ''
+              }
+            ]
       };
     });
 
@@ -675,6 +863,80 @@ exports.checkoutPosSale = async (req, res) => {
     const finalOrderDiscountId = order_discount_id || (finalOrderDiscount > 0 ? String(finalOrderDiscount) : null);
     const tableRecordNote = table_name || suspend_note || null;
 
+    // 0. Server-side Per-User POS Permission Enforcement (before creating any sale record)
+    if (req.user && !req.Owner) {
+      const canCheckout = await checkPosPermission(req, ['pos-checkout', 'pos-index']);
+      if (!canCheckout) {
+        await connection.rollback();
+        return res.status(403).json({
+          success: false,
+          code: 'ERR_FORBIDDEN_POS_CHECKOUT',
+          permission: 'pos-checkout',
+          message: 'អ្នកមិនមានសិទ្ធិ Checkout លក់ក្នុង POS ទេ (No permission: Complete Sale & Checkout)'
+        });
+      }
+
+      if (finalProductDiscount > 0.001 || computedItemDiscounts > 0.001) {
+        const canItemDisc = await checkPosPermission(req, 'pos-product_discount');
+        if (!canItemDisc) {
+          await connection.rollback();
+          return res.status(403).json({
+            success: false,
+            code: 'ERR_FORBIDDEN_PRODUCT_DISCOUNT',
+            permission: 'pos-product_discount',
+            message: 'អ្នកមិនមានសិទ្ធិបញ្ចុះតម្លៃលើផលិតផលទេ (No permission: Product Item Discount)'
+          });
+        }
+      }
+
+      if (finalOrderDiscount > 0.001) {
+        const canOrderDisc = await checkPosPermission(req, 'pos-order_discount');
+        if (!canOrderDisc) {
+          await connection.rollback();
+          return res.status(403).json({
+            success: false,
+            code: 'ERR_FORBIDDEN_ORDER_DISCOUNT',
+            permission: 'pos-order_discount',
+            message: 'អ្នកមិនមានសិទ្ធិបញ្ចុះតម្លៃលើវិក្កយបត្រសរុបទេ (No permission: Order Total Discount)'
+          });
+        }
+      }
+
+      // Check unit price override only if user does NOT have pos-change_price / edit_price
+      const canEditPrice = await checkPosPermission(req, ['pos-change_price', 'edit_price']);
+      if (!canEditPrice && Array.isArray(items) && items.length > 0) {
+        for (const it of items) {
+          const prodId = StockLedger.normalizePositiveInt(it.product_id || it.id) || 0;
+          if (!prodId || it.is_custom || it.option_id || (it.operation_value && parseFloat(it.operation_value) !== 1)) {
+            continue;
+          }
+          const submittedPrice = parseFloat(it.unit_price ?? it.price);
+          if (!Number.isFinite(submittedPrice)) continue;
+          const [pRows] = await connection.query(
+            'SELECT price, promotion, promo_price FROM aura_products WHERE id = ? LIMIT 1',
+            [prodId]
+          );
+          if (pRows && pRows[0]) {
+            const basePrice = parseFloat(pRows[0].price) || 0;
+            const promoPrice = (Number(pRows[0].promotion) === 1 && parseFloat(pRows[0].promo_price) > 0)
+              ? parseFloat(pRows[0].promo_price)
+              : null;
+            const matchesBase = Math.abs(submittedPrice - basePrice) <= 0.01;
+            const matchesPromo = promoPrice !== null && Math.abs(submittedPrice - promoPrice) <= 0.01;
+            if (!matchesBase && !matchesPromo && basePrice > 0) {
+              await connection.rollback();
+              return res.status(403).json({
+                success: false,
+                code: 'ERR_FORBIDDEN_PRICE_EDIT',
+                permission: 'pos-change_price',
+                message: `អ្នកមិនមានសិទ្ធិកែប្រែតម្លៃផលិតផលទេ (${it.product_name || it.name || prodId}) — No permission: Edit Unit Price`
+              });
+            }
+          }
+        }
+      }
+    }
+
     const finalSubtotal = parseFloat(subtotal) || computedSubtotal;
     const finalTax = parseFloat(tax_amount) || parseFloat(req.body.order_tax_amount) || 0;
     const finalShipping = parseFloat(shipping_amount) || parseFloat(req.body.shipping) || 0;
@@ -744,39 +1006,61 @@ exports.checkoutPosSale = async (req, res) => {
       }
     }
 
-    // 2. Insert items into aura_sale_items, update inventory ledger and deduct stock
+    // 2. Insert items into aura_sale_items and deduct inventory through unified StockLedgerService
     if (Array.isArray(items) && items.length > 0) {
       for (const item of items) {
-        const prodId = item.product_id || item.id || 0;
+        const prodId = StockLedger.normalizePositiveInt(item.product_id || item.id) || 0;
         const prodName = item.product_name || item.name || '';
         const prodCode = item.product_code || item.code || '';
         const itemQty = parseFloat(item.quantity) || 1;
         const itemPrice = parseFloat(item.unit_price || item.price) || 0;
-        const optId = item.option_id ? parseInt(item.option_id, 10) : null;
+        const optId = StockLedger.normalizePositiveInt(item.option_id);
         let itemDiscountUnit = parseFloat(item.item_discount) || 0;
         if (item.discount_type === 'percent' && item.discount_val) {
           itemDiscountUnit = (itemPrice * parseFloat(item.discount_val)) / 100;
         }
         const netUnitPrice = Math.max(0, itemPrice - itemDiscountUnit);
         const subtotalItem = itemQty * netUnitPrice;
-        const unitRatio = parseFloat(item.operation_value) || 1;
-        const baseQtyToDeduct = itemQty * unitRatio;
+
+        // Fetch authoritative product metadata before inserting sale item
+        let pData = null;
+        if (prodId > 0) {
+          pData = await StockLedger.getProductInfo(connection, prodId, false);
+        }
+
+        const resolvedUnit = await StockLedger.resolveUnitConversion(connection, {
+          productId: prodId || null,
+          unitId: item.product_unit_id || item.unit_id || null,
+          unitCode: item.product_unit_code || item.unit_code || 'pcs',
+          quantity: itemQty,
+          unitFactor: item.operation_value ? parseFloat(item.operation_value) : null,
+          unitCost: pData ? parseFloat(pData.cost || 0) : parseFloat(item.cost || 0),
+        });
+
+        const baseQtyToDeduct = resolvedUnit.baseQuantity;
+        const prodType = pData?.type || item.product_type || 'standard';
+        const batchNo = StockLedger.normalizeStr(item.batch_no, 100);
+        const rackId = StockLedger.normalizePositiveInt(item.rack_id);
+        const expiryDate = StockLedger.normalizeDateOnly(item.expiry);
+        const serialNo = StockLedger.normalizeStr(item.serial_no, 100);
 
         const discountStr = item.discount_type === 'percent'
           ? `${item.discount_val || 0}%`
           : itemDiscountUnit > 0 ? `$${itemDiscountUnit.toFixed(2)}` : '0';
 
-        await connection.query(
+        const [saleItemRes] = await connection.query(
           `INSERT INTO aura_sale_items 
            (sale_id, product_id, product_code, product_name, product_type, option_id,
             unit_price, net_unit_price, discount, item_discount, quantity, warehouse_id, item_tax, 
-            subtotal, real_unit_price, product_unit_id, product_unit_code, unit_quantity) 
-           VALUES (?, ?, ?, ?, 'standard', ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+            subtotal, real_unit_price, product_unit_id, product_unit_code, unit_quantity,
+            serial_no, expiry, batch_no, rack_id) 
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             saleId,
             prodId,
-            prodCode,
-            prodName,
+            prodCode || pData?.code || '',
+            prodName || pData?.name || '',
+            prodType,
             optId,
             itemPrice,
             netUnitPrice,
@@ -786,81 +1070,60 @@ exports.checkoutPosSale = async (req, res) => {
             wid,
             subtotalItem,
             itemPrice,
-            item.unit_id || 1,
-            item.unit_code || 'pcs',
-            baseQtyToDeduct
+            resolvedUnit.unitId || 1,
+            resolvedUnit.unitCode || 'pcs',
+            baseQtyToDeduct,
+            serialNo || '',
+            expiryDate,
+            batchNo,
+            rackId
           ]
         );
 
-        // Check if product exists in aura_products and is an inventory-trackable item
-        let pData = null;
-        if (prodId > 0) {
-          const [pRows] = await connection.query(
-            'SELECT id, code, name, type, cost FROM aura_products WHERE id = ? LIMIT 1',
-            [prodId]
-          );
-          if (pRows.length > 0) pData = pRows[0];
-        }
+        // Deduct inventory through StockLedgerService (supports standard, service, digital, combo,
+        // negative overselling, FEFO/FIFO/Batch/Rack/Serial, and multi-unit conversion!)
+        if (prodId > 0 && pData) {
+          const outRes = await StockLedger.postStockOut(connection, {
+            date: new Date(),
+            reference_no: referenceNo,
+            transaction: StockLedger.TX.POS,
+            transaction_id: saleId,
+            transaction_item_id: saleItemRes.insertId,
+            warehouse_id: wid,
+            biller_id: bid,
+            product_id: prodId,
+            product_type: prodType,
+            product_code: prodCode || pData.code,
+            product_name: prodName || pData.name,
+            option_id: optId,
+            rack_id: rackId,
+            rack_code: item.rack_code || item.rack || null,
+            batch_no: batchNo,
+            expiry: expiryDate,
+            serial_no: serialNo,
+            unit_id: resolvedUnit.unitId,
+            unit_code: resolvedUnit.unitCode,
+            unit_quantity: itemQty,
+            base_quantity: baseQtyToDeduct,
+            unit_factor: resolvedUnit.unitFactor,
+            base_unit_cost: parseFloat(pData.cost || 0),
+            user_id: uid,
+          });
 
-        // Handle Combo Products (Cut stock for each standard item in the combo, matching AURA_v1 Pos_model.php)
-        if (pData && pData.type === 'combo') {
-          const [comboItems] = await connection.query(
-            `SELECT ci.quantity AS combo_qty, p.id AS child_id, p.code AS child_code, p.name AS child_name, p.type AS child_type, p.cost AS child_cost
-             FROM aura_combo_items ci
-             JOIN aura_products p ON p.code = ci.item_code
-             WHERE ci.product_id = ?`,
-            [prodId]
-          );
-          for (const ci of comboItems) {
-            if (ci.child_type === 'standard') {
-              const childDeduct = parseFloat(ci.combo_qty || 1) * baseQtyToDeduct;
+          // If auto-allocated a single batch/expiry/rack, persist back on aura_sale_items for full traceability
+          if (outRes.allocations && outRes.allocations.length === 1) {
+            const firstAlloc = outRes.allocations[0];
+            if (firstAlloc.batchNo || firstAlloc.expiry || firstAlloc.rackId) {
               await connection.query(
-                `INSERT INTO aura_stock_movement
-                 (date, reference_no, transaction, transaction_id, warehouse_id,
-                  product_id, product_type, product_code, product_name, option_id, real_unit_cost,
-                  quantity, unit_quantity, unit_code, unit_id, user_id)
-                 VALUES (NOW(), ?, 'Sale', ?, ?, ?, 'standard', ?, ?, NULL, ?, -?, ?, 'pcs', 1, ?)`,
-                [
-                  referenceNo,
-                  saleId,
-                  wid,
-                  ci.child_id,
-                  ci.child_code,
-                  ci.child_name,
-                  parseFloat(ci.child_cost || 0),
-                  childDeduct,
-                  unitRatio,
-                  uid
-                ]
+                `UPDATE aura_sale_items
+                 SET batch_no = COALESCE(batch_no, ?),
+                     expiry = COALESCE(expiry, ?),
+                     rack_id = COALESCE(rack_id, ?)
+                 WHERE id = ?`,
+                [firstAlloc.batchNo, firstAlloc.expiry, firstAlloc.rackId, saleItemRes.insertId]
               );
             }
           }
-        } else if (pData && pData.type === 'standard') {
-          // Standard Inventory Product: Record in stock movement ledger
-          // Note: The MySQL trigger `insertStock` automatically calculates SUM(quantity) and updates
-          // aura_products.quantity and aura_warehouses_products.quantity without manual double-deduction.
-          await connection.query(
-            `INSERT INTO aura_stock_movement
-             (date, reference_no, transaction, transaction_id, warehouse_id,
-              product_id, product_type, product_code, product_name, option_id, real_unit_cost,
-              quantity, unit_quantity, unit_code, unit_id, user_id)
-             VALUES (NOW(), ?, 'Sale', ?, ?, ?, 'standard', ?, ?, ?, ?, -?, ?, ?, ?, ?)`,
-            [
-              referenceNo,
-              saleId,
-              wid,
-              prodId,
-              prodCode || pData.code,
-              prodName || pData.name,
-              optId,
-              parseFloat(pData.cost || 0),
-              baseQtyToDeduct,
-              unitRatio,
-              item.unit_code || 'pcs',
-              item.unit_id || 1,
-              uid
-            ]
-          );
         }
       }
     }
@@ -948,7 +1211,12 @@ exports.checkoutPosSale = async (req, res) => {
   } catch (error) {
     await connection.rollback();
     console.error('[POS] checkoutPosSale error:', error);
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      code: error.code || undefined,
+      details: error.details || undefined,
+      message: error.message
+    });
   } finally {
     connection.release();
   }
@@ -1069,6 +1337,9 @@ exports.getTodaySaleReport = async (req, res) => {
 // 12. Today's Profit Estimate
 exports.getTodayProfit = async (req, res) => {
   try {
+    if (await denyIfMissingPosPermission(req, res, 'pos-view_profit', 'ERR_FORBIDDEN_VIEW_PROFIT', 'អ្នកមិនមានសិទ្ធិមើលប្រាក់ចំណេញទេ (No permission: View Today Profit)')) {
+      return;
+    }
     const today = new Date().toISOString().slice(0, 10);
     const [rows] = await pool.query(`
       SELECT 
@@ -1101,6 +1372,9 @@ exports.getTodayProfit = async (req, res) => {
 // 13. Add POS Drawer Expense
 exports.addPosExpense = async (req, res) => {
   try {
+    if (await denyIfMissingPosPermission(req, res, 'pos-add_expense', 'ERR_FORBIDDEN_POS_EXPENSE', 'អ្នកមិនមានសិទ្ធិបន្ថែមចំណាយក្នុង POS ទេ (No permission: Add POS Expense)')) {
+      return;
+    }
     const { amount, note, category_id = 1, paid_by = 'Cash', warehouse_id = 1, user_id = 1 } = req.body;
     const expenseAmount = parseFloat(amount) || 0;
     const ref = `EXP-${Date.now().toString().slice(-6)}`;
@@ -1126,6 +1400,9 @@ exports.addPosExpense = async (req, res) => {
 
 // 14. Suspend Sale (Hold Bill - Records Table & Customer Info & Multi-Group Sub-Bills)
 exports.suspendSale = async (req, res) => {
+  if (await denyIfMissingPosPermission(req, res, 'pos-hold', 'ERR_FORBIDDEN_POS_HOLD', 'អ្នកមិនមានសិទ្ធិ Hold / Suspend វិក្កយបត្រទេ (No permission: Hold Bill)')) {
+    return;
+  }
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -1370,19 +1647,30 @@ exports.completeKitchenOrder = async (req, res) => {
 // 16. Delete Suspended Sale
 exports.deleteSuspendedSale = async (req, res) => {
   try {
+    if (await denyIfMissingPosPermission(req, res, ['pos-delete_suspended', 'pos-void'], 'ERR_FORBIDDEN_DELETE_SUSPENDED', 'អ្នកមិនមានសិទ្ធិលុបវិក្កយបត្រ Hold ទេ (No permission: Delete Suspended Bill)')) {
+      return;
+    }
     const { id } = req.params;
     const [billRows] = await pool.query('SELECT table_id, table_name, suspend_note FROM aura_suspended_bills WHERE id = ?', [id]);
-    if (billRows.length > 0) {
-      const b = billRows[0];
-      if (b.table_id) {
-        await pool.query('UPDATE aura_suspended_note SET status = 0, booking = "" WHERE note_id = ?', [b.table_id]);
-      } else if (b.table_name && b.table_name !== 'Takeaway / Walk-in' && b.table_name !== 'Walk-in') {
-        await pool.query('UPDATE aura_suspended_note SET status = 0, booking = "" WHERE name = ?', [b.table_name]);
-      }
-    }
 
     await pool.query('DELETE FROM aura_suspended_items WHERE suspend_id = ?', [id]);
     await pool.query('DELETE FROM aura_suspended_bills WHERE id = ?', [id]);
+
+    if (billRows.length > 0) {
+      const b = billRows[0];
+      if (b.table_id) {
+        const [rem] = await pool.query('SELECT COUNT(*) AS cnt FROM aura_suspended_bills WHERE table_id = ? OR suspend_note = ?', [b.table_id, String(b.table_id)]);
+        if ((rem[0]?.cnt || 0) === 0) {
+          await pool.query('UPDATE aura_suspended_note SET status = 0, booking = "" WHERE note_id = ?', [b.table_id]);
+        }
+      } else if (b.table_name && b.table_name !== 'Takeaway / Walk-in' && b.table_name !== 'Walk-in') {
+        const [rem] = await pool.query('SELECT COUNT(*) AS cnt FROM aura_suspended_bills WHERE table_name = ? OR suspend_note = ?', [b.table_name, b.table_name]);
+        if ((rem[0]?.cnt || 0) === 0) {
+          await pool.query('UPDATE aura_suspended_note SET status = 0, booking = "" WHERE name = ?', [b.table_name]);
+        }
+      }
+    }
+
     return res.json({ success: true, message: 'Suspended bill deleted and table released' });
   } catch (error) {
     console.error('[POS] deleteSuspendedSale error:', error);
@@ -1446,8 +1734,12 @@ exports.getPosSettings = async (req, res) => {
     
     // Fetch billers (scoped if standard biller/branch user)
     let billerQuery = `
-      SELECT c.id, c.name, c.company, c.name_kh, c.company_kh, c.code, c.warehouse_id, 
+      SELECT c.id, c.name, c.company, c.name_kh, c.company_kh, c.code, c.slug, c.store_slug, c.warehouse_id, 
              c.theme_color, c.vat_no, c.phone, c.email, c.address, c.address_kh, c.logo, c.logo_url,
+             COALESCE(c.emenu_enabled, 0) AS emenu_enabled,
+             COALESCE(c.telegram_enabled, 1) AS telegram_enabled,
+             COALESCE(c.pos_mode, 'inherit') AS pos_mode,
+             c.pos_has_table, c.pos_has_room, c.pos_has_emenu, c.pos_has_kitchen,
              w.name as warehouse_name, w.code as warehouse_code
       FROM aura_companies c
       LEFT JOIN aura_warehouses w ON w.id = c.warehouse_id
@@ -1459,7 +1751,18 @@ exports.getPosSettings = async (req, res) => {
       billerParams.push(scope.billerId);
     }
     billerQuery += ' ORDER BY c.id ASC';
-    const [billers] = await pool.query(billerQuery, billerParams);
+    const [rawBillers] = await pool.query(billerQuery, billerParams);
+    const billers = rawBillers.map((b) => ({
+      ...b,
+      slug: b.slug || b.store_slug || `store-${b.id}`,
+      emenu_enabled: Boolean(Number(b.emenu_enabled)),
+      telegram_enabled: b.telegram_enabled === undefined ? true : Boolean(Number(b.telegram_enabled)),
+      pos_mode: b.pos_mode || 'inherit',
+      pos_has_table: b.pos_has_table === null || b.pos_has_table === undefined ? null : Boolean(Number(b.pos_has_table)),
+      pos_has_room: b.pos_has_room === null || b.pos_has_room === undefined ? null : Boolean(Number(b.pos_has_room)),
+      pos_has_emenu: b.pos_has_emenu === null || b.pos_has_emenu === undefined ? null : Boolean(Number(b.pos_has_emenu)),
+      pos_has_kitchen: b.pos_has_kitchen === null || b.pos_has_kitchen === undefined ? null : Boolean(Number(b.pos_has_kitchen)),
+    }));
 
     // Fetch active warehouses (scoped to biller's own warehouse if standard biller)
     let warehouseQuery = 'SELECT id, name, code, address FROM aura_warehouses';
@@ -1488,12 +1791,27 @@ exports.getPosSettings = async (req, res) => {
     const [genSettings] = await pool.query('SELECT overselling, default_currency, default_warehouse FROM aura_settings LIMIT 1');
     const globalOversell = parseInt(genSettings[0]?.overselling || 0, 10) === 1;
 
+    // Fetch modular POS sub-modules from aura_sub_module_settings
+    let posSubmodulesList = [];
+    const posSubmodules = {};
+    try {
+      const [subRows] = await pool.query(
+        "SELECT id, module_key, sub_module_key, label, description, is_enabled, sort_order FROM aura_sub_module_settings WHERE module_key = 'pos' ORDER BY sort_order ASC, id ASC"
+      );
+      posSubmodulesList = subRows;
+      for (const s of subRows) {
+        posSubmodules[s.sub_module_key] = s.is_enabled === 1;
+      }
+    } catch (_) {}
+
     return res.json({
       success: true,
       settings: rows[0] || {},
       pos_type: rows[0]?.pos_type || 'pos',
       show_floor: rows[0]?.show_floor !== undefined ? rows[0].show_floor : -1,
       overselling: globalOversell ? 1 : 0,
+      pos_submodules: posSubmodules,
+      pos_submodules_list: posSubmodulesList,
       billers,
       warehouses,
       categories,
@@ -1508,6 +1826,9 @@ exports.getPosSettings = async (req, res) => {
 // 19. Update POS Settings (Matching AURA_v1 Pos.php settings update)
 exports.updatePosSettings = async (req, res) => {
   try {
+    if (await denyIfMissingPosPermission(req, res, ['pos-settings', 'pos_settings'], 'ERR_FORBIDDEN_POS_SETTINGS', 'អ្នកមិនមានសិទ្ធិកែប្រែការកំណត់ POS ទេ (No permission: POS Settings)')) {
+      return;
+    }
     const rawSettings = req.body || {};
     
     // Allowed columns in aura_pos_settings
@@ -1517,7 +1838,7 @@ exports.updatePosSettings = async (req, res) => {
     const updateData = {};
     for (const [key, val] of Object.entries(rawSettings)) {
       if (validFields.has(key) && key !== 'pos_id') {
-        updateData[key] = val;
+        updateData[key] = typeof val === 'boolean' ? (val ? 1 : 0) : val;
       }
     }
 
@@ -1528,6 +1849,13 @@ exports.updatePosSettings = async (req, res) => {
       values.push(1); // WHERE pos_id = 1
 
       await pool.query(`UPDATE aura_pos_settings SET ${setClause} WHERE pos_id = ?`, values);
+
+      try {
+        const adminModulesCtrl = require('./adminModules.controller');
+        if (typeof adminModulesCtrl.syncPosSettingsToSubmodules === 'function') {
+          await adminModulesCtrl.syncPosSettingsToSubmodules(updateData);
+        }
+      } catch (_) {}
     }
 
     const [updated] = await pool.query('SELECT * FROM aura_pos_settings WHERE pos_id = 1');
@@ -1799,6 +2127,9 @@ exports.getPrinters = async (req, res) => {
 
 exports.savePrinter = async (req, res) => {
   try {
+    if (await denyIfMissingPosPermission(req, res, ['pos-printers', 'list_printers'], 'ERR_FORBIDDEN_POS_PRINTERS', 'អ្នកមិនមានសិទ្ធិគ្រប់គ្រងម៉ាស៊ីនព្រីន POS ទេ (No permission: POS Printers)')) {
+      return;
+    }
     const { id, title, type, profile, char_per_line, path, ip_address, port } = req.body;
     if (!title) return res.status(400).json({ success: false, message: 'Printer title is required' });
 
@@ -1823,6 +2154,9 @@ exports.savePrinter = async (req, res) => {
 
 exports.deletePrinter = async (req, res) => {
   try {
+    if (await denyIfMissingPosPermission(req, res, ['pos-printers', 'list_printers'], 'ERR_FORBIDDEN_POS_PRINTERS', 'អ្នកមិនមានសិទ្ធិលុបម៉ាស៊ីនព្រីន POS ទេ (No permission: POS Printers)')) {
+      return;
+    }
     const { id } = req.params;
     await pool.query('DELETE FROM aura_printers WHERE id = ?', [id]);
     return res.json({ success: true, message: 'Printer profile deleted' });
@@ -1890,7 +2224,7 @@ exports.getSaleReceipt = async (req, res) => {
 exports.getPosTables = async (req, res) => {
   try {
     const scope = await resolveScope(req);
-    const { floor, warehouse_id } = req.query;
+    const { floor, warehouse_id, type } = req.query;
 
     // 1. Fetch floors / blocks
     const [floors] = await pool.query('SELECT id, name, description FROM aura_floors ORDER BY id ASC');
@@ -1900,7 +2234,7 @@ exports.getPosTables = async (req, res) => {
     const posType = posSet[0]?.pos_type || 'pos';
     const showFloor = posSet[0]?.show_floor !== undefined ? posSet[0].show_floor : -1;
 
-    // 3. Query base tables with live seat and chair metadata
+    // 3. Query base tables / rooms with live seat, chair, rate & booking metadata
     let query = `
       SELECT 
         n.note_id,
@@ -1910,6 +2244,10 @@ exports.getPosTables = async (req, res) => {
         COALESCE(n.customer_qty, 4) as customer_qty,
         n.warehouse_id,
         n.type,
+        COALESCE(n.price, 0) as price,
+        n.qr_code,
+        n.check_in,
+        COALESCE(n.duration, 0) as duration,
         n.status as db_status,
         n.booking,
         n.description,
@@ -1920,6 +2258,15 @@ exports.getPosTables = async (req, res) => {
       WHERE 1=1
     `;
     const params = [];
+
+    if (type && type !== 'all') {
+      if (type === 'room') {
+        query += " AND LOWER(COALESCE(n.type, 'table')) IN ('room', 'bungalow', 'vip')";
+      } else {
+        query += " AND LOWER(COALESCE(n.type, 'table')) = ?";
+        params.push(String(type).toLowerCase());
+      }
+    }
 
     if (floor && floor !== '-1' && floor !== 'all') {
       query += ' AND (n.floor = ? OR f.name = ?)';
@@ -2005,9 +2352,14 @@ exports.getPosTables = async (req, res) => {
           borrowed_chairs: borrowedChairs,
           chair_notes: tbl.chair_notes || '',
           warehouse_id: tbl.warehouse_id,
-          type: tbl.type || 'table',
+          type: (tbl.type || 'table').toLowerCase(),
+          price: parseFloat(tbl.price) || 0,
+          qr_code: tbl.qr_code || '',
+          check_in: tbl.check_in || null,
+          duration: parseInt(tbl.duration, 10) || 0,
           status: isOccupied ? 1 : 0,
           is_occupied: isOccupied,
+          is_booked: Boolean(tbl.booking && String(tbl.booking).trim() !== ''),
           is_shared: bills.length > 1,
           total_bills: bills.length,
           bills,
@@ -2039,6 +2391,9 @@ exports.getPosTables = async (req, res) => {
         total: tables.length,
         available: tables.filter(t => !t.is_occupied).length,
         occupied: tables.filter(t => t.is_occupied).length,
+        booked: tables.filter(t => t.is_booked).length,
+        tables_count: tables.filter(t => t.type === 'table').length,
+        rooms_count: tables.filter(t => t.type !== 'table').length,
         shared: tables.filter(t => t.is_shared).length
       }
     });
@@ -2048,24 +2403,29 @@ exports.getPosTables = async (req, res) => {
   }
 };
 
-// 25b. Add New Table (Floor Plan Customization)
+// 25b. Add New Table / Room (Floor Plan Customization)
 exports.addPosTable = async (req, res) => {
   try {
-    const { name, floor = '1', customer_qty = 4, warehouse_id = 1, type = 'table', description = '' } = req.body;
+    const { name, floor = '1', customer_qty = 4, warehouse_id = 1, type = 'table', price = 0, description = '' } = req.body;
     if (!name) {
-      return res.status(400).json({ success: false, message: 'Table name is required' });
+      return res.status(400).json({ success: false, message: 'Space / Table name is required' });
     }
 
+    const cleanType = ['table', 'room', 'bungalow'].includes(String(type).toLowerCase()) ? String(type).toLowerCase() : 'table';
+    const roomRate = parseFloat(price) || 0;
+    const qrToken = crypto.randomBytes(12).toString('hex');
+
     const [result] = await pool.query(
-      `INSERT INTO aura_suspended_note (name, floor, customer_qty, warehouse_id, type, description, status, borrowed_chairs, chair_notes)
-       VALUES (?, ?, ?, ?, ?, ?, 0, 0, '')`,
-      [name, floor, customer_qty, warehouse_id, type, description]
+      `INSERT INTO aura_suspended_note (name, floor, customer_qty, warehouse_id, type, price, qr_code, description, status, borrowed_chairs, chair_notes)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, '')`,
+      [name, floor, customer_qty, warehouse_id, cleanType, roomRate, qrToken, description]
     );
 
     return res.json({
       success: true,
-      message: 'Table added successfully',
-      table_id: result.insertId
+      message: `${cleanType === 'room' ? 'Room' : 'Table'} added successfully`,
+      table_id: result.insertId,
+      qr_code: qrToken
     });
   } catch (error) {
     console.error('[POS] addPosTable error:', error);
@@ -2073,11 +2433,11 @@ exports.addPosTable = async (req, res) => {
   }
 };
 
-// 25c. Update Table Information
+// 25c. Update Table / Room Information
 exports.updatePosTable = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, floor, customer_qty, status, booking, description, borrowed_chairs, chair_notes } = req.body;
+    const { name, floor, customer_qty, status, booking, description, borrowed_chairs, chair_notes, type, price } = req.body;
 
     const fields = [];
     const values = [];
@@ -2090,6 +2450,8 @@ exports.updatePosTable = async (req, res) => {
     if (description !== undefined) { fields.push('description = ?'); values.push(description); }
     if (borrowed_chairs !== undefined) { fields.push('borrowed_chairs = ?'); values.push(borrowed_chairs); }
     if (chair_notes !== undefined) { fields.push('chair_notes = ?'); values.push(chair_notes); }
+    if (type !== undefined) { fields.push('type = ?'); values.push(String(type).toLowerCase()); }
+    if (price !== undefined) { fields.push('price = ?'); values.push(parseFloat(price) || 0); }
 
     if (fields.length === 0) {
       return res.status(400).json({ success: false, message: 'No fields to update' });
@@ -2100,7 +2462,7 @@ exports.updatePosTable = async (req, res) => {
 
     return res.json({
       success: true,
-      message: 'Table updated successfully'
+      message: 'Space updated successfully'
     });
   } catch (error) {
     console.error('[POS] updatePosTable error:', error);
@@ -2108,14 +2470,60 @@ exports.updatePosTable = async (req, res) => {
   }
 };
 
+// 25c-2. Book / Reserve Room or Table (3AM Room/Table Booking Concept)
+exports.bookPosSpace = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { booking_note = 'booked', customer_qty, check_in_now = true } = req.body || {};
+    const cleanNote = String(booking_note || 'booked').trim().slice(0, 25) || 'booked';
+
+    const updates = ['booking = ?'];
+    const params = [cleanNote];
+    if (customer_qty !== undefined && customer_qty !== null) {
+      updates.push('customer_qty = ?');
+      params.push(Math.max(1, parseInt(customer_qty, 10) || 1));
+    }
+    if (check_in_now) {
+      updates.push('check_in = NOW()');
+    }
+    params.push(id);
+
+    await pool.query(`UPDATE aura_suspended_note SET ${updates.join(', ')} WHERE note_id = ?`, params);
+    return res.json({ success: true, message: 'Space reserved / booked successfully', note_id: Number(id), booking: cleanNote });
+  } catch (error) {
+    console.error('[POS] bookPosSpace error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// 25c-3. Cancel Booking on Room or Table
+exports.cancelBookingPosSpace = async (req, res) => {
+  try {
+    const { id } = req.params;
+    await pool.query("UPDATE aura_suspended_note SET booking = '', check_in = NULL WHERE note_id = ?", [id]);
+    return res.json({ success: true, message: 'Booking cancelled successfully', note_id: Number(id) });
+  } catch (error) {
+    console.error('[POS] cancelBookingPosSpace error:', error);
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 // 25d. Release / Reset Table (Make Available & Clear Open Bill)
 exports.releasePosTable = async (req, res) => {
   try {
+    if (await denyIfMissingPosPermission(req, res, ['pos-close_table', 'close_table'], 'ERR_FORBIDDEN_CLOSE_TABLE', 'អ្នកមិនមានសិទ្ធិបិទ ឬ Release តុទេ (No permission: Close Table)')) {
+      return;
+    }
     const { id } = req.params;
+    const [tblRows] = await pool.query('SELECT name FROM aura_suspended_note WHERE note_id = ? LIMIT 1', [id]);
+    const tblName = tblRows[0]?.name || '';
     await pool.query('UPDATE aura_suspended_note SET status = 0, booking = "" WHERE note_id = ?', [id]);
     
     // Clear any open bill attached to this table
-    const [bills] = await pool.query('SELECT id FROM aura_suspended_bills WHERE table_id = ? OR suspend_note = ?', [id, id]);
+    const [bills] = await pool.query(
+      'SELECT id FROM aura_suspended_bills WHERE table_id = ? OR suspend_note = ? OR (table_name != "" AND table_name = ?)',
+      [id, String(id), tblName]
+    );
     for (const b of bills) {
       await pool.query('DELETE FROM aura_suspended_items WHERE suspend_id = ?', [b.id]);
       await pool.query('DELETE FROM aura_suspended_bills WHERE id = ?', [b.id]);

@@ -14,6 +14,7 @@ import {
   CloseOutlined,
 } from '@ant-design/icons';
 import { exportSingleOrderPdf } from '../../utils/orderPdfExporter';
+import { useAdminTheme } from '../../hooks/useAdminTheme';
 
 // Preset color palette for quick biller brand preview / selection
 const BILLER_COLOR_PRESETS = [
@@ -36,6 +37,15 @@ export default function OrderReceiptModal({
   storeInfo,
   khrExchangeRate = 4200,
 }) {
+  const adminTheme = useAdminTheme();
+  const isDark = Boolean(adminTheme?.isDark);
+  const paperBg = isDark ? '#0f172a' : '#ffffff';
+  const paperSurface = isDark ? '#1e293b' : '#f8fafc';
+  const paperStripe = isDark ? '#162033' : '#fafaf9';
+  const paperText = isDark ? '#f8fafc' : '#0f172a';
+  const paperSub = isDark ? '#94a3b8' : '#64748b';
+  const paperBorder = isDark ? 'rgba(148, 163, 184, 0.22)' : '#e2e8f0';
+
   const isOpen = Boolean(open ?? visible);
   // Transfer state: 'default' (Default Invoice) vs 'tax' (Tax Invoice) vs 'thermal' (80mm Thermal Slip)
   const [invoiceType, setInvoiceType] = useState('default');
@@ -292,13 +302,13 @@ export default function OrderReceiptModal({
         id="printable-order-receipt-container"
         ref={receiptRef}
         style={{
-          background: '#ffffff',
-          color: '#0f172a',
+          background: paperBg,
+          color: paperText,
           fontFamily: "'Inter', system-ui, -apple-system, 'Khmer OS Battambang', sans-serif",
           padding: invoiceType === 'thermal' ? '18px 16px' : '28px 32px',
           borderRadius: 14,
-          border: `1.5px solid ${activeBillerColor}25`,
-          boxShadow: '0 8px 30px rgba(0,0,0,0.06)',
+          border: `1.5px solid ${activeBillerColor}35`,
+          boxShadow: isDark ? '0 8px 30px rgba(0,0,0,0.45)' : '0 8px 30px rgba(0,0,0,0.06)',
           fontSize: 12,
           lineHeight: 1.45,
           position: 'relative',
@@ -393,7 +403,7 @@ export default function OrderReceiptModal({
                   display: 'inline-block',
                   position: 'relative',
                   zIndex: 2,
-                  background: '#ffffff',
+                  background: paperBg,
                   padding: '4px 24px',
                   border: `2px solid ${activeBillerColor}`,
                   borderRadius: 24,
@@ -403,7 +413,7 @@ export default function OrderReceiptModal({
                 <div style={{ fontSize: 15, fontWeight: 900, color: activeBillerColor, fontFamily: "'Khmer OS Muol Light', sans-serif", lineHeight: 1.2 }}>
                   វិក្កយបត្រអាករ
                 </div>
-                <div style={{ fontSize: 13, fontWeight: 900, color: '#0f172a', letterSpacing: '2px', textTransform: 'uppercase' }}>
+                <div style={{ fontSize: 13, fontWeight: 900, color: paperText, letterSpacing: '2px', textTransform: 'uppercase' }}>
                   TAX INVOICE
                 </div>
               </div>
@@ -412,7 +422,7 @@ export default function OrderReceiptModal({
             {/* Dual Info Boxes: Customer Details (Left) + Reference Details (Right) */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 16 }}>
               {/* Customer Box */}
-              <div style={{ border: `1.5px solid ${activeBillerColor}40`, borderRadius: 10, padding: '10px 14px', background: '#fafaf9' }}>
+              <div style={{ border: `1.5px solid ${activeBillerColor}40`, borderRadius: 10, padding: '10px 14px', background: paperStripe }}>
                 <div style={{ fontSize: 11, fontWeight: 800, color: activeBillerColor, borderBottom: `1px solid ${activeBillerColor}25`, paddingBottom: 4, marginBottom: 6 }}>
                   ព័ត៌មានអតិថិជន / CUSTOMER INFO
                 </div>
@@ -499,40 +509,40 @@ export default function OrderReceiptModal({
             {/* Official GDT Tax Calculation Totals Block */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 20, marginBottom: 24 }}>
               {/* Payment Summary / Notes */}
-              <div style={{ flex: 1, fontSize: 11, color: '#475569' }}>
-                <div style={{ border: '1px dashed #cbd5e1', borderRadius: 8, padding: 10, background: '#f8fafc' }}>
-                  <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: 2 }}>Payment & Settlement:</div>
+              <div style={{ flex: 1, fontSize: 11, color: paperSub }}>
+                <div style={{ border: `1px dashed ${paperBorder}`, borderRadius: 8, padding: 10, background: paperSurface }}>
+                  <div style={{ fontWeight: 700, color: paperText, marginBottom: 2 }}>Payment & Settlement:</div>
                   <div>Method: <strong style={{ color: activeBillerColor }}>{paymentMethod}</strong></div>
                   <div>Tendered / Paid: ${paidAmount.toFixed(2)}</div>
                   <div>Balance Due: ${balanceDue.toFixed(2)}</div>
-                  {order.note && <div style={{ marginTop: 4, fontStyle: 'italic', color: '#64748b' }}>Note: {order.note}</div>}
+                  {order.note && <div style={{ marginTop: 4, fontStyle: 'italic', color: paperSub }}>Note: {order.note}</div>}
                 </div>
               </div>
 
               {/* Tax Computation Summary */}
               <div style={{ width: 340, border: `1.5px solid ${activeBillerColor}`, borderRadius: 10, overflow: 'hidden' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 12px', borderBottom: '1px solid #e2e8f0', background: '#fafaf9' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 12px', borderBottom: `1px solid ${paperBorder}`, background: paperStripe }}>
                   <span>សរុបមិនរួមពន្ធ / Total Excl. VAT:</span>
                   <strong>${rawSubtotalExclTax.toFixed(2)}</strong>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 12px', borderBottom: '1px solid #e2e8f0', background: '#ffffff', color: '#64748b' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 12px', borderBottom: `1px solid ${paperBorder}`, background: paperBg, color: paperSub }}>
                   <span style={{ paddingLeft: 12 }}>ជាប្រាក់រៀល / In KHR:</span>
                   <strong>៛{subtotalKHR.toLocaleString()}</strong>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 12px', borderBottom: '1px solid #e2e8f0', background: '#fafaf9' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 12px', borderBottom: `1px solid ${paperBorder}`, background: paperStripe }}>
                   <span>អាករលើតម្លៃបន្ថែម ១០% / VAT 10%:</span>
                   <strong style={{ color: activeBillerColor }}>${rawTax.toFixed(2)}</strong>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 12px', borderBottom: `2px solid ${activeBillerColor}`, background: '#ffffff', color: '#64748b' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 12px', borderBottom: `2px solid ${activeBillerColor}`, background: paperBg, color: paperSub }}>
                   <span style={{ paddingLeft: 12 }}>ជាប្រាក់រៀល / In KHR:</span>
                   <strong style={{ color: activeBillerColor }}>៛{taxKHR.toLocaleString()}</strong>
                 </div>
                 {/* Grand Total */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', background: `${activeBillerColor}10`, fontSize: 14, fontWeight: 900, color: activeBillerColor }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', background: `${activeBillerColor}18`, fontSize: 14, fontWeight: 900, color: activeBillerColor }}>
                   <span>សរុបរួម / GRAND TOTAL:</span>
                   <span>${grandTotal.toFixed(2)}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 12px 10px', background: `${activeBillerColor}10`, fontSize: 13, fontWeight: 800, color: '#0f172a' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 12px 10px', background: `${activeBillerColor}18`, fontSize: 13, fontWeight: 800, color: paperText }}>
                   <span>សរុបរួមជាប្រាក់រៀល / IN KHR:</span>
                   <span>៛{totalKHR.toLocaleString()}</span>
                 </div>
@@ -637,22 +647,22 @@ export default function OrderReceiptModal({
             </div>
 
             {/* Meta Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, margin: '16px 0', padding: '12px 16px', background: '#f8fafc', borderRadius: 10, border: '1px solid #e2e8f0' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, margin: '16px 0', padding: '12px 16px', background: paperSurface, borderRadius: 10, border: `1px solid ${paperBorder}` }}>
               <div>
-                <span style={{ fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block' }}>Date & Time</span>
-                <strong style={{ fontSize: 12, color: '#0f172a' }}>{orderDate}</strong>
+                <span style={{ fontSize: 10, fontWeight: 700, color: paperSub, textTransform: 'uppercase', display: 'block' }}>Date & Time</span>
+                <strong style={{ fontSize: 12, color: paperText }}>{orderDate}</strong>
               </div>
               <div>
-                <span style={{ fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block' }}>Customer</span>
+                <span style={{ fontSize: 10, fontWeight: 700, color: paperSub, textTransform: 'uppercase', display: 'block' }}>Customer</span>
                 <strong style={{ fontSize: 12, color: activeBillerColor }}>{customerName}</strong>
-                {customerPhone && <div style={{ fontSize: 10, color: '#64748b' }}>{customerPhone}</div>}
+                {customerPhone && <div style={{ fontSize: 10, color: paperSub }}>{customerPhone}</div>}
               </div>
               <div>
-                <span style={{ fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block' }}>Payment Method</span>
-                <strong style={{ fontSize: 12, color: '#0f172a' }}>{paymentMethod}</strong>
+                <span style={{ fontSize: 10, fontWeight: 700, color: paperSub, textTransform: 'uppercase', display: 'block' }}>Payment Method</span>
+                <strong style={{ fontSize: 12, color: paperText }}>{paymentMethod}</strong>
               </div>
               <div>
-                <span style={{ fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block' }}>Order Status</span>
+                <span style={{ fontSize: 10, fontWeight: 700, color: paperSub, textTransform: 'uppercase', display: 'block' }}>Order Status</span>
                 <Tag color={orderStatus === 'COMPLETED' ? 'success' : 'processing'} style={{ borderRadius: 6, fontWeight: 700, margin: 0 }}>
                   {orderStatus}
                 </Tag>
@@ -720,7 +730,7 @@ export default function OrderReceiptModal({
               </div>
 
               {/* Totals Box */}
-              <div style={{ width: 320, background: '#f8fafc', borderRadius: 12, border: `1.5px solid ${activeBillerColor}30`, padding: 14 }}>
+              <div style={{ width: 320, background: paperSurface, borderRadius: 12, border: `1.5px solid ${activeBillerColor}35`, padding: 14 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 4 }}>
                   <span style={{ color: '#64748b' }}>Subtotal:</span>
                   <strong>${rawSubtotal.toFixed(2)}</strong>

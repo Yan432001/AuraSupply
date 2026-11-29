@@ -34,6 +34,8 @@ import axios from 'axios';
 import { useAdminTheme } from '../../../hooks/useAdminTheme';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import MoneyModuleNav from './MoneyModuleNav';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -57,6 +59,8 @@ const MoneyExchangeRatePage = () => {
   const [savingRates, setSavingRates] = useState(false);
   const [currencies, setCurrencies] = useState([]);
   const [rateRows, setRateRows] = useState([]);
+  const rateSelection = useTableBulkSelection({ dataSource: rateRows, rowKey: 'key' });
+  const currencySelection = useTableBulkSelection({ dataSource: currencies, rowKey: 'id' });
 
   // Live Converter Preview
   const [simAmount, setSimAmount] = useState(100);
@@ -427,8 +431,35 @@ const MoneyExchangeRatePage = () => {
                     </Space>
                   </div>
 
+                  <ListBulkActionsBar
+                    selectedCount={rateSelection.selectedCount}
+                    totalCount={rateRows.length}
+                    itemLabel="exchange rate pairs"
+                    onExportSelected={() =>
+                      rateSelection.exportSelected({
+                        columns: [
+                          { title: 'From Currency', dataIndex: 'from_currency' },
+                          { title: 'To Currency', dataIndex: 'to_currency' },
+                          { title: 'Exchange Rate', dataIndex: 'exchange_rate' },
+                        ],
+                        fileName: 'aura_exchange_rate_pairs',
+                      })
+                    }
+                    onBulkDelete={() =>
+                      rateSelection.runBulkDelete(
+                        async (_, row) => {
+                          setRateRows((prev) => prev.filter((r) => r.key !== row.key));
+                        },
+                        { entityLabel: 'rate pair' }
+                      )
+                    }
+                    bulkDeleting={rateSelection.bulkDeleting}
+                    onClear={rateSelection.clearSelection}
+                  />
+
                   <Table
                     rowKey="key"
+                    rowSelection={rateSelection.rowSelection}
                     loading={loading}
                     dataSource={rateRows}
                     pagination={false}
@@ -560,8 +591,34 @@ const MoneyExchangeRatePage = () => {
                     </Button>
                   </div>
 
+                  <ListBulkActionsBar
+                    selectedCount={currencySelection.selectedCount}
+                    totalCount={currencies.length}
+                    itemLabel="currencies"
+                    onExportSelected={() =>
+                      currencySelection.exportSelected({
+                        columns: [
+                          { title: 'Code', dataIndex: 'code' },
+                          { title: 'Currency Name', dataIndex: 'name' },
+                          { title: 'Symbol', dataIndex: 'symbol' },
+                          { title: 'Base Exchange Rate', dataIndex: 'rate' },
+                        ],
+                        fileName: 'aura_exchange_currencies',
+                      })
+                    }
+                    onBulkDelete={() =>
+                      currencySelection.runBulkDelete(
+                        (id) => axios.delete(`${API_BASE}/currencies/${id}`),
+                        { onRefresh: loadData, entityLabel: 'currency' }
+                      )
+                    }
+                    bulkDeleting={currencySelection.bulkDeleting}
+                    onClear={currencySelection.clearSelection}
+                  />
+
                   <Table
                     rowKey="id"
+                    rowSelection={currencySelection.rowSelection}
                     loading={loading}
                     dataSource={currencies}
                     pagination={false}

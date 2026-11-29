@@ -66,7 +66,8 @@ const verifyAdminSession = async (req, res, next) => {
     }
 
     // 1. Server-side Inactivity Check (Requirement 5)
-    const inactivity = await sessionService.validateInactivity(token);
+    const skipTouch = req.headers['x-no-activity-touch'] === '1';
+    const inactivity = await sessionService.validateInactivity(token, { skipTouch });
     if (!inactivity.valid) {
       sessionService.clearSessionCookie(res, 'admin');
       if (isSilent) {
@@ -187,7 +188,8 @@ const verifyWebSession = async (req, res, next) => {
     }
 
     // Inactivity Check
-    const inactivity = await sessionService.validateInactivity(token);
+    const skipTouch = req.headers['x-no-activity-touch'] === '1';
+    const inactivity = await sessionService.validateInactivity(token, { skipTouch });
     if (!inactivity.valid) {
       sessionService.clearSessionCookie(res, 'web');
       if (isSilent) {

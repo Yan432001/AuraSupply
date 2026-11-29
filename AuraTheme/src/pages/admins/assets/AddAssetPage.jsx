@@ -14,29 +14,40 @@ import {
   message,
   Divider,
   Statistic,
-  Alert
+  Alert,
+  Modal
 } from 'antd';
 import {
   PlusCircleOutlined,
+  PlusOutlined,
   SaveOutlined,
   ArrowLeftOutlined,
   CalculatorOutlined,
   CheckCircleOutlined,
-  ReloadOutlined
+  ReloadOutlined,
+  TagsOutlined,
+  AppstoreOutlined,
+  ToolOutlined
 } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import { useAdminTheme } from '../../../hooks/useAdminTheme';
+import AuraAssetUploader from '../../../components/common/AuraAssetUploader';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
 
-const AddAssetPage = ({ onSuccess, onCancel }) => {
+const AddAssetPage = ({ onSuccess, onCancel, onNavigateTab }) => {
+  const adminTheme = useAdminTheme();
   const { t } = useTranslation();
   const [form] = Form.useForm();
+  const [categoryForm] = Form.useForm();
   const [loading, setLoading] = useState(false);
+  const [categoryLoading, setCategoryLoading] = useState(false);
   const [categories, setCategories] = useState([]);
   const [nextCode, setNextCode] = useState('');
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
 
   // Live depreciation calculation preview
   const [purchaseCost, setPurchaseCost] = useState(0);
@@ -88,6 +99,37 @@ const AddAssetPage = ({ onSuccess, onCancel }) => {
     }
   };
 
+  const handleCreateCategory = async () => {
+    try {
+      setCategoryLoading(true);
+      const values = await categoryForm.validateFields();
+      const res = await axios.post('/api/admin/assets/categories', values);
+      if (res.data?.status) {
+        message.success(t('category_created', 'Asset category created successfully!'));
+        const newCat = res.data.data;
+        const catRes = await axios.get('/api/admin/assets/categories');
+        if (catRes.data?.status) {
+          const list = catRes.data.data || [];
+          setCategories(list);
+          if (newCat?.id) {
+            form.setFieldsValue({
+              category_id: newCat.id,
+              useful_life_months: values.useful_life_months || 36
+            });
+            setUsefulLifeMonths(values.useful_life_months || 36);
+          }
+        }
+        categoryForm.resetFields();
+        setCategoryModalOpen(false);
+      }
+    } catch (err) {
+      console.error('Error creating category:', err);
+      message.error(err.response?.data?.message || err.message || 'Failed to create category.');
+    } finally {
+      setCategoryLoading(false);
+    }
+  };
+
   const handleSubmit = async () => {
     try {
       setLoading(true);
@@ -108,6 +150,11 @@ const AddAssetPage = ({ onSuccess, onCancel }) => {
         }
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       console.error('Add asset submit error:', err);
       message.error(err.response?.data?.message || err.message || 'Failed to register asset.');
     } finally {
@@ -117,20 +164,39 @@ const AddAssetPage = ({ onSuccess, onCancel }) => {
 
   return (
     <Card style={{ borderRadius: 8, maxWidth: 1100, margin: '0 auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
         <div>
           <Title level={4} style={{ margin: 0 }}>
-            {t('register_capital_asset', 'Register New Capital Fixed Asset')}
+            {t('register_capital_asset', 'ចុះបញ្ជីទ្រព្យសកម្មថ្មី (Register Capital Fixed Asset)')}
           </Title>
           <Text type="secondary">
-            {t('register_asset_desc', 'Enter equipment specifications, financial acquisition details, and depreciation amortization baseline.')}
+            {t('register_asset_desc', 'Enter equipment specifications, category linkage, financial acquisition details, and depreciation amortization baseline.')}
           </Text>
         </div>
-        {onCancel && (
-          <Button icon={<ArrowLeftOutlined />} onClick={onCancel}>
-            {t('back_to_register', 'Back to Register')}
-          </Button>
-        )}
+        <Space wrap>
+          {onNavigateTab && (
+            <>
+              <Button icon={<AppstoreOutlined />} onClick={() => onNavigateTab('register')}>
+                {t('asset_register', 'Asset Register')}
+              </Button>
+              <Button
+                icon={<TagsOutlined />}
+                onClick={() => onNavigateTab('categories')}
+                style={{ borderColor: '#8b5cf6', color: '#6d28d9', fontWeight: 600 }}
+              >
+                {t('asset_categories', 'Categories')}
+              </Button>
+              <Button icon={<CalculatorOutlined />} onClick={() => onNavigateTab('depreciation')}>
+                {t('depreciation_schedule', 'Depreciation')}
+              </Button>
+            </>
+          )}
+          {onCancel && (
+            <Button icon={<ArrowLeftOutlined />} onClick={onCancel}>
+              {t('back_to_register', 'Back to Register')}
+            </Button>
+          )}
+        </Space>
       </div>
 
       <Form
@@ -180,13 +246,52 @@ const AddAssetPage = ({ onSuccess, onCancel }) => {
           <Col xs={24} sm={12} md={6}>
             <Form.Item
               name="category_id"
-              label={t('asset_category', 'Asset Category')}
+              label={
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: 8 }}>
+                  <span>{t('asset_category', 'ប្រភេទទ្រព្យសកម្ម (Category)')}</span>
+                  <Space size={4}>
+                    <Button
+                      type="link"
+                      size="small"
+                      icon={<PlusCircleOutlined style={{ color: '#16a34a' }} />}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        categoryForm.resetFields();
+                        categoryForm.setFieldsValue({ useful_life_months: 36, depreciation_rate: 20.0, status: 'active' });
+                        setCategoryModalOpen(true);
+                      }}
+                      style={{ padding: '0 2px', fontSize: 12, height: 'auto', color: '#16a34a', fontWeight: 600 }}
+                    >
+                      {t('add_category', '+ Add')}
+                    </Button>
+                    {onNavigateTab && (
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<TagsOutlined />}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onNavigateTab('categories');
+                        }}
+                        style={{ padding: '0 2px', fontSize: 12, height: 'auto', color: '#6d28d9' }}
+                      >
+                        {t('all_categories', 'Manage')}
+                      </Button>
+                    )}
+                  </Space>
+                </div>
+              }
               rules={[{ required: true, message: 'Please select a category' }]}
             >
-              <Select placeholder="Select category..." onChange={handleCategoryChange}>
+              <Select
+                placeholder={t('select_category', 'Select Category...')}
+                onChange={handleCategoryChange}
+                showSearch
+                optionFilterProp="children"
+              >
                 {categories.map((c) => (
                   <Option key={c.id} value={c.id}>
-                    {c.name}
+                    {c.name} {c.code ? `(${c.code})` : ''}
                   </Option>
                 ))}
               </Select>
@@ -276,8 +381,8 @@ const AddAssetPage = ({ onSuccess, onCancel }) => {
           size="small"
           style={{
             marginBottom: 20,
-            background: '#f0fdf4',
-            borderColor: '#bbf7d0',
+            background: adminTheme.isDark ? 'rgba(22, 163, 74, 0.14)' : '#f0fdf4',
+            borderColor: adminTheme.isDark ? 'rgba(34, 197, 94, 0.35)' : '#bbf7d0',
             borderRadius: 6
           }}
         >
@@ -288,7 +393,7 @@ const AddAssetPage = ({ onSuccess, onCancel }) => {
                 value={depreciableBase}
                 precision={2}
                 prefix="$"
-                valueStyle={{ color: '#166534', fontSize: 16 }}
+                valueStyle={{ color: adminTheme.isDark ? '#4ade80' : '#166534', fontSize: 16 }}
               />
             </Col>
             <Col xs={24} sm={6}>
@@ -380,6 +485,19 @@ const AddAssetPage = ({ onSuccess, onCancel }) => {
           </Col>
         </Row>
 
+        <Row gutter={16}>
+          <Col xs={24} md={12}>
+            <Form.Item name="image" label={t('equipment_photo', 'រូបភាពទ្រព្យសកម្ម (Equipment Photo — assets/equipment)')}>
+              <AuraAssetUploader section="equipment" folder="equipment" previewHeight={115} />
+            </Form.Item>
+          </Col>
+          <Col xs={24} md={12}>
+            <Form.Item name="attachment" label={t('contract_warranty_doc', 'កិច្ចសន្យាទិញ / ប័ណ្ណធានា (Contract & Warranty — assets/files/contracts)')}>
+              <AuraAssetUploader section="contract" folder="files/contracts" mode="document" />
+            </Form.Item>
+          </Col>
+        </Row>
+
         <Form.Item name="note" label={t('asset_notes', 'Documentation / Special Remarks')}>
           <Input.TextArea rows={3} placeholder="Vendor invoice details, accessories, maintenance guidelines..." />
         </Form.Item>
@@ -401,6 +519,57 @@ const AddAssetPage = ({ onSuccess, onCancel }) => {
           </Button>
         </div>
       </Form>
+
+      {/* Quick Add Asset Category Modal */}
+      <Modal
+        title={
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <TagsOutlined style={{ color: '#8b5cf6' }} />
+            <span>{t('new_asset_category', 'បង្កើតប្រភេទទ្រព្យសកម្មថ្មី (New Asset Category)')}</span>
+          </div>
+        }
+        open={categoryModalOpen}
+        onOk={handleCreateCategory}
+        onCancel={() => setCategoryModalOpen(false)}
+        confirmLoading={categoryLoading}
+        okText={t('save_category', 'Save Category')}
+        cancelText={t('cancel', 'Cancel')}
+      >
+        <Form form={categoryForm} layout="vertical">
+          <Form.Item
+            name="name"
+            label={t('category_name', 'Category Name')}
+            rules={[{ required: true, message: 'Category name is required' }]}
+          >
+            <Input placeholder="e.g. IT Equipment, Office Furniture, Delivery Vehicles" />
+          </Form.Item>
+
+          <Form.Item name="code" label={t('category_code', 'Category Code')}>
+            <Input placeholder="e.g. CAT-IT, CAT-VEH" />
+          </Form.Item>
+
+          <Row gutter={16}>
+            <Col span={12}>
+              <Form.Item
+                name="useful_life_months"
+                label={t('useful_life_months', 'Useful Life (Months)')}
+                rules={[{ required: true, message: 'Useful life is required' }]}
+              >
+                <InputNumber style={{ width: '100%' }} min={1} placeholder="36" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="depreciation_rate" label={t('depreciation_rate', 'Rate (% / Year)')}>
+                <InputNumber style={{ width: '100%' }} min={0} max={100} precision={2} placeholder="20.00" />
+              </Form.Item>
+            </Col>
+          </Row>
+
+          <Form.Item name="description" label={t('description', 'Description / Scope')}>
+            <Input.TextArea rows={2} placeholder="Included items or notes..." />
+          </Form.Item>
+        </Form>
+      </Modal>
     </Card>
   );
 };

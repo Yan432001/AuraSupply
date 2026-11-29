@@ -29,11 +29,13 @@ import {
 import dayjs from 'dayjs';
 import axios from 'axios';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import { useAdminTheme } from '../../../hooks/useAdminTheme';
 
 const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
 
 const FinancialReportsPage = () => {
+  const adminTheme = useAdminTheme();
   const { t } = useTranslation();
   const [activeReport, setActiveReport] = useState('trial-balance');
   const [asOfDate, setAsOfDate] = useState(dayjs());
@@ -203,7 +205,7 @@ const FinancialReportsPage = () => {
                     ]}
                     summary={() => (
                       <Table.Summary fixed>
-                        <Table.Summary.Row style={{ background: '#f8fafc', fontWeight: 700 }}>
+                        <Table.Summary.Row style={{ background: adminTheme.cardMuted, fontWeight: 700 }}>
                           <Table.Summary.Cell index={0} colSpan={3} align="right">
                             {t('total_trial_balance', 'Total Debit & Credit')}:
                           </Table.Summary.Cell>
@@ -264,7 +266,7 @@ const FinancialReportsPage = () => {
                           <span>${balanceSheetData?.assets?.fixedAssets?.total?.toFixed(2)}</span>
                         </div>
 
-                        <div style={{ background: '#f0fdf4', padding: '12px 16px', borderRadius: 8, marginTop: 16, display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 16, color: '#16a34a' }}>
+                        <div style={{ background: adminTheme.isDark ? 'rgba(22, 163, 74, 0.16)' : '#f0fdf4', padding: '12px 16px', borderRadius: 8, marginTop: 16, display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 16, color: '#16a34a' }}>
                           <span>{t('total_assets', 'TOTAL ASSETS')}:</span>
                           <span>${balanceSheetData?.assets?.total?.toFixed(2)}</span>
                         </div>
@@ -306,7 +308,7 @@ const FinancialReportsPage = () => {
                           <span>${balanceSheetData?.equity?.total?.toFixed(2)}</span>
                         </div>
 
-                        <div style={{ background: '#eff6ff', padding: '12px 16px', borderRadius: 8, marginTop: 16, display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 16, color: '#2563eb' }}>
+                        <div style={{ background: adminTheme.isDark ? 'rgba(37, 99, 235, 0.16)' : '#eff6ff', padding: '12px 16px', borderRadius: 8, marginTop: 16, display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 16, color: '#3b82f6' }}>
                           <span>{t('total_liabilities_equity', 'TOTAL LIABILITIES & EQUITY')}:</span>
                           <span>${balanceSheetData?.totalLiabilitiesAndEquity?.toFixed(2)}</span>
                         </div>
@@ -363,7 +365,7 @@ const FinancialReportsPage = () => {
                   </Card>
 
                   {/* Gross Profit */}
-                  <div style={{ background: '#f8fafc', padding: '12px 16px', borderRadius: 8, display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 16, marginBottom: 16 }}>
+                  <div style={{ background: adminTheme.cardMuted, border: `1px solid ${adminTheme.border}`, padding: '12px 16px', borderRadius: 8, display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 16, marginBottom: 16 }}>
                     <span>{t('gross_profit', 'GROSS PROFIT')}:</span>
                     <span style={{ color: (incomeStatementData?.grossProfit || 0) >= 0 ? '#16a34a' : '#dc2626' }}>
                       ${incomeStatementData?.grossProfit?.toFixed(2)}

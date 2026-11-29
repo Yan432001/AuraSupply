@@ -3,7 +3,8 @@ import { Modal, Button, Input } from 'antd';
 import { CalculatorOutlined } from '@ant-design/icons';
 
 const PosCalculatorModal = ({ visible, onClose, themeMode, t }) => {
-  const isDark = themeMode === 'dark';
+  // POS modals strictly run in clean default light theme
+  const isDark = false;
   const [display, setDisplay] = useState('0');
   const [prevVal, setPrevVal] = useState(null);
   const [op, setOp] = useState(null);

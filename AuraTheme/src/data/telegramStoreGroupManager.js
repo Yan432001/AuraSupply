@@ -132,24 +132,26 @@ export const getTelegramRoutingLogs = (storeSlug = null) => {
 };
 
 // Route an order notification to the dedicated Telegram Group ID
-export const routeOrderToTelegramGroup = (storeSlug, orderData) => {
+export const routeOrderToTelegramGroup = (storeSlug, orderData = {}) => {
+  const safeOrder = orderData || {};
   const config = getStoreTelegramConfig(storeSlug);
+  const resolvedSlug = storeSlug || config?.storeSlug || 'default-store';
 
   const newLog = {
     id: `route_${Date.now()}`,
     timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-    storeSlug,
-    storeName: config.storeName,
-    groupId: config.groupId,
-    groupTitle: config.groupTitle,
-    botUsername: config.botUsername,
-    orderRef: orderData.referenceNo || `ORD-${Date.now().toString().slice(-4)}`,
-    customerName: orderData.customer?.name || 'Customer',
-    location: orderData.customer?.address || 'Table #06',
-    itemsCount: orderData.items?.reduce((s, it) => s + (it.quantity || 1), 0) || 1,
-    grandTotal: orderData.grandTotal || 0,
-    status: 'Delivered to Store Group',
-    type: orderData.isTest ? 'TEST_ALERT' : 'LIVE_ORDER',
+    storeSlug: resolvedSlug,
+    storeName: config?.storeName || safeOrder.storeName || resolvedSlug,
+    groupId: config?.groupId || '',
+    groupTitle: config?.groupTitle || 'Not Configured',
+    botUsername: config?.botUsername || '',
+    orderRef: safeOrder.referenceNo || `ORD-${Date.now().toString().slice(-4)}`,
+    customerName: safeOrder.customer?.name || 'Customer',
+    location: safeOrder.customer?.address || 'Table #06',
+    itemsCount: safeOrder.items?.reduce((s, it) => s + (it.quantity || 1), 0) || 1,
+    grandTotal: safeOrder.grandTotal || 0,
+    status: config?.groupId ? 'Delivered to Store Group' : 'Logged Locally (No Telegram Group Linked)',
+    type: safeOrder.isTest ? 'TEST_ALERT' : 'LIVE_ORDER',
   };
 
   try {
@@ -158,25 +160,27 @@ export const routeOrderToTelegramGroup = (storeSlug, orderData) => {
     window.localStorage.setItem(ROUTING_LOGS_KEY, JSON.stringify(updatedLogs));
   } catch (_) {}
 
-  // Update store stats
-  saveStoreTelegramConfig(storeSlug, {
-    stats: {
-      totalOrdersRouted: (config.stats?.totalOrdersRouted || 0) + 1,
-      lastRoutedAt: 'Just now',
-    },
-  });
+  // Update store stats only when a Telegram group configuration exists for this store
+  if (config) {
+    saveStoreTelegramConfig(resolvedSlug, {
+      stats: {
+        totalOrdersRouted: (config.stats?.totalOrdersRouted || 0) + 1,
+        lastRoutedAt: 'Just now',
+      },
+    });
+  }
 
   return newLog;
 };
 
 // Send a test notification to verify bot permissions and group ID
 export const sendTestGroupNotification = async (storeSlug, overrideParams = {}) => {
-  const config = getStoreTelegramConfig(storeSlug);
+  const config = getStoreTelegramConfig(storeSlug) || {};
   const payload = {
     storeSlug,
-    groupId: overrideParams.groupId || config.groupId,
-    groupTitle: overrideParams.groupTitle || config.groupTitle,
-    botUsername: overrideParams.botUsername || config.botUsername,
+    groupId: overrideParams.groupId || config.groupId || '',
+    groupTitle: overrideParams.groupTitle || config.groupTitle || 'Telegram Group',
+    botUsername: overrideParams.botUsername || config.botUsername || '',
     botToken: overrideParams.botToken || config.botToken || '',
   };
 
@@ -194,9 +198,10 @@ export const sendTestGroupNotification = async (storeSlug, overrideParams = {}) 
 
   const testOrder = {
     referenceNo: serverResult?.log?.orderRef || `PING-${Math.floor(1000 + Math.random() * 9000)}`,
+    storeName: config.storeName || storeSlug || 'Aura Store',
     isTest: true,
     customer: {
-      name: `${config.ownerName} (Owner Verification)`,
+      name: `${config.ownerName || 'Store Admin'} (Owner Verification)`,
       address: 'Admin Test Handshake',
       phone: '+855 12 345 678',
     },
@@ -230,6 +235,6 @@ export const sendTestGroupNotification = async (storeSlug, overrideParams = {}) 
     success: true,
     status: 'connected',
     routed,
-    message: `Test notification sent to group "${config.groupTitle}" (ID: ${config.groupId}) via ${config.botUsername}`,
+    message: `Test notification sent to group "${payload.groupTitle}" (ID: ${payload.groupId}) via ${payload.botUsername}`,
   };
 };

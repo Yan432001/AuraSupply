@@ -48,8 +48,11 @@ import axios from 'axios';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { formatCurrency } from '../../utils/uiTheme';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -63,6 +66,7 @@ export default function BpasStockReceivedWorkspace({ embedded = false }) {
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
+  const stockReceivedSelection = useTableBulkSelection({ dataSource: records, rowKey: 'id' });
   const [summary, setSummary] = useState({
     total_count: 0,
     total_received_quantity: 0,
@@ -231,15 +235,21 @@ export default function BpasStockReceivedWorkspace({ embedded = false }) {
       ),
     },
     {
-      title: 'Purchase Order Ref',
+      title: 'Source / Purchase Ref',
       dataIndex: 'pu_reference_no',
       key: 'pu_reference_no',
-      width: 150,
-      render: (poRef) => (
-        poRef ? (
-          <Tag color="cyan" style={{ fontWeight: 600 }}>{poRef}</Tag>
+      width: 185,
+      render: (poRef, row) => (
+        poRef || row.purchase_id ? (
+          <Tag
+            color="cyan"
+            style={{ fontWeight: 600, cursor: 'pointer' }}
+            onClick={() => navigate('/admins/purchases')}
+          >
+            From Purchase: {poRef || `#${row.purchase_id}`}
+          </Tag>
         ) : (
-          <span style={{ color: adminTheme.subtext, fontSize: 12 }}>Direct Receipt</span>
+          <Tag color="default">Direct Receipt</Tag>
         )
       ),
     },
@@ -300,12 +310,25 @@ export default function BpasStockReceivedWorkspace({ embedded = false }) {
       ),
     },
     {
-      title: 'Status',
+      title: 'Status & Stock Control',
       dataIndex: 'status',
       key: 'status',
-      width: 120,
+      width: 165,
       align: 'center',
-      render: (st) => renderStatusTag(st),
+      render: (st, row) => (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+          {renderStatusTag(st)}
+          {parseInt(row.stock_movement_count, 10) > 0 && (
+            <Tag
+              color="geekblue"
+              style={{ fontSize: 11, margin: 0, cursor: 'pointer' }}
+              onClick={() => navigate('/admins/products?tab=movements')}
+            >
+              {row.stock_movement_count} Stock Movement{parseInt(row.stock_movement_count, 10) > 1 ? 's' : ''}
+            </Tag>
+          )}
+        </div>
+      ),
     },
     {
       title: 'Actions',
@@ -324,7 +347,7 @@ export default function BpasStockReceivedWorkspace({ embedded = false }) {
             key: 'edit',
             icon: <EditOutlined style={{ color: '#2563eb' }} />,
             label: 'Edit Receipt Voucher',
-            onClick: () => navigate(`/admins/products/stock_received/edit/${row.id}`),
+            onClick: () => navigate(`/admins/stock-received/edit/${row.id}`),
           },
           {
             type: 'divider',
@@ -370,7 +393,7 @@ export default function BpasStockReceivedWorkspace({ embedded = false }) {
             <Button
               type="primary"
               icon={<PlusOutlined />}
-              onClick={() => navigate('/admins/products/stock_received/add')}
+              onClick={() => navigate('/admins/stock-received/add')}
               style={{ fontWeight: 600, background: '#2563eb' }}
             >
               Add Stock Received
@@ -481,10 +504,28 @@ export default function BpasStockReceivedWorkspace({ embedded = false }) {
         bodyStyle={{ padding: 0 }}
         style={{ background: adminTheme.surface, borderRadius: 8, overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}
       >
+        <div style={{ padding: stockReceivedSelection.selectedCount > 0 || records.length > 0 ? '12px 16px 0' : 0 }}>
+          <ListBulkActionsBar
+            selectedCount={stockReceivedSelection.selectedCount}
+            totalCount={pagination.total || records.length}
+            itemLabel="stock receipts"
+            onExportSelected={() => stockReceivedSelection.exportSelected({ columns, fileName: 'aura_stock_received' })}
+            onBulkDelete={() =>
+              stockReceivedSelection.runBulkDelete(
+                (id) => axios.delete(`/api/admin/stock_received/${id}`),
+                { onRefresh: () => fetchRecords(pagination.page), entityLabel: 'stock receipt' }
+              )
+            }
+            bulkDeleting={stockReceivedSelection.bulkDeleting}
+            onClear={stockReceivedSelection.clearSelection}
+          />
+        </div>
         <Table
           columns={columns}
           dataSource={records}
           rowKey="id"
+          rowSelection={stockReceivedSelection.rowSelection}
+          onRow={buildDetailRowProps((record) => handleOpenDetail(record))}
           loading={loading}
           pagination={{
             current: pagination.page,
@@ -523,7 +564,7 @@ export default function BpasStockReceivedWorkspace({ embedded = false }) {
             icon={<EditOutlined />}
             onClick={() => {
               setIsDetailModalOpen(false);
-              navigate(`/admins/products/stock_received/edit/${selectedRecord?.id}`);
+              navigate(`/admins/stock-received/edit/${selectedRecord?.id}`);
             }}
           >
             Edit Receipt
@@ -546,7 +587,7 @@ export default function BpasStockReceivedWorkspace({ embedded = false }) {
         ) : selectedRecord ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             {/* Header Voucher Card */}
-            <div style={{ border: `1px solid ${adminTheme.border}`, borderRadius: 8, padding: 16, background: '#f8fafc' }}>
+            <div style={{ border: `1px solid ${adminTheme.border}`, borderRadius: 8, padding: 16, background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f8fafc' }}>
               <Row gutter={[16, 12]}>
                 <Col span={8}>
                   <Text type="secondary" style={{ fontSize: 12 }}>Receipt Reference:</Text>
@@ -577,9 +618,22 @@ export default function BpasStockReceivedWorkspace({ embedded = false }) {
                   </div>
                 </Col>
                 <Col span={8}>
-                  <Text type="secondary" style={{ fontSize: 12 }}>Linked Purchase Order:</Text>
+                  <Text type="secondary" style={{ fontSize: 12 }}>Source (Linked Purchase):</Text>
                   <div style={{ fontWeight: 600 }}>
-                    {selectedRecord.pu_reference_no || selectedRecord.purchase_reference_no || 'Direct Receipt (None)'}
+                    {selectedRecord.pu_reference_no || selectedRecord.purchase_reference_no || selectedRecord.purchase_id ? (
+                      <Tag
+                        color="cyan"
+                        style={{ cursor: 'pointer', marginTop: 2 }}
+                        onClick={() => {
+                          setIsDetailModalOpen(false);
+                          navigate('/admins/purchases');
+                        }}
+                      >
+                        From Purchase: {selectedRecord.pu_reference_no || selectedRecord.purchase_reference_no || `#${selectedRecord.purchase_id}`}
+                      </Tag>
+                    ) : (
+                      'Direct Receipt (None)'
+                    )}
                   </div>
                 </Col>
                 {selectedRecord.si_reference_no && (
@@ -624,6 +678,7 @@ export default function BpasStockReceivedWorkspace({ embedded = false }) {
                     render: (_, it) => (
                       <div>
                         <span style={{ fontWeight: 600 }}>{it.product_name}</span>
+                        {it.variant_name && <Tag color="purple" style={{ marginLeft: 6 }}>{it.variant_name}</Tag>}
                         <div style={{ fontSize: 12, color: adminTheme.subtext }}>
                           SKU: {it.product_code} {it.product_unit_code && `(${it.product_unit_code})`}
                         </div>
@@ -652,13 +707,12 @@ export default function BpasStockReceivedWorkspace({ embedded = false }) {
                   },
                   {
                     title: 'Received',
-                    dataIndex: 'quantity',
                     key: 'quantity',
                     width: 95,
                     align: 'right',
-                    render: (q) => (
+                    render: (_, it) => (
                       <span style={{ fontWeight: 700, color: '#059669' }}>
-                        {parseFloat(q || 0).toLocaleString()}
+                        {parseFloat(it.display_quantity ?? it.unit_quantity ?? it.quantity ?? 0).toLocaleString()}
                       </span>
                     ),
                   },
@@ -698,9 +752,47 @@ export default function BpasStockReceivedWorkspace({ embedded = false }) {
               />
             </div>
 
+            {/* Stock Movement Audit Trail */}
+            {selectedRecord.stock_movements && selectedRecord.stock_movements.length > 0 && (
+              <div>
+                <Divider style={{ margin: '8px 0 12px 0' }} />
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                  <Title level={5} style={{ margin: 0 }}>Stock Movement Control Ledger</Title>
+                  <Button
+                    type="link"
+                    size="small"
+                    onClick={() => {
+                      setIsDetailModalOpen(false);
+                      navigate('/admins/products?tab=movements');
+                    }}
+                  >
+                    View All Stock Movements →
+                  </Button>
+                </div>
+                <Table
+                  dataSource={selectedRecord.stock_movements}
+                  rowKey="id"
+                  pagination={false}
+                  size="small"
+                  columns={[
+                    { title: 'Date', dataIndex: 'date', render: (d) => (d ? dayjs(d).format('YYYY-MM-DD HH:mm') : '-') },
+                    { title: 'Transaction', dataIndex: 'transaction', render: (t) => <Tag color="green">{t}</Tag> },
+                    { title: 'Warehouse', dataIndex: 'warehouse_name', render: (w) => w || '-' },
+                    { title: 'Product', dataIndex: 'product_name', render: (p, sm) => sm.variant_name ? `${p} (${sm.variant_name})` : p },
+                    {
+                      title: 'Qty Added (Base)',
+                      dataIndex: 'quantity',
+                      align: 'right',
+                      render: (q, sm) => <Tag color="green">+{parseFloat(q || 0).toLocaleString()} ({parseFloat(sm.unit_quantity || q || 0)} {sm.unit_code || 'Unit'})</Tag>,
+                    },
+                  ]}
+                />
+              </div>
+            )}
+
             {/* Note & Remarks */}
             {selectedRecord.note && (
-              <div style={{ background: '#f1f5f9', padding: '10px 14px', borderRadius: 6 }}>
+              <div style={{ background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f1f5f9', border: `1px solid ${adminTheme.border}`, padding: '10px 14px', borderRadius: 6 }}>
                 <Text type="secondary" style={{ fontSize: 12 }}>Note / Remarks:</Text>
                 <div>{selectedRecord.note}</div>
               </div>

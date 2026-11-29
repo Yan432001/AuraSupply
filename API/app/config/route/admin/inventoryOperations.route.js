@@ -8,7 +8,10 @@ const {
   getOversellingConfig,
   updateOversellingConfig,
   syncOpeningStock,
-  checkStockAvailability
+  checkStockAvailability,
+  getDimensionalBalances,
+  getStockHealth,
+  rebuildStockBalances
 } = require('../../../controller/admin/inventoryOperations.controller');
 
 module.exports = (app) => {
@@ -18,8 +21,11 @@ module.exports = (app) => {
   app.post('/api/admin/inventory/adjust', adjustStock);
   app.post('/api/admin/inventory/transfer', transferStock);
 
-  // Warehouse Stock Balances Overview
+  // Warehouse Stock Balances Overview & Multi-Dimensional Stock Buckets (Rack/Batch/Expiry/Serial)
   app.get('/api/admin/inventory/warehouse-stock', getWarehouseStock);
+  app.get('/api/admin/inventory/balances', getDimensionalBalances);
+  app.get('/api/admin/inventory/health', getStockHealth);
+  app.post('/api/admin/inventory/rebuild-balances', rebuildStockBalances);
 
   // Stock Movement History & Audit Trail
   app.get('/api/admin/inventory/movements', getStockMovements);

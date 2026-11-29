@@ -1,0 +1,4 @@
+[23/11/2026 14:33:38]Error: Cannot delete this Sale Order because it has already been converted to an active Commercial Sale (Invoice).
+    at Object.deleteSaleOrder (C:\AuraSupply\API\app\models\admins\sales_order.model.js:695:15)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async exports.deleteSaleOrder (C:\AuraSupply\API\app\controller\admin\sales_order.controller.js:209:5)

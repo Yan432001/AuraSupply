@@ -45,8 +45,11 @@ import axios from 'axios';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { formatCurrency } from '../../utils/uiTheme';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -59,6 +62,7 @@ export default function BpasRewardsExchangeWorkspace({ embedded = false }) {
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
+  const rewardsSelection = useTableBulkSelection({ dataSource: records, rowKey: 'id' });
   const [metrics, setMetrics] = useState({
     total_exchanges: 0,
     total_points_redeemed: 0,
@@ -349,7 +353,8 @@ export default function BpasRewardsExchangeWorkspace({ embedded = false }) {
         style={{
           borderRadius: 14,
           boxShadow: '0 4px 16px rgba(0,0,0,0.05)',
-          background: '#fff'
+          background: adminTheme.card,
+          border: `1px solid ${adminTheme.border}`
         }}
       >
         {/* Header Toolbar */}
@@ -360,15 +365,16 @@ export default function BpasRewardsExchangeWorkspace({ embedded = false }) {
                 width: 40,
                 height: 40,
                 borderRadius: 10,
-                background: '#fef3c7',
+                background: adminTheme.isDark ? 'rgba(245, 158, 11, 0.16)' : '#fef3c7',
+                border: `1px solid ${adminTheme.isDark ? 'rgba(245, 158, 11, 0.30)' : 'rgba(217, 119, 6, 0.18)'}`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center'
               }}>
-                <TrophyOutlined style={{ fontSize: 22, color: '#d97706' }} />
+                <TrophyOutlined style={{ fontSize: 22, color: adminTheme.isDark ? '#fbbf24' : '#d97706' }} />
               </div>
               <div>
-                <Title level={4} style={{ margin: 0, fontWeight: 700, color: '#0f172a' }}>
+                <Title level={4} style={{ margin: 0, fontWeight: 700, color: adminTheme.text }}>
                   Rewards Exchange & Point Redemption
                 </Title>
                 <Text type="secondary" style={{ fontSize: 13 }}>
@@ -400,7 +406,16 @@ export default function BpasRewardsExchangeWorkspace({ embedded = false }) {
         </Row>
 
         {/* Filter Controls */}
-        <Row gutter={[12, 12]} style={{ marginBottom: 18, background: '#f8fafc', padding: 14, borderRadius: 10 }}>
+        <Row
+          gutter={[12, 12]}
+          style={{
+            marginBottom: 18,
+            background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f8fafc',
+            border: `1px solid ${adminTheme.border}`,
+            padding: 14,
+            borderRadius: 12
+          }}
+        >
           <Col xs={24} sm={12} md={6} lg={5}>
             <Input
               placeholder="Search Ref, Customer, Note..."
@@ -481,11 +496,28 @@ export default function BpasRewardsExchangeWorkspace({ embedded = false }) {
           </Col>
         </Row>
 
+        <ListBulkActionsBar
+          selectedCount={rewardsSelection.selectedCount}
+          totalCount={pagination.total || records.length}
+          itemLabel="rewards exchanges"
+          onExportSelected={() => rewardsSelection.exportSelected({ columns, fileName: 'aura_rewards_exchange' })}
+          onBulkDelete={() =>
+            rewardsSelection.runBulkDelete(
+              (id) => axios.delete(`/api/admin/rewards_exchange/${id}`),
+              { onRefresh: () => fetchRecords(pagination.page), entityLabel: 'rewards exchange' }
+            )
+          }
+          bulkDeleting={rewardsSelection.bulkDeleting}
+          onClear={rewardsSelection.clearSelection}
+        />
+
         {/* Data Table */}
         <Table
           dataSource={records}
           columns={columns}
           rowKey="id"
+          rowSelection={rewardsSelection.rowSelection}
+          onRow={buildDetailRowProps((record) => handleOpenDetail(record))}
           loading={loading}
           pagination={{
             current: pagination.page,
@@ -535,11 +567,11 @@ export default function BpasRewardsExchangeWorkspace({ embedded = false }) {
           <div>
             {/* Header info */}
             <div style={{
-              background: '#f8fafc',
+              background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f8fafc',
               padding: 16,
               borderRadius: 8,
               marginBottom: 16,
-              border: '1px solid #e2e8f0'
+              border: `1px solid ${adminTheme.border}`
             }}>
               <Row gutter={[16, 12]}>
                 <Col span={12}>
@@ -609,7 +641,7 @@ export default function BpasRewardsExchangeWorkspace({ embedded = false }) {
                 const totalQty = pageData.reduce((acc, it) => acc + parseFloat(it.quantity || 0), 0);
                 return (
                   <Table.Summary fixed>
-                    <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 700 }}>
+                    <Table.Summary.Row style={{ background: adminTheme.isDark ? 'rgba(255, 255, 255, 0.04)' : '#fafafa', fontWeight: 700 }}>
                       <Table.Summary.Cell index={0}>Grand Total</Table.Summary.Cell>
                       <Table.Summary.Cell index={1} align="center">{totalQty} units</Table.Summary.Cell>
                       <Table.Summary.Cell index={2} />
@@ -626,7 +658,7 @@ export default function BpasRewardsExchangeWorkspace({ embedded = false }) {
             {selectedRecord.note && (
               <div style={{ marginTop: 16 }}>
                 <Text type="secondary">Notes:</Text>
-                <div style={{ background: '#f8fafc', padding: '8px 12px', borderRadius: 6, marginTop: 4 }}>
+                <div style={{ background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f8fafc', border: `1px solid ${adminTheme.border}`, padding: '8px 12px', borderRadius: 6, marginTop: 4 }}>
                   <Text>{selectedRecord.note}</Text>
                 </div>
               </div>

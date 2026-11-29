@@ -1,5 +1,6 @@
 const db = require('../../config/utill/connection');
 const { unitToBaseQty, convertToBasePrice } = require('../../utils/unitConverter');
+const StockLedger = require('../../services/stockLedger.service');
 
 /**
  * Sales Model for Aura ERP
@@ -43,6 +44,7 @@ const SalesModel = {
     payment_status = 'all',
     customer_id = null,
     biller_id = null,
+    biller_ids = null,
     warehouse_id = null,
     pos_type = 'all', // 'all' | 'pos' | 'standard'
     start_date = null,
@@ -80,7 +82,17 @@ const SalesModel = {
       params.push(parseInt(customer_id, 10));
     }
 
-    if (biller_id && biller_id !== 'all') {
+    if (Array.isArray(biller_ids)) {
+      if (biller_ids.length === 0) {
+        whereConditions.push('1 = 0');
+      } else if (biller_ids.length === 1) {
+        whereConditions.push('s.biller_id = ?');
+        params.push(parseInt(biller_ids[0], 10));
+      } else {
+        whereConditions.push(`s.biller_id IN (${biller_ids.map(() => '?').join(', ')})`);
+        params.push(...biller_ids.map((id) => parseInt(id, 10)));
+      }
+    } else if (biller_id && biller_id !== 'all') {
       whereConditions.push('s.biller_id = ?');
       params.push(parseInt(biller_id, 10));
     }
@@ -346,14 +358,21 @@ const SalesModel = {
         product_code,
         product_name,
         option_id,
+        rack_id,
+        rack_code,
+        batch_no,
+        expiry,
+        serial_no,
         quantity,
+        balance_after,
         unit_quantity,
+        unit_factor,
         unit_code,
         warehouse_id,
         real_unit_cost,
         user_id
       FROM aura_stock_movement
-      WHERE transaction_id = ? AND transaction IN ('Sales', 'POS', 'Sale Reversal')
+      WHERE transaction_id = ? AND transaction IN ('Sale', 'Sales', 'POS', 'Sale Reversal')
       ORDER BY id ASC
       `,
       [saleId]
@@ -587,6 +606,9 @@ const SalesModel = {
           itemTax: itemTax,
           subtotal: lineSubtotal,
           serialNo: item.serial_no || '',
+          batchNo: StockLedger.normalizeStr(item.batch_no, 100),
+          rackId: StockLedger.normalizePositiveInt(item.rack_id),
+          expiry: StockLedger.normalizeDateOnly(item.expiry),
           comment: item.comment || ''
         });
       }
@@ -652,16 +674,16 @@ const SalesModel = {
 
       // Insert Sale Line Items
       for (const it of processedItems) {
-        await conn.query(
+        const [siRes] = await conn.query(
           `
           INSERT INTO aura_sale_items
           (
             sale_id, product_id, product_code, product_name, product_type,
             option_id, cost, real_unit_price, original_price, net_unit_price,
             unit_price, quantity, unit_quantity, product_unit_id, product_unit_code,
-            warehouse_id, item_tax, item_discount, subtotal, serial_no, comment
+            warehouse_id, item_tax, item_discount, subtotal, serial_no, expiry, batch_no, rack_id, comment
           )
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `,
           [
             saleId,
@@ -684,41 +706,40 @@ const SalesModel = {
             it.itemDiscount,
             it.subtotal,
             it.serialNo,
+            it.expiry,
+            it.batchNo,
+            it.rackId,
             it.comment
           ]
         );
 
-        // If sale is 'completed', deduct inventory via aura_stock_movement (trigger insertStock updates warehouses_products & variants)
+        // If sale is 'completed', deduct inventory via unified StockLedgerService
+        // (Fixes swapped quantity/unit_quantity, enforces overselling, supports negative stock, FEFO/Batch/Rack/Combo!)
         if (saleStatus === 'completed' && it.productId > 0) {
-          await conn.query(
-            `
-            INSERT INTO aura_stock_movement
-            (
-              date, reference_no, transaction, transaction_id, warehouse_id,
-              product_id, product_type, product_code, product_name, real_unit_cost,
-              quantity, unit_quantity, unit_code, unit_id, option_id, user_id
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `,
-            [
-              saleDate,
-              refNo,
-              isPos ? 'POS' : 'Sales',
-              saleId,
-              it.warehouseId,
-              it.productId,
-              it.productType,
-              it.productCode,
-              it.productName,
-              it.cost,
-              -it.quantity,      // Negative to decrement stock
-              -it.unitQuantity,  // Negative base unit quantity
-              it.unitCode,
-              it.unitId,
-              it.optionId,
-              user.id || 1
-            ]
-          );
+          await StockLedger.postStockOut(conn, {
+            date: saleDate,
+            reference_no: refNo,
+            transaction: isPos ? StockLedger.TX.POS : StockLedger.TX.SALE,
+            transaction_id: saleId,
+            transaction_item_id: siRes.insertId,
+            warehouse_id: it.warehouseId,
+            biller_id: billerId,
+            product_id: it.productId,
+            product_type: it.productType,
+            product_code: it.productCode,
+            product_name: it.productName,
+            base_unit_cost: it.cost,
+            unit_quantity: it.quantity,
+            base_quantity: it.unitQuantity,
+            unit_code: it.unitCode,
+            unit_id: it.unitId,
+            option_id: it.optionId,
+            rack_id: it.rackId,
+            batch_no: it.batchNo,
+            expiry: it.expiry,
+            serial_no: it.serialNo,
+            user_id: user.id || 1,
+          });
         }
       }
 
@@ -747,6 +768,14 @@ const SalesModel = {
             payment?.note || 'Initial payment for sale',
             user.id || 1
           ]
+        );
+      }
+
+      // AURA_v1 workflow: If Sale Invoice was created directly from a Quotation, mark Quote as 'completed'
+      if (saleData.quote_id && parseInt(saleData.quote_id, 10) > 0) {
+        await conn.query(
+          `UPDATE aura_quotes SET status = 'completed', updated_by = ?, updated_at = NOW() WHERE id = ?`,
+          [user.id || 1, parseInt(saleData.quote_id, 10)]
         );
       }
 
@@ -799,35 +828,13 @@ const SalesModel = {
 
       // If items are provided, replace them safely
       if (items && items.length > 0) {
-        // 1. If existing sale had completed stock movements, reverse them first
+        // 1. Delete existing stock movements for this sale (trigger deleteStock cleanly restores all balances!)
         if (existing.saleStatus === 'completed') {
-          for (const oldIt of existing.items) {
-            await conn.query(
-              `
-              INSERT INTO aura_stock_movement
-              (
-                date, reference_no, transaction, transaction_id, warehouse_id,
-                product_id, product_type, product_code, product_name, real_unit_cost,
-                quantity, unit_quantity, unit_code, unit_id, option_id, user_id
-              )
-              VALUES (NOW(), ?, 'Sale Reversal', ?, ?, ?, 'standard', ?, ?, 0, ?, ?, ?, ?, ?, ?)
-              `,
-              [
-                existing.referenceNo,
-                saleId,
-                oldIt.warehouseId,
-                oldIt.productId,
-                oldIt.productCode,
-                oldIt.productName,
-                oldIt.quantity,      // Positive to restore previously deducted stock
-                oldIt.unitQuantity,
-                oldIt.unitCode,
-                oldIt.unitId,
-                oldIt.optionId,
-                user.id || 1
-              ]
-            );
-          }
+          await StockLedger.deleteTransactionMovements(
+            conn,
+            ['Sale', 'Sales', 'POS', 'Sale Reversal'],
+            saleId
+          );
         }
 
         // 2. Delete existing items
@@ -909,35 +916,31 @@ const SalesModel = {
             ]
           );
 
-          // If updated status is 'completed', log new stock movement
+          // If updated status is 'completed', log new stock movement through StockLedgerService
           if (saleStatus === 'completed' && prodId > 0) {
-            await conn.query(
-              `
-              INSERT INTO aura_stock_movement
-              (
-                date, reference_no, transaction, transaction_id, warehouse_id,
-                product_id, product_type, product_code, product_name, real_unit_cost,
-                quantity, unit_quantity, unit_code, unit_id, option_id, user_id
-              )
-              VALUES (NOW(), ?, ?, ?, ?, ?, 'standard', ?, ?, ?, ?, ?, ?, ?, ?, ?)
-              `,
-              [
-                existing.referenceNo,
-                existing.pos ? 'POS' : 'Sales',
-                saleId,
-                warehouseId,
-                prodId,
-                item.product_code || '',
-                item.product_name || 'Product',
-                prodCost,
-                -itemQty,
-                -baseUnitQty,
-                unitCode,
-                unitId,
-                optId,
-                user.id || 1
-              ]
-            );
+            await StockLedger.postStockOut(conn, {
+              date: saleDate,
+              reference_no: existing.referenceNo,
+              transaction: existing.pos ? StockLedger.TX.POS : StockLedger.TX.SALE,
+              transaction_id: saleId,
+              warehouse_id: warehouseId,
+              biller_id: billerId,
+              product_id: prodId,
+              product_type: item.product_type || 'standard',
+              product_code: item.product_code || '',
+              product_name: item.product_name || 'Product',
+              base_unit_cost: prodCost,
+              unit_quantity: itemQty,
+              base_quantity: baseUnitQty,
+              unit_code: unitCode,
+              unit_id: unitId,
+              option_id: optId,
+              rack_id: item.rack_id || null,
+              batch_no: item.batch_no || null,
+              expiry: item.expiry || null,
+              serial_no: item.serial_no || null,
+              user_id: user.id || 1,
+            });
           }
         }
 
@@ -1038,66 +1041,60 @@ const SalesModel = {
     try {
       await conn.beginTransaction();
 
-      // If cancelling a sale that was previously completed, reverse inventory
+      // If cancelling a sale that was previously completed, reverse inventory cleanly via StockLedgerService
       if (newStatus === 'cancelled' && sale.saleStatus === 'completed') {
-        for (const it of sale.items) {
-          if (it.quantity > 0) {
-            await conn.query(
-              `
-              INSERT INTO aura_stock_movement
-              (
-                date, reference_no, transaction, transaction_id, warehouse_id,
-                product_id, product_type, product_code, product_name, real_unit_cost,
-                quantity, unit_quantity, unit_code, unit_id, option_id, user_id
-              )
-              VALUES (NOW(), ?, 'Sale Reversal', ?, ?, ?, 'standard', ?, ?, 0, ?, ?, ?, ?, ?, ?)
-              `,
-              [
-                sale.referenceNo,
-                saleId,
-                it.warehouseId,
-                it.productId,
-                it.productCode,
-                it.productName,
-                it.quantity,      // Positive to restore stock
-                it.unitQuantity,
-                it.unitCode,
-                it.unitId,
-                it.optionId,
-                user.id || 1
-              ]
-            );
+        const deleted = await StockLedger.deleteTransactionMovements(
+          conn,
+          ['Sale', 'Sales', 'POS'],
+          saleId
+        );
+        // If legacy sale had no movement rows to delete, post explicit positive reversal
+        if (deleted === 0) {
+          for (const it of sale.items) {
+            if (it.quantity > 0 && it.productId > 0) {
+              await StockLedger.postStockIn(conn, {
+                date: new Date(),
+                reference_no: sale.referenceNo,
+                transaction: StockLedger.TX.SALE_REVERSAL,
+                transaction_id: saleId,
+                warehouse_id: it.warehouseId || sale.warehouseId,
+                biller_id: sale.billerId,
+                product_id: it.productId,
+                product_code: it.productCode,
+                product_name: it.productName,
+                unit_quantity: it.quantity,
+                base_quantity: it.unitQuantity || it.quantity,
+                unit_code: it.unitCode,
+                unit_id: it.unitId,
+                option_id: it.optionId,
+                serial_no: it.serialNo || null,
+                user_id: user.id || 1,
+              });
+            }
           }
         }
       } else if (newStatus === 'completed' && sale.saleStatus !== 'completed') {
-        // If moving from pending/draft to completed, deduct stock
+        // If moving from pending/draft to completed, deduct stock via StockLedgerService
         for (const it of sale.items) {
-          if (it.quantity > 0) {
-            await conn.query(
-              `
-              INSERT INTO aura_stock_movement
-              (
-                date, reference_no, transaction, transaction_id, warehouse_id,
-                product_id, product_type, product_code, product_name, real_unit_cost,
-                quantity, unit_quantity, unit_code, unit_id, option_id, user_id
-              )
-              VALUES (NOW(), ?, 'Sales', ?, ?, ?, 'standard', ?, ?, 0, ?, ?, ?, ?, ?, ?)
-              `,
-              [
-                sale.referenceNo,
-                saleId,
-                it.warehouseId,
-                it.productId,
-                it.productCode,
-                it.productName,
-                -it.quantity,     // Negative to deduct stock
-                -it.unitQuantity,
-                it.unitCode,
-                it.unitId,
-                it.optionId,
-                user.id || 1
-              ]
-            );
+          if (it.quantity > 0 && it.productId > 0) {
+            await StockLedger.postStockOut(conn, {
+              date: new Date(),
+              reference_no: sale.referenceNo,
+              transaction: sale.pos ? StockLedger.TX.POS : StockLedger.TX.SALE,
+              transaction_id: saleId,
+              warehouse_id: it.warehouseId || sale.warehouseId,
+              biller_id: sale.billerId,
+              product_id: it.productId,
+              product_code: it.productCode,
+              product_name: it.productName,
+              unit_quantity: it.quantity,
+              base_quantity: it.unitQuantity || it.quantity,
+              unit_code: it.unitCode,
+              unit_id: it.unitId,
+              option_id: it.optionId,
+              serial_no: it.serialNo || null,
+              user_id: user.id || 1,
+            });
           }
         }
       }
@@ -1422,12 +1419,81 @@ const SalesModel = {
       });
     }
 
-    // Fetch Unit Families (base unit + sub units) for each product
+    // Fetch Unit Families (base unit + sub units) + per-product unit prices/costs
     const [allUnits] = await db.query(`SELECT id, code, name, base_unit, operator, operation_value FROM aura_units ORDER BY name ASC`);
+    const unitsById = new Map(allUnits.map(u => [Number(u.id), u]));
+
+    const cpByProd = {};
+    try {
+      const [cpRows] = await db.query(
+        `SELECT product_id, unit_id, cost, price, product_code FROM aura_cost_price_by_units WHERE product_id IN (?)`,
+        [productIds]
+      );
+      for (const cp of cpRows) {
+        if (!cpByProd[cp.product_id]) cpByProd[cp.product_id] = {};
+        cpByProd[cp.product_id][Number(cp.unit_id)] = {
+          price: parseFloat(cp.price || 0),
+          cost: parseFloat(cp.cost || 0),
+          product_code: cp.product_code || null
+        };
+      }
+    } catch (_) {}
+
+    const puByProd = {};
+    try {
+      const [puRows] = await db.query(
+        `SELECT product_id, unit_id, unit_qty, unit_price FROM aura_product_units WHERE product_id IN (?)`,
+        [productIds]
+      );
+      for (const pu of puRows) {
+        if (!puByProd[pu.product_id]) puByProd[pu.product_id] = {};
+        puByProd[pu.product_id][Number(pu.unit_id)] = {
+          unit_qty: parseFloat(pu.unit_qty || 1),
+          price: parseFloat(pu.unit_price || 0)
+        };
+      }
+    } catch (_) {}
 
     return rows.map(r => {
-      const baseId = r.base_unit_id || r.sale_unit_id;
-      const unitFamily = allUnits.filter(u => u.id === baseId || u.base_unit === baseId);
+      const rawUnitId = Number(r.base_unit_id || r.sale_unit_id || 1);
+      const rawUnitObj = unitsById.get(rawUnitId);
+      const rootBaseId = (rawUnitObj?.base_unit && Number(rawUnitObj.base_unit) > 0)
+        ? Number(rawUnitObj.base_unit)
+        : rawUnitId;
+      const rootUnitObj = unitsById.get(rootBaseId);
+      const rootBaseName = rootUnitObj?.name || rootUnitObj?.code || r.unit_name || 'Unit';
+
+      const prodCp = cpByProd[r.id] || {};
+      const prodPu = puByProd[r.id] || {};
+      const customUnitIds = new Set([
+        ...Object.keys(prodCp).map(Number),
+        ...Object.keys(prodPu).map(Number),
+        Number(r.sale_unit_id || 0),
+        Number(r.base_unit_id || 0)
+      ]);
+
+      const unitFamily = allUnits
+        .filter(u => Number(u.id) === rootBaseId || Number(u.base_unit) === rootBaseId || customUnitIds.has(Number(u.id)))
+        .map(u => {
+          const uid = Number(u.id);
+          const cp = prodCp[uid];
+          const pu = prodPu[uid];
+          return {
+            id: uid,
+            code: u.code,
+            name: u.name,
+            base_unit: u.base_unit ? Number(u.base_unit) : null,
+            base_unit_name: rootBaseName,
+            operator: u.operator || null,
+            operation_value: u.operation_value || null,
+            unit_price: (cp?.price > 0 ? cp.price : (pu?.price > 0 ? pu.price : (uid === rootBaseId ? parseFloat(r.price || 0) : 0))),
+            unit_cost: (cp?.cost > 0 ? cp.cost : (uid === rootBaseId ? parseFloat(r.cost || 0) : 0)),
+          };
+        })
+        .sort((a, b) => (a.id === rootBaseId ? -1 : b.id === rootBaseId ? 1 : a.id - b.id));
+
+      const selectedUnitId = Number(r.sale_unit_id || r.base_unit_id || rootBaseId || 1);
+      const selectedUnitObj = unitsById.get(selectedUnitId) || unitFamily[0];
 
       return {
         id: r.id,
@@ -1438,18 +1504,20 @@ const SalesModel = {
         type: r.type || 'standard',
         cost: parseFloat(r.cost || 0),
         price: parseFloat(r.price || 0),
+        base_unit_id: rootBaseId,
         base_unit_price: parseFloat(r.price || 0),
+        base_unit_cost: parseFloat(r.cost || 0),
         qoh: parseFloat(r.qoh || 0),
-        unit_id: r.sale_unit_id || r.base_unit_id,
-        unit_code: r.unit_code || 'Unit',
-        unit_name: r.unit_name || 'Unit',
+        unit_id: selectedUnitId,
+        unit_code: selectedUnitObj?.code || r.unit_code || 'Unit',
+        unit_name: selectedUnitObj?.name || r.unit_name || 'Unit',
         tax_rate_id: r.tax_rate_id,
         tax_method: r.tax_method,
         image: r.image || null,
         category_name: r.category_name || '',
         variants: variantsByProd[r.id] || [],
         units: unitFamily.length > 0 ? unitFamily : [
-          { id: r.sale_unit_id || 1, code: r.unit_code || 'Unit', name: r.unit_name || 'Unit' }
+          { id: selectedUnitId, code: r.unit_code || 'Unit', name: r.unit_name || 'Unit', base_unit_name: r.unit_name || 'Unit' }
         ]
       };
     });

@@ -1,5 +1,6 @@
 const db = require('../../config/utill/connection');
 const { unitToBaseQty } = require('../../utils/unitConverter');
+const StockLedger = require('../../services/stockLedger.service');
 
 /**
  * Sales Order Model for Aura ERP
@@ -42,6 +43,7 @@ const SalesOrderModel = {
     order_status = 'all',
     customer_id = null,
     biller_id = null,
+    biller_ids = null,
     warehouse_id = null,
     start_date = null,
     end_date = null,
@@ -74,7 +76,17 @@ const SalesOrderModel = {
       params.push(parseInt(customer_id, 10));
     }
 
-    if (biller_id && biller_id !== 'all') {
+    if (Array.isArray(biller_ids)) {
+      if (biller_ids.length === 0) {
+        whereConditions.push('1 = 0');
+      } else if (biller_ids.length === 1) {
+        whereConditions.push('so.biller_id = ?');
+        params.push(parseInt(biller_ids[0], 10));
+      } else {
+        whereConditions.push(`so.biller_id IN (${biller_ids.map(() => '?').join(', ')})`);
+        params.push(...biller_ids.map((id) => parseInt(id, 10)));
+      }
+    } else if (biller_id && biller_id !== 'all') {
       whereConditions.push('so.biller_id = ?');
       params.push(parseInt(biller_id, 10));
     }
@@ -470,6 +482,14 @@ const SalesOrderModel = {
         );
       }
 
+      // AURA_v1 workflow: If created from a Quotation, mark that Quote as 'completed'
+      if (data.quote_id && parseInt(data.quote_id, 10) > 0) {
+        await conn.query(
+          `UPDATE aura_quotes SET status = 'completed', updated_by = ?, updated_at = NOW() WHERE id = ?`,
+          [userId || 1, parseInt(data.quote_id, 10)]
+        );
+      }
+
       await conn.commit();
       return { id: saleOrderId, reference_no: referenceNo };
     } catch (err) {
@@ -830,34 +850,26 @@ const SalesOrderModel = {
           ]
         );
 
-        // Log stock movement (triggers warehouse product stock update matching AURA_v1)
-        if (it.product_type === 'standard' && it.product_id > 0) {
-          await conn.query(
-            `INSERT INTO aura_stock_movement
-             (
-               date, reference_no, transaction, transaction_id, warehouse_id,
-               product_id, product_type, product_code, product_name, real_unit_cost,
-               quantity, unit_quantity, unit_code, unit_id, option_id, user_id
-             )
-             VALUES (?, ?, 'Sales', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-              new Date(),
-              saleReference,
-              newSaleId,
-              it.warehouse_id || order.warehouse_id,
-              it.product_id,
-              it.product_type || 'standard',
-              it.product_code || '',
-              it.product_name || '',
-              Number(it.real_unit_price || it.net_unit_price || 0),
-              0 - Number(it.quantity || 1),
-              0 - Number(it.unit_quantity || it.quantity || 1),
-              it.product_unit_code || 'Unit',
-              it.product_unit_id || 1,
-              it.option_id || null,
-              userId
-            ]
-          );
+        // Deduct inventory through unified StockLedgerService (fixes swapped qty/unit_quantity & wrong unit_cost)
+        if (it.product_id > 0) {
+          await StockLedger.postStockOut(conn, {
+            date: new Date(),
+            reference_no: saleReference,
+            transaction: StockLedger.TX.SALE,
+            transaction_id: newSaleId,
+            warehouse_id: it.warehouse_id || order.warehouse_id,
+            biller_id: order.biller_id || null,
+            product_id: it.product_id,
+            product_type: it.product_type || 'standard',
+            product_code: it.product_code || '',
+            product_name: it.product_name || '',
+            unit_quantity: Number(it.quantity || 1),
+            base_quantity: Number(it.unit_quantity || it.quantity || 1),
+            unit_code: it.product_unit_code || 'Unit',
+            unit_id: it.product_unit_id || 1,
+            option_id: it.option_id || null,
+            user_id: userId,
+          });
         }
       }
 

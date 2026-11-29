@@ -36,21 +36,27 @@ import {
   ToolOutlined,
   StopOutlined,
   CheckCircleOutlined,
-  QrcodeOutlined
+  QrcodeOutlined,
+  TagsOutlined
 } from '@ant-design/icons';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import { useAdminTheme } from '../../../hooks/useAdminTheme';
 import TableActionDropdown from '../../../components/common/TableActionDropdown';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Text, Title } = Typography;
 const { Option } = Select;
 
-const AssetRegisterPage = ({ onAddNewAsset }) => {
+const AssetRegisterPage = ({ onAddNewAsset, onNavigateTab }) => {
+  const adminTheme = useAdminTheme();
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [assets, setAssets] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0 });
+  const assetSelection = useTableBulkSelection({ dataSource: assets, rowKey: 'id' });
   const [categories, setCategories] = useState([]);
 
   // Filters
@@ -200,6 +206,11 @@ const AssetRegisterPage = ({ onAddNewAsset }) => {
         fetchAssets(pagination.page, pagination.limit);
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       console.error('Save edit error:', err);
       message.error(err.response?.data?.message || err.message);
     }
@@ -214,6 +225,11 @@ const AssetRegisterPage = ({ onAddNewAsset }) => {
         fetchAssets(pagination.page, pagination.limit);
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       message.error(err.response?.data?.message || err.message);
     }
   };
@@ -245,6 +261,11 @@ const AssetRegisterPage = ({ onAddNewAsset }) => {
         fetchAssets(pagination.page, pagination.limit);
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       message.error(err.response?.data?.message || err.message);
     }
   };
@@ -276,6 +297,11 @@ const AssetRegisterPage = ({ onAddNewAsset }) => {
         fetchAssets(pagination.page, pagination.limit);
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       message.error(err.response?.data?.message || err.message);
     }
   };
@@ -308,6 +334,11 @@ const AssetRegisterPage = ({ onAddNewAsset }) => {
         fetchAssets(pagination.page, pagination.limit);
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       message.error(err.response?.data?.message || err.message);
     }
   };
@@ -339,6 +370,11 @@ const AssetRegisterPage = ({ onAddNewAsset }) => {
         fetchAssets(pagination.page, pagination.limit);
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       message.error(err.response?.data?.message || err.message);
     }
   };
@@ -559,6 +595,15 @@ const AssetRegisterPage = ({ onAddNewAsset }) => {
           </Text>
         </div>
         <Space wrap>
+          {onNavigateTab && (
+            <Button
+              icon={<TagsOutlined />}
+              onClick={() => onNavigateTab('categories')}
+              style={{ borderColor: '#8b5cf6', color: '#6d28d9', fontWeight: 600 }}
+            >
+              {t('asset_categories', 'Categories')}
+            </Button>
+          )}
           <Button
             type="primary"
             icon={<PlusOutlined />}
@@ -574,7 +619,7 @@ const AssetRegisterPage = ({ onAddNewAsset }) => {
       </div>
 
       {/* 2. Filter Bar */}
-      <Card size="small" style={{ marginBottom: 16, background: '#f8fafc', borderColor: '#e2e8f0' }}>
+      <Card size="small" style={{ marginBottom: 16, background: adminTheme.cardMuted, borderColor: adminTheme.border }}>
         <Row gutter={[12, 12]} align="middle">
           <Col xs={24} sm={12} md={6}>
             <Input
@@ -642,11 +687,27 @@ const AssetRegisterPage = ({ onAddNewAsset }) => {
         </Row>
       </Card>
 
+      <ListBulkActionsBar
+        selectedCount={assetSelection.selectedCount}
+        totalCount={pagination.total || assets.length}
+        itemLabel="fixed assets"
+        onExportSelected={() => assetSelection.exportSelected({ columns, fileName: 'aura_assets_register' })}
+        onBulkDelete={() =>
+          assetSelection.runBulkDelete(
+            (id) => axios.delete(`/api/admin/assets/${id}`),
+            { onRefresh: () => fetchAssets(pagination.page, pagination.limit), entityLabel: 'asset' }
+          )
+        }
+        bulkDeleting={assetSelection.bulkDeleting}
+        onClear={assetSelection.clearSelection}
+      />
+
       {/* 3. Assets Table */}
       <Table
         dataSource={assets}
         columns={columns}
         rowKey="id"
+        rowSelection={assetSelection.rowSelection}
         loading={loading}
         size="middle"
         pagination={{
@@ -676,7 +737,7 @@ const AssetRegisterPage = ({ onAddNewAsset }) => {
         {activeAsset && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             {/* Status & Valuation Header */}
-            <Card size="small" style={{ background: '#f8fafc', borderColor: '#cbd5e1' }}>
+            <Card size="small" style={{ background: adminTheme.cardMuted, borderColor: adminTheme.border }}>
               <Row gutter={16}>
                 <Col span={12}>
                   <Text type="secondary">{t('current_book_value', 'Net Book Value')}</Text>
@@ -1068,7 +1129,7 @@ const AssetRegisterPage = ({ onAddNewAsset }) => {
       >
         <Form form={disposalForm} layout="vertical">
           <Form.Item name="asset_id" hidden><Input /></Form.Item>
-          <Card size="small" style={{ marginBottom: 16, background: '#fff7ed', borderColor: '#fed7aa' }}>
+          <Card size="small" style={{ marginBottom: 16, background: adminTheme.isDark ? 'rgba(234, 88, 12, 0.14)' : '#fff7ed', borderColor: adminTheme.isDark ? 'rgba(251, 146, 60, 0.35)' : '#fed7aa' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <Text type="secondary">{t('book_value_at_disposal', 'Current Net Book Value:')}</Text>
               <Text strong>${(parseFloat(activeAsset?.current_value) || 0).toFixed(2)}</Text>
@@ -1126,15 +1187,15 @@ const AssetRegisterPage = ({ onAddNewAsset }) => {
       >
         {barcodeAsset && (
           <div style={{ textAlign: 'center', padding: '20px 0' }}>
-            <div style={{ border: '2px dashed #94a3b8', padding: 24, borderRadius: 8, display: 'inline-block', background: '#f8fafc' }}>
-              <div style={{ fontSize: 16, fontWeight: 700, color: '#0f172a' }}>{barcodeAsset.name}</div>
-              <div style={{ fontSize: 13, color: '#475569', marginTop: 4 }}>
+            <div style={{ border: `2px dashed ${adminTheme.border}`, padding: 24, borderRadius: 8, display: 'inline-block', background: adminTheme.cardMuted }}>
+              <div style={{ fontSize: 16, fontWeight: 700, color: adminTheme.text }}>{barcodeAsset.name}</div>
+              <div style={{ fontSize: 13, color: adminTheme.subtext, marginTop: 4 }}>
                 {[barcodeAsset.brand, barcodeAsset.model].filter(Boolean).join(' • ')}
               </div>
-              <div style={{ fontSize: 28, letterSpacing: 4, fontFamily: 'monospace', fontWeight: 800, margin: '16px 0', color: '#1e293b' }}>
+              <div style={{ fontSize: 28, letterSpacing: 4, fontFamily: 'monospace', fontWeight: 800, margin: '16px 0', color: adminTheme.text }}>
                 {barcodeAsset.barcode || barcodeAsset.asset_code}
               </div>
-              <div style={{ fontSize: 12, color: '#64748b' }}>
+              <div style={{ fontSize: 12, color: adminTheme.subtext }}>
                 Code: <strong>{barcodeAsset.asset_code}</strong> | SN: <strong>{barcodeAsset.serial_number || 'N/A'}</strong>
               </div>
             </div>

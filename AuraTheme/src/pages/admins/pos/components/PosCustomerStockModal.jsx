@@ -28,7 +28,8 @@ const PosCustomerStockModal = ({
   themeMode,
   t,
 }) => {
-  const isDark = themeMode === 'dark';
+  // POS modals strictly run in clean default light theme
+  const isDark = false;
   const [customerStocks, setCustomerStocks] = useState([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('list');
@@ -105,40 +106,46 @@ const PosCustomerStockModal = ({
       open={visible}
       onCancel={onClose}
       footer={null}
-      width={780}
+      width="min(780px, 96vw)"
       centered
       destroyOnClose
-      style={{ borderRadius: 20, overflow: 'hidden' }}
-      styles={{ body: { padding: '24px 28px' } }}
+      className="pos-modal pos-responsive-modal"
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 800, color: isDark ? '#f8fafc' : '#0f172a' }}>
-            <InboxOutlined style={{ color: '#f59e0b', marginRight: 8 }} />
-            Customer Held Stocks & Deposits
+      <div className="pos-modal-header">
+        <div className="pos-modal-header-main">
+          <div
+            className="pos-modal-header-icon"
+            style={{ background: 'rgba(245, 158, 11, 0.14)', color: '#d97706' }}
+          >
+            <InboxOutlined />
           </div>
-          <div style={{ fontSize: 12, color: '#94a3b8' }}>
-            Manage bulk purchases held in storage and redeem bottles/items at table
+          <div style={{ minWidth: 0 }}>
+            <div className="pos-modal-header-title">
+              Customer Held Stocks & Deposits
+            </div>
+            <div className="pos-modal-header-sub">
+              Manage bulk purchases held in storage and redeem bottles/items at table
+            </div>
           </div>
         </div>
 
-        <Space>
-          <Button icon={<ReloadOutlined />} onClick={fetchCustomerStocks} size="middle" style={{ borderRadius: 8 }} />
+        <div className="pos-modal-header-actions">
+          <Button icon={<ReloadOutlined />} onClick={fetchCustomerStocks} size="middle" style={{ borderRadius: 10 }} />
           <Button
             type="primary"
             icon={<PlusOutlined />}
             onClick={() => setActiveTab(activeTab === 'list' ? 'deposit' : 'list')}
-            style={{ borderRadius: 8, background: '#f59e0b' }}
+            style={{ borderRadius: 10, background: '#f59e0b', borderColor: '#f59e0b', fontWeight: 700 }}
           >
             {activeTab === 'list' ? 'Deposit Current Cart' : 'Held Stocks List'}
           </Button>
-        </Space>
+        </div>
       </div>
 
       {activeTab === 'list' ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxHeight: 440, overflowY: 'auto' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, maxHeight: '60dvh', overflowY: 'auto' }}>
           {customerStocks.length === 0 ? (
-            <div style={{ padding: 40, textAlign: 'center', color: '#94a3b8' }}>
+            <div style={{ padding: 32, textAlign: 'center', color: '#94a3b8', background: '#f8fafc', borderRadius: 12, border: '1px dashed #cbd5e1' }}>
               No customer held stocks found. Use "Deposit Current Cart" to store customer items.
             </div>
           ) : (
@@ -146,13 +153,13 @@ const PosCustomerStockModal = ({
               <div
                 key={stock.id}
                 style={{
-                  padding: '14px 16px',
+                  padding: '12px 14px',
                   borderRadius: 14,
                   background: isDark ? '#1e293b' : '#f8fafc',
                   border: `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
                   <div>
                     <span style={{ fontSize: 14, fontWeight: 800, color: '#2F6FED', marginRight: 8 }}>
                       {stock.reference_no}
@@ -161,22 +168,22 @@ const PosCustomerStockModal = ({
                       {stock.customer || stock.customer_name}
                     </span>
                   </div>
-                  <Tag color="orange" style={{ borderRadius: 8, fontWeight: 700 }}>
+                  <Tag color="orange" style={{ borderRadius: 8, fontWeight: 700, margin: 0 }}>
                     {stock.status || 'Active'}
                   </Tag>
                 </div>
 
                 {/* Items in this deposit */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 6, borderTop: '1px dashed #cbd5e1' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px dashed #cbd5e1' }}>
                   {(stock.items || []).map((item) => (
-                    <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13 }}>
-                      <div>
+                    <div key={item.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 13 }}>
+                      <div style={{ minWidth: 0, flex: '1 1 160px' }}>
                         <span style={{ fontWeight: 600 }}>{item.product_name}</span>
                         <span style={{ color: '#64748b', fontSize: 11, marginLeft: 6 }}>({item.product_unit_code || 'Unit'})</span>
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <Tag color="blue" style={{ borderRadius: 6, fontWeight: 800 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <Tag color="blue" style={{ borderRadius: 6, fontWeight: 800, margin: 0 }}>
                           {item.quantity} available
                         </Tag>
 
@@ -186,7 +193,7 @@ const PosCustomerStockModal = ({
                           icon={<CheckOutlined />}
                           disabled={parseFloat(item.quantity) <= 0}
                           onClick={() => handleRedeem(item, stock)}
-                          style={{ background: '#10b981', borderRadius: 6, fontWeight: 700 }}
+                          style={{ background: '#10b981', borderColor: '#10b981', borderRadius: 8, fontWeight: 700 }}
                         >
                           Redeem to Cart
                         </Button>

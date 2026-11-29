@@ -68,11 +68,15 @@ const PosCatalog = ({
   adminTheme,
   customSettings,
   t,
+  isPhone = false,
+  isTablet = false,
+  bottomClearancePx = 0,
 }) => {
-  const isDark = Boolean(adminTheme?.isDark || themeMode === 'dark');
-  const primaryColor = adminTheme?.colorPrimary || adminTheme?.primary || '#2F6FED';
-  const borderRadius = customSettings?.borderRadius ?? 12;
-  const cardBorderRadius = customSettings?.borderRadius ? Math.max(8, customSettings.borderRadius) : 14;
+  // POS strictly runs in clean default light theme (like website default)
+  const isDark = false;
+  const primaryColor = '#2F6FED';
+  const borderRadius = 10;
+  const cardBorderRadius = 12;
   const categoryScrollRef = useRef(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -143,7 +147,7 @@ const PosCatalog = ({
       {/* 1. TOP SEARCH & SCANNER TOOLBAR */}
       <div
         style={{
-          padding: '12px 16px',
+          padding: isPhone ? '10px 10px' : '12px 16px',
           background: adminTheme?.isTransparent
             ? (adminTheme?.card || (isDark ? 'rgba(15, 23, 42, 0.75)' : 'rgba(255, 255, 255, 0.85)'))
             : (isDark ? (adminTheme?.headerBg || '#0f172a') : '#ffffff'),
@@ -151,18 +155,19 @@ const PosCatalog = ({
           WebkitBackdropFilter: adminTheme?.isTransparent ? `blur(${adminTheme?.glassBlur || 16}px)` : 'none',
           borderBottom: `1px solid ${adminTheme?.border || (isDark ? 'rgba(51, 65, 85, 0.4)' : '#e2e8f0')}`,
           display: 'flex',
-          gap: 10,
+          gap: isPhone ? 6 : 10,
           alignItems: 'center',
         }}
       >
         {/* Barcode & Search Combined Input */}
         <Input
           ref={searchInputRef}
-          size="large"
-          prefix={<BarcodeOutlined style={{ color: primaryColor, fontSize: 18, marginRight: 4 }} />}
+          size={isPhone ? 'middle' : 'large'}
+          prefix={<BarcodeOutlined style={{ color: primaryColor, fontSize: isPhone ? 16 : 18, marginRight: isPhone ? 2 : 4 }} />}
           suffix={
             <Tooltip title="Press F2 to focus scanner">
               <span
+                className="pos-kbd-hint"
                 style={{
                   fontSize: 10.5,
                   fontWeight: 800,
@@ -176,7 +181,7 @@ const PosCatalog = ({
               </span>
             </Tooltip>
           }
-          placeholder="Scan barcode or type product name/code (Enter to add)..."
+          placeholder={isPhone ? 'Search or scan...' : 'Scan barcode or type product name/code (Enter to add)...'}
           value={searchProductKeyword}
           onChange={(e) => setSearchProductKeyword(e.target.value)}
           onPressEnter={onBarcodeScanSubmit}
@@ -185,6 +190,7 @@ const PosCatalog = ({
             borderRadius: borderRadius,
             background: isDark ? 'rgba(255, 255, 255, 0.05)' : '#f8fafc',
             borderColor: adminTheme?.border || (isDark ? '#334155' : '#cbd5e1'),
+            fontSize: 'clamp(12px, 1vw, 14px)',
           }}
         />
 
@@ -193,16 +199,19 @@ const PosCatalog = ({
           <Button
             icon={<PlusCircleOutlined />}
             onClick={onOpenManualAddProduct}
-            size="large"
+            size={isPhone ? 'middle' : 'large'}
             style={{
               borderRadius: borderRadius,
               fontWeight: 600,
+              fontSize: 'clamp(11.5px, 0.95vw, 14px)',
               display: 'inline-flex',
               alignItems: 'center',
               gap: 4,
+              paddingInline: isPhone ? 10 : undefined,
+              flexShrink: 0,
             }}
           >
-            Custom Item
+            {isPhone ? 'Item' : 'Custom Item'}
           </Button>
         </Tooltip>
 
@@ -378,7 +387,8 @@ const PosCatalog = ({
         style={{
           flex: 1,
           overflowY: 'auto',
-          padding: 16,
+          padding: isPhone ? '10px 10px' : isTablet ? '12px 14px' : 16,
+          paddingBottom: (isPhone ? 12 : 16) + bottomClearancePx,
         }}
       >
         {loadingProducts ? (
@@ -399,10 +409,14 @@ const PosCatalog = ({
             {filteredProducts.map((p) => {
               const qty = parseFloat(p.quantity ?? 0);
               const isServiceOrDigital = p.type === 'service' || p.type === 'digital';
-              const canOversell = Boolean(allowOverselling || p.can_oversell || isServiceOrDigital);
-              const hasNoStock = qty <= 0;
+              const tracksStock = p.tracks_stock !== undefined
+                ? Boolean(p.tracks_stock)
+                : (isServiceOrDigital ? Number(p.track_quantity) === 1 : Number(p.track_quantity ?? 1) !== 0);
+              const isUntrackedService = !tracksStock;
+              const canOversell = Boolean(isUntrackedService || allowOverselling || p.can_oversell);
+              const hasNoStock = tracksStock && qty <= 0;
               const isBlocked = hasNoStock && !canOversell;
-              const isLowStock = !hasNoStock && qty < 10;
+              const isLowStock = tracksStock && !hasNoStock && qty < 10;
               const khrPrice = Math.round((parseFloat(p.price) || 0) * khrExchangeRate);
               const fallbackEmoji = getCategoryEmoji(p.category_name);
 
@@ -410,9 +424,9 @@ const PosCatalog = ({
                 <div
                   key={p.id}
                   onClick={() => !isBlocked && onAddToCart(p)}
-                  className={`pos-press ${!isBlocked ? 'pos-product-card' : ''}`}
+                  className={`pos-press pos-list-item-row ${!isBlocked ? 'pos-product-card' : ''}`}
                   style={{
-                    padding: '12px 16px',
+                    padding: isPhone ? '10px 12px' : '12px 16px',
                     borderRadius: cardBorderRadius,
                     background: adminTheme?.isTransparent
                       ? (adminTheme?.card || (isDark ? 'rgba(15, 23, 42, 0.75)' : 'rgba(255, 255, 255, 0.85)'))
@@ -423,6 +437,7 @@ const PosCatalog = ({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
+                    gap: isPhone ? 10 : 12,
                     cursor: isBlocked ? 'not-allowed' : 'pointer',
                     opacity: isBlocked ? 0.45 : 1,
                     transition: 'all 0.18s ease',
@@ -430,18 +445,18 @@ const PosCatalog = ({
                   }}
                 >
                   {/* Left Column: Larger 56px Thumbnail & Rich Product Info */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, flex: 1, minWidth: 0, paddingRight: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: isPhone ? 10 : 14, flex: 1, minWidth: 0, paddingRight: isPhone ? 0 : 12 }}>
                     <div
                       style={{
-                        width: 56,
-                        height: 56,
-                        minWidth: 56,
+                        width: isPhone ? 46 : 56,
+                        height: isPhone ? 46 : 56,
+                        minWidth: isPhone ? 46 : 56,
                         borderRadius: 12,
                         background: isDark ? '#1e293b' : '#f8fafc',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        fontSize: 26,
+                        fontSize: isPhone ? 22 : 26,
                         overflow: 'hidden',
                         border: `1px solid ${isDark ? '#334155' : '#e2e8f0'}`,
                       }}
@@ -452,6 +467,10 @@ const PosCatalog = ({
                           alt={p.name}
                           className="pos-card-img"
                           style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          onError={(e) => {
+                            e.currentTarget.onerror = null;
+                            e.currentTarget.src = '/assets/uploads/no_image.png';
+                          }}
                         />
                       ) : (
                         <span>{fallbackEmoji}</span>
@@ -488,7 +507,7 @@ const PosCatalog = ({
                   </div>
 
                   {/* Right Column: In-Stock Tag, Large Price, + Add Button */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexShrink: 0 }}>
+                  <div className="pos-list-item-actions" style={{ display: 'flex', alignItems: 'center', gap: isPhone ? 10 : 16, flexShrink: 0, flexWrap: 'wrap' }}>
                     <span
                       style={{
                         fontSize: 11.5,
@@ -500,8 +519,10 @@ const PosCatalog = ({
                         gap: 5,
                         background: isBlocked
                           ? 'rgba(239, 68, 68, 0.12)'
-                          : isServiceOrDigital
+                          : isUntrackedService
                           ? 'rgba(99, 102, 241, 0.12)'
+                          : qty < 0
+                          ? 'rgba(239, 68, 68, 0.12)'
                           : hasNoStock
                           ? 'rgba(245, 158, 11, 0.12)'
                           : isLowStock
@@ -509,8 +530,10 @@ const PosCatalog = ({
                           : 'rgba(16, 185, 129, 0.12)',
                         color: isBlocked
                           ? '#ef4444'
-                          : isServiceOrDigital
+                          : isUntrackedService
                           ? '#4f46e5'
+                          : qty < 0
+                          ? '#dc2626'
                           : hasNoStock
                           ? '#d97706'
                           : isLowStock
@@ -519,8 +542,10 @@ const PosCatalog = ({
                         border: `1px solid ${
                           isBlocked
                             ? '#fca5a5'
-                            : isServiceOrDigital
+                            : isUntrackedService
                             ? '#c7d2fe'
+                            : qty < 0
+                            ? '#fca5a5'
                             : hasNoStock
                             ? '#fcd34d'
                             : isLowStock
@@ -537,8 +562,10 @@ const PosCatalog = ({
                           borderRadius: '50%',
                           background: isBlocked
                             ? '#ef4444'
-                            : isServiceOrDigital
+                            : isUntrackedService
                             ? '#4f46e5'
+                            : qty < 0
+                            ? '#dc2626'
                             : hasNoStock
                             ? '#d97706'
                             : isLowStock
@@ -547,9 +574,11 @@ const PosCatalog = ({
                         }}
                       />
                       {isBlocked
-                        ? 'Sold Out'
-                        : isServiceOrDigital
+                        ? (qty < 0 ? `Sold Out (${qty})` : 'Sold Out')
+                        : isUntrackedService
                         ? 'Service'
+                        : qty < 0
+                        ? `${qty} (Oversold)`
                         : hasNoStock
                         ? `${qty} (Oversell)`
                         : isLowStock
@@ -557,9 +586,9 @@ const PosCatalog = ({
                         : `${qty} in stock`}
                     </span>
 
-                    <div style={{ textAlign: 'right', minWidth: 85 }}>
-                      <div style={{ fontSize: 17, fontWeight: 900, color: primaryColor }}>${parseFloat(p.price || 0).toFixed(2)}</div>
-                      <div style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>៛{khrPrice.toLocaleString()}</div>
+                    <div style={{ textAlign: 'right', minWidth: isPhone ? 70 : 85 }}>
+                      <div style={{ fontSize: 'clamp(14.5px, 1.25vw, 17px)', fontWeight: 900, color: primaryColor }}>${parseFloat(p.price || 0).toFixed(2)}</div>
+                      <div style={{ fontSize: 'clamp(10px, 0.85vw, 11px)', color: '#94a3b8', fontWeight: 600 }}>៛{khrPrice.toLocaleString()}</div>
                     </div>
 
                     <Button
@@ -572,8 +601,8 @@ const PosCatalog = ({
                         border: 'none',
                         borderRadius: Math.min(10, borderRadius),
                         fontWeight: 700,
-                        height: 38,
-                        padding: '0 14px',
+                        height: isPhone ? 34 : 38,
+                        padding: isPhone ? '0 10px' : '0 14px',
                         display: 'inline-flex',
                         alignItems: 'center',
                         gap: 4,
@@ -589,20 +618,18 @@ const PosCatalog = ({
           </div>
         ) : (
           /* Grid Mode - Creative Tactile Product Cards */
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
-              gap: 14,
-            }}
-          >
+          <div className="pos-catalog-grid">
             {filteredProducts.map((p) => {
               const qty = parseFloat(p.quantity ?? 0);
               const isServiceOrDigital = p.type === 'service' || p.type === 'digital';
-              const canOversell = Boolean(allowOverselling || p.can_oversell || isServiceOrDigital);
-              const hasNoStock = qty <= 0;
+              const tracksStock = p.tracks_stock !== undefined
+                ? Boolean(p.tracks_stock)
+                : (isServiceOrDigital ? Number(p.track_quantity) === 1 : Number(p.track_quantity ?? 1) !== 0);
+              const isUntrackedService = !tracksStock;
+              const canOversell = Boolean(isUntrackedService || allowOverselling || p.can_oversell);
+              const hasNoStock = tracksStock && qty <= 0;
               const isBlocked = hasNoStock && !canOversell;
-              const isLowStock = !hasNoStock && qty < 10;
+              const isLowStock = tracksStock && !hasNoStock && qty < 10;
               const khrPrice = Math.round((parseFloat(p.price) || 0) * khrExchangeRate);
               const fallbackEmoji = getCategoryEmoji(p.category_name);
 
@@ -619,7 +646,7 @@ const PosCatalog = ({
                     backdropFilter: adminTheme?.isTransparent ? `blur(${adminTheme?.glassBlur || 12}px)` : 'none',
                     WebkitBackdropFilter: adminTheme?.isTransparent ? `blur(${adminTheme?.glassBlur || 12}px)` : 'none',
                     border: `1px solid ${adminTheme?.border || (isDark ? 'rgba(51, 65, 85, 0.4)' : '#e2e8f0')}`,
-                    padding: 10,
+                    padding: 'var(--pos-card-pad, 10px)',
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-between',
@@ -643,8 +670,10 @@ const PosCatalog = ({
                         gap: 4,
                         background: isBlocked
                           ? 'rgba(239, 68, 68, 0.15)'
-                          : isServiceOrDigital
+                          : isUntrackedService
                           ? 'rgba(99, 102, 241, 0.15)'
+                          : qty < 0
+                          ? 'rgba(239, 68, 68, 0.16)'
                           : hasNoStock
                           ? 'rgba(245, 158, 11, 0.15)'
                           : isLowStock
@@ -652,8 +681,10 @@ const PosCatalog = ({
                           : 'rgba(16, 185, 129, 0.15)',
                         color: isBlocked
                           ? '#ef4444'
-                          : isServiceOrDigital
+                          : isUntrackedService
                           ? '#4f46e5'
+                          : qty < 0
+                          ? '#dc2626'
                           : hasNoStock
                           ? '#d97706'
                           : isLowStock
@@ -663,8 +694,10 @@ const PosCatalog = ({
                         border: `1px solid ${
                           isBlocked
                             ? '#fca5a5'
-                            : isServiceOrDigital
+                            : isUntrackedService
                             ? '#c7d2fe'
+                            : qty < 0
+                            ? '#fca5a5'
                             : hasNoStock
                             ? '#fcd34d'
                             : isLowStock
@@ -681,8 +714,10 @@ const PosCatalog = ({
                           borderRadius: '50%',
                           background: isBlocked
                             ? '#ef4444'
-                            : isServiceOrDigital
+                            : isUntrackedService
                             ? '#4f46e5'
+                            : qty < 0
+                            ? '#dc2626'
                             : hasNoStock
                             ? '#d97706'
                             : isLowStock
@@ -691,9 +726,11 @@ const PosCatalog = ({
                         }}
                       />
                       {isBlocked
-                        ? 'Sold Out'
-                        : isServiceOrDigital
+                        ? (qty < 0 ? `Sold Out (${qty})` : 'Sold Out')
+                        : isUntrackedService
                         ? 'Service'
+                        : qty < 0
+                        ? `${qty}`
                         : hasNoStock
                         ? `${qty}`
                         : isLowStock
@@ -705,14 +742,14 @@ const PosCatalog = ({
                   {/* Thumbnail Container */}
                   <div
                     style={{
-                      height: 96,
+                      height: 'var(--pos-card-img-h, 96px)',
                       borderRadius: 12,
                       background: isDark ? '#1e293b' : '#f8fafc',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                       overflow: 'hidden',
-                      marginBottom: 8,
+                      marginBottom: isPhone ? 6 : 8,
                       border: `1px solid ${isDark ? '#334155' : '#f1f5f9'}`,
                     }}
                   >
@@ -722,9 +759,13 @@ const PosCatalog = ({
                         alt={p.name}
                         className="pos-card-img"
                         style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = '/assets/uploads/no_image.png';
+                        }}
                       />
                     ) : (
-                      <span style={{ fontSize: 36, opacity: 0.85 }}>{fallbackEmoji}</span>
+                      <span style={{ fontSize: 'clamp(28px, 3vw, 36px)', opacity: 0.85 }}>{fallbackEmoji}</span>
                     )}
                   </div>
 
@@ -732,7 +773,7 @@ const PosCatalog = ({
                   <div style={{ flex: 1 }}>
                     <div
                       style={{
-                        fontSize: 13.5,
+                        fontSize: 'clamp(12px, 1vw, 13.5px)',
                         fontWeight: 700,
                         color: isDark ? '#f8fafc' : '#0f172a',
                         lineHeight: 1.25,
@@ -740,13 +781,13 @@ const PosCatalog = ({
                         WebkitLineClamp: 2,
                         WebkitBoxOrient: 'vertical',
                         overflow: 'hidden',
-                        minHeight: 34,
+                        minHeight: isPhone ? 30 : 34,
                       }}
                       title={p.name}
                     >
                       {p.name}
                     </div>
-                    <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600, marginTop: 2 }}>
+                    <div style={{ fontSize: 'clamp(10px, 0.85vw, 11px)', color: '#64748b', fontWeight: 600, marginTop: 2 }}>
                       {p.code}
                     </div>
                   </div>
@@ -754,7 +795,7 @@ const PosCatalog = ({
                   {/* Price Tag & Tactile + Add Button */}
                   <div
                     style={{
-                      marginTop: 8,
+                      marginTop: isPhone ? 6 : 8,
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'flex-end',
@@ -763,10 +804,10 @@ const PosCatalog = ({
                     }}
                   >
                     <div>
-                      <div style={{ fontSize: 16, fontWeight: 900, color: primaryColor, lineHeight: 1 }}>
+                      <div style={{ fontSize: 'clamp(14px, 1.2vw, 16px)', fontWeight: 900, color: primaryColor, lineHeight: 1 }}>
                         ${parseFloat(p.price || 0).toFixed(2)}
                       </div>
-                      <div style={{ fontSize: 10.5, fontWeight: 600, color: '#94a3b8', marginTop: 2 }}>
+                      <div style={{ fontSize: 'clamp(9.5px, 0.8vw, 10.5px)', fontWeight: 600, color: '#94a3b8', marginTop: 2 }}>
                         ៛{khrPrice.toLocaleString()}
                       </div>
                     </div>
@@ -774,17 +815,21 @@ const PosCatalog = ({
                     <div
                       className="pos-add-btn"
                       style={{
-                        width: 30,
-                        height: 30,
+                        width: isPhone ? 26 : 30,
+                        height: isPhone ? 26 : 30,
                         borderRadius: Math.min(10, borderRadius),
-                        background: `linear-gradient(135deg, ${primaryColor} 0%, #5B8DEF 100%)`,
+                        background: isBlocked
+                          ? '#94a3b8'
+                          : `linear-gradient(135deg, ${primaryColor} 0%, #5B8DEF 100%)`,
                         color: '#ffffff',
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        fontSize: 14,
-                        boxShadow: `0 3px 10px ${primaryColor}55`,
-                        cursor: 'pointer',
+                        fontSize: isPhone ? 12 : 14,
+                        boxShadow: isBlocked ? 'none' : `0 3px 10px ${primaryColor}55`,
+                        cursor: isBlocked ? 'not-allowed' : 'pointer',
+                        pointerEvents: isBlocked ? 'none' : 'auto',
+                        opacity: isBlocked ? 0.6 : 1,
                       }}
                     >
                       <PlusOutlined />

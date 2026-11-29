@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Tooltip, Typography, Input, Badge } from 'antd';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Tooltip, Typography, Input } from 'antd';
 import {
   AppstoreOutlined,
   BankOutlined,
@@ -31,7 +31,6 @@ import {
   FieldTimeOutlined,
   PercentageOutlined,
   ApartmentOutlined,
-  DollarOutlined,
   PayCircleOutlined,
   GoldOutlined,
   RestOutlined,
@@ -88,6 +87,8 @@ const moduleIconMap = {
   calendar: CalendarOutlined,
   people: TeamOutlined,
   companies: ApartmentOutlined,
+  emenu: ReadOutlined,
+  telegram: RocketOutlined,
 };
 
 const getIconNode = (iconKey) => {
@@ -101,13 +102,161 @@ const sectionGroups = [
   { label: 'Specialty & Industry', keys: ['clinic', 'schools', 'rooms', 'tickets', 'gym'] },
   { label: 'People & HR', keys: ['crm', 'people', 'hr', 'attendance', 'payroll'] },
   { label: 'Finance & Banking', keys: ['accounting', 'loans', 'pawns', 'savings', 'installments', 'property', 'commission', 'money_change', 'tax', 'expenses'] },
-  { label: 'Administration & Web', keys: ['companies', 'calendar', 'reports', 'settings', 'front-end', 'ecommerce', 'cms'] },
+  { label: 'Administration & Web', keys: ['companies', 'calendar', 'front-end', 'emenu', 'telegram', 'reports', 'settings'] },
 ];
 
-const FlatMenuTree = ({ items, moduleKey, activeMenuKey, activeLineage, openGroups, onToggleGroup, onNavigate, depth = 1, parentPath = [] }) => {
+const MENU_KEY_SUBMODULE_MAP = {
+  'using-stock': 'stock_using',
+  'asset-stock-using': 'stock_using',
+  'stock-received': 'stock_received',
+  'add-stock-received': 'stock_received',
+  'receive-stock': 'stock_received',
+  'stock-receives': 'stock_received',
+  'rewards-exchange': 'reward_exchange',
+  'add-reward-exchange': 'reward_exchange',
+  'purchase-requests': 'purchase_request',
+  'add-purchase-request': 'purchase_request',
+  'purchase-orders': 'purchase_order',
+  'add-purchase-order': 'purchase_order',
+  quotes: 'quotation',
+  'add-quote': 'quotation',
+  'quotes-comparison': 'quotation',
+  'sale-orders-list': 'sale_order',
+  'add-sale-order': 'sale_order',
+  consignments: 'sale_consignment',
+  'sale-consignments': 'sale_consignment',
+  'add-consignment': 'sale_consignment',
+  'monthly-auto-invoice': 'monthly_auto_invoice',
+  deliveries: 'delivery',
+  'shipping-requests': 'delivery',
+  'member-cards': 'member_card',
+  coupons: 'coupon',
+  'customer-stocks': 'pos_has_customer_stock',
+  'api-keys': 'api_keys',
+  'fuel-sales': 'fuel',
+  'concrete-sales': 'concrete',
+  warehouses: 'multi_warehouse',
+  'warehouses-list': 'multi_warehouse',
+  billers: 'multi_biller',
+  'branches-list': 'multi_biller',
+};
+
+const moduleIndexPermissionMap = {
+  inventory: ['products-index', 'inventory-index', 'products', 'inventory'],
+  procurement: ['purchases-index', 'purchases', 'procurement-index', 'procurement'],
+  sales: ['sales-index', 'sales', 'quotes-index', 'sale_order-index'],
+  pos: ['pos-index', 'pos', 'pos-checkout'],
+  asset: ['assets-index', 'asset-index', 'assets', 'asset'],
+  leasing: ['leasing-index', 'leasing', 'rental-index', 'rental'],
+  store_sales: ['store_sales-index', 'store_sales'],
+  repairs: ['repairs-index', 'repair-index', 'repairs', 'repair'],
+  concretes: ['concretes-index', 'concrete-index', 'concretes', 'concrete'],
+  truckings: ['truckings-index', 'truckings', 'drivers-index'],
+  clearances: ['clearances-index', 'clearance-index', 'clearances'],
+  projects: ['projects-index', 'project-index', 'projects', 'project'],
+  workorder: ['workorder-index', 'workorder', 'manufacturing-index', 'manufaturing-index'],
+  clinic: ['clinic', 'clinic-index', 'patients-index'],
+  schools: ['schools-index', 'school-index', 'schools', 'school'],
+  rooms: ['rooms-index', 'room-index', 'rooms', 'room', 'hotel_apartment-index'],
+  tickets: ['tickets-index', 'e_ticket-index', 'tickets', 'e_ticket'],
+  gym: ['gym-index', 'gym', 'memberships-index', 'trainees-index'],
+  crm: ['crm-index', 'customers-index', 'leads-index', 'crm'],
+  people: ['people-index', 'users-index', 'customers-index', 'suppliers-index', 'billers-index'],
+  hr: ['hr-index', 'employees-index', 'hr'],
+  attendance: ['attendance-index', 'attendances-index', 'schedules-index', 'attendance'],
+  payroll: ['payrolls-index', 'payroll-index', 'payroll'],
+  accounting: ['accounting-index', 'accounts-index', 'account-index', 'accounts'],
+  loans: ['loans-index', 'loan-index', 'loans', 'loan'],
+  pawns: ['pawns-index', 'pawn-index', 'pawns', 'pawn'],
+  savings: ['savings-index', 'saving-index', 'savings', 'saving'],
+  installments: ['installments-index', 'installment-index', 'installments', 'installment'],
+  property: ['property-index', 'property'],
+  commission: ['commission-index', 'saleman_targets-index', 'commission'],
+  money_change: ['money_change-index', 'currencies-index', 'money_change'],
+  tax: ['tax-index', 'taxs-index', 'tax_rates-index', 'tax'],
+  expenses: ['expenses-index', 'expense-index', 'expenses', 'expense'],
+  companies: ['companies-index', 'billers-index', 'warehouses-index', 'companies'],
+  calendar: ['calendar-index', 'schedules-index', 'calendar'],
+  reports: ['reports-index', 'reports', 'account_report-index'],
+  settings: ['settings-index', 'system_settings-index', 'system_settings', 'users-index', 'group_permissions-index'],
+  cms: ['cms', 'cms-index', 'front-end-cms', 'web-index'],
+  'front-end': ['front-end-index', 'front-end', 'ecommerce-index', 'web-index'],
+  emenu: ['emenu-index', 'emenu', 'emenu-manage', 'emenu-orders'],
+  telegram: ['telegram-index', 'telegram', 'telegram-orders'],
+};
+
+const hasUserPermission = (rawUser, moduleKey) => {
+  if (!rawUser) return true;
+  const user = rawUser.user ? { ...rawUser.user, ...rawUser } : rawUser;
+  if (
+    Number(user.level) === 1 ||
+    Number(user.group?.level) === 1 ||
+    Number(user.group_id) === 1 ||
+    user.role === 'owner' ||
+    user.role === 'super_admin' ||
+    user.isOwner ||
+    user.Owner
+  ) {
+    return true;
+  }
+  const rawPerms = Array.isArray(user.permissions)
+    ? user.permissions
+    : Array.isArray(rawUser.permissions)
+    ? rawUser.permissions
+    : null;
+  if (rawPerms === null) {
+    return true;
+  }
+  const overrides = user.userOverrides || {};
+  const expectedKeys = moduleIndexPermissionMap[moduleKey] || [`${moduleKey}-index`, moduleKey];
+  return expectedKeys.some((k) => overrides[k] !== 'deny' && rawPerms.includes(k));
+};
+
+const isModuleAllowedForUser = (moduleKey, isModuleOpen, user) => {
+  if (!isModuleOpen(moduleKey)) return false;
+  if (!hasUserPermission(user, moduleKey)) return false;
+  if (user?.role === 'buyer' && !['sales', 'inventory', 'reports'].includes(moduleKey)) return false;
+  if (user?.role === 'supplier' && !['purchases', 'inventory', 'reports'].includes(moduleKey)) return false;
+  return true;
+};
+
+const isMenuSubmoduleAllowed = (menuItem, isModuleOpen, isSubmoduleOpen) => {
+  if (Array.isArray(menuItem?.enabledIfAnyModules) && menuItem.enabledIfAnyModules.length > 0) {
+    const anyModuleActive = menuItem.enabledIfAnyModules.some((mk) => isModuleOpen && isModuleOpen(mk));
+    if (!anyModuleActive) return false;
+  }
+  const subKey = menuItem?.submoduleKey || MENU_KEY_SUBMODULE_MAP[menuItem?.key];
+  if (!subKey) return true;
+  if (isSubmoduleOpen && isSubmoduleOpen(subKey) === false) return false;
+  if (isModuleOpen && isModuleOpen(subKey) === false) return false;
+  return true;
+};
+
+const SmoothAccordionPanel = ({ isOpen, children }) => (
+  <div
+    className="aura-sidebar-accordion"
+    data-open={isOpen ? 'true' : 'false'}
+    aria-hidden={!isOpen}
+    inert={!isOpen}
+  >
+    <div className="aura-sidebar-accordion-inner">{children}</div>
+  </div>
+);
+
+const FlatMenuTree = ({
+  items,
+  moduleKey,
+  activeMenuKey,
+  activeLineage,
+  openGroups,
+  onToggleGroup,
+  onNavigate,
+  parentOpen = true,
+  parentPath = [],
+}) => {
   const adminTheme = useAdminTheme();
   const { t } = useTranslation();
-  const { isModuleOpen } = useAdminModules();
+  const { isModuleOpen, isSubmoduleOpen } = useAdminModules();
 
   return (
     <div
@@ -123,8 +272,7 @@ const FlatMenuTree = ({ items, moduleKey, activeMenuKey, activeLineage, openGrou
       }}
     >
       {items.map((item) => {
-        // If this item is tied to a submodule toggle, respect isModuleOpen(item.submoduleKey)
-        if (item.submoduleKey && isModuleOpen && isModuleOpen(item.submoduleKey) === false) {
+        if (!isMenuSubmoduleAllowed(item, isModuleOpen, isSubmoduleOpen)) {
           return null;
         }
 
@@ -134,7 +282,9 @@ const FlatMenuTree = ({ items, moduleKey, activeMenuKey, activeLineage, openGrou
         const itemPath = [...parentPath, item.key];
 
         if (isGroup) {
-          const visibleChildren = item.children.filter((child) => !child.submoduleKey || !isModuleOpen || isModuleOpen(child.submoduleKey) !== false);
+          const visibleChildren = item.children.filter((child) =>
+            isMenuSubmoduleAllowed(child, isModuleOpen, isSubmoduleOpen)
+          );
           if (visibleChildren.length === 0) return null;
 
           return (
@@ -142,6 +292,7 @@ const FlatMenuTree = ({ items, moduleKey, activeMenuKey, activeLineage, openGrou
               <button
                 type="button"
                 data-group-key={item.key}
+                tabIndex={parentOpen ? undefined : -1}
                 onClick={() => onToggleGroup(itemPath)}
                 style={{
                   width: '100%',
@@ -161,7 +312,7 @@ const FlatMenuTree = ({ items, moduleKey, activeMenuKey, activeLineage, openGrou
                   color: isInActivePath ? (adminTheme.sidebarActiveText || adminTheme.primary) : adminTheme.subtext,
                   fontSize: 12.5,
                   fontWeight: isInActivePath ? 600 : 500,
-                  transition: 'all 0.15s ease',
+                  transition: 'all 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
                 }}
                 onMouseEnter={(e) => {
                   if (!isInActivePath) e.currentTarget.style.color = adminTheme.text;
@@ -179,12 +330,24 @@ const FlatMenuTree = ({ items, moduleKey, activeMenuKey, activeLineage, openGrou
                     boxShadow: isInActivePath ? `0 0 6px ${adminTheme.primary}` : 'none',
                     opacity: isInActivePath ? 1 : 0.5,
                     flexShrink: 0,
+                    transition: 'all 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
                   }}
                 />
                 <span style={{ flex: 1 }} className="truncate">{t(item.key, item.label)}</span>
-                <DownOutlined rotate={isOpen ? 0 : -90} style={{ fontSize: 8.5, opacity: isInActivePath ? 0.9 : 0.55 }} />
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    fontSize: 8.5,
+                    opacity: isInActivePath ? 0.9 : 0.55,
+                    transform: isOpen ? 'rotate(0deg)' : 'rotate(-90deg)',
+                    transition: 'transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease',
+                  }}
+                >
+                  <DownOutlined />
+                </span>
               </button>
-              {isOpen && (
+              <SmoothAccordionPanel isOpen={parentOpen && isOpen}>
                 <FlatMenuTree
                   items={item.children}
                   moduleKey={moduleKey}
@@ -193,10 +356,10 @@ const FlatMenuTree = ({ items, moduleKey, activeMenuKey, activeLineage, openGrou
                   openGroups={openGroups}
                   onToggleGroup={onToggleGroup}
                   onNavigate={onNavigate}
-                  depth={depth + 1}
+                  parentOpen={parentOpen && isOpen}
                   parentPath={itemPath}
                 />
-              )}
+              </SmoothAccordionPanel>
             </div>
           );
         }
@@ -209,6 +372,7 @@ const FlatMenuTree = ({ items, moduleKey, activeMenuKey, activeLineage, openGrou
             type="button"
             data-menu-key={item.key}
             data-module-key={moduleKey}
+            tabIndex={parentOpen ? undefined : -1}
             onClick={() => onNavigate(moduleKey, item.key)}
             style={{
               width: '100%',
@@ -227,7 +391,7 @@ const FlatMenuTree = ({ items, moduleKey, activeMenuKey, activeLineage, openGrou
               fontSize: 12.5,
               fontWeight: isActive ? 600 : 500,
               boxShadow: isActive ? `0 1px 6px ${adminTheme.primary}22` : 'none',
-              transition: 'all 0.15s ease',
+              transition: 'all 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
             }}
             onMouseEnter={(e) => {
               if (!isActive) {
@@ -250,7 +414,7 @@ const FlatMenuTree = ({ items, moduleKey, activeMenuKey, activeLineage, openGrou
                 background: isActive ? adminTheme.primary : 'currentColor',
                 boxShadow: isActive ? `0 0 8px ${adminTheme.primary}` : 'none',
                 flexShrink: 0,
-                transition: 'all 0.18s ease',
+                transition: 'all 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
               }}
             />
             <span className="truncate" style={{ flex: 1 }}>{t(item.key, item.label)}</span>
@@ -274,41 +438,64 @@ const FlatMenuTree = ({ items, moduleKey, activeMenuKey, activeLineage, openGrou
 
 const ErpModuleSidebar = ({ collapsed, activeModuleKey, activeMenuKey, onNavigate }) => {
   const adminTheme = useAdminTheme();
-  const { isModuleOpen } = useAdminModules();
+  const { isModuleOpen, isSubmoduleOpen } = useAdminModules();
   const { user } = useAuth();
   const { t } = useTranslation();
   const activeLineage = useMemo(() => getMenuLineage(activeModuleKey, activeMenuKey), [activeMenuKey, activeModuleKey]);
 
   const [searchTerm, setSearchTerm] = useState('');
-  const [openModuleKey, setOpenModuleKey] = useState(activeModuleKey);
+  const [openModuleKey, setOpenModuleKey] = useState(() =>
+    activeModuleKey && activeModuleKey !== 'dashboard' ? activeModuleKey : null
+  );
   const [openGroups, setOpenGroups] = useState(() => new Set(activeLineage));
+  const scrollTimerRef = useRef(null);
 
   useEffect(() => {
-    if (activeModuleKey && activeModuleKey !== 'dashboard') {
-      setOpenModuleKey(activeModuleKey);
-    }
-    if (activeLineage?.length) {
-      setOpenGroups((prev) => new Set([...prev, ...activeLineage]));
-    }
+    const rafId = requestAnimationFrame(() => {
+      if (activeModuleKey && activeModuleKey !== 'dashboard') {
+        setOpenModuleKey(activeModuleKey);
+      }
+      if (activeLineage?.length) {
+        setOpenGroups((prev) => new Set([...prev, ...activeLineage]));
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
   }, [activeModuleKey, activeMenuKey, activeLineage]);
 
   // Smooth auto-scroll active route into view inside sidebar container
   useEffect(() => {
     if (!activeMenuKey && !activeModuleKey) return;
     const timer = setTimeout(() => {
-      const targetSelector = activeMenuKey && activeMenuKey !== 'dashboard'
-        ? `[data-menu-key="${activeMenuKey}"]`
-        : `[data-module-key="${activeModuleKey}"]`;
+      const targetSelector =
+        activeMenuKey && activeMenuKey !== 'dashboard'
+          ? `[data-menu-key="${activeMenuKey}"]`
+          : `[data-module-key="${activeModuleKey}"]`;
       const activeEl = document.querySelector(targetSelector);
       if (activeEl) {
         activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
-    }, 150);
+    }, 360);
     return () => clearTimeout(timer);
   }, [activeMenuKey, activeModuleKey]);
 
+  useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    };
+  }, []);
+
   const toggleModule = (moduleKey) => {
+    const willOpen = openModuleKey !== moduleKey;
     setOpenModuleKey((previous) => (previous === moduleKey ? null : moduleKey));
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    if (willOpen) {
+      scrollTimerRef.current = setTimeout(() => {
+        const wrapper = document.querySelector(`[data-module-wrapper="${moduleKey}"]`);
+        if (wrapper) {
+          wrapper.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }, 340);
+    }
   };
 
   const toggleGroup = (groupPath) => {
@@ -324,50 +511,10 @@ const ErpModuleSidebar = ({ collapsed, activeModuleKey, activeMenuKey, onNavigat
     });
   };
 
-const moduleIndexPermissionMap = {
-  inventory: ['products-index', 'products'],
-  procurement: ['purchases-index', 'purchases'],
-  sales: ['sales-index', 'sales'],
-  pos: ['pos-index', 'pos'],
-  asset: ['assets-index', 'assets'],
-  crm: ['customers-index', 'leads-index', 'crm'],
-  hr: ['hr-index', 'attendances-index', 'hr'],
-  payroll: ['payrolls-index', 'payroll-index', 'payroll'],
-  clinic: ['clinic', 'clinic-index', 'patients-index'],
-  accounting: ['accounts-index', 'account-index', 'accounts'],
-  loans: ['loans-index', 'loan-index', 'loans'],
-  property: ['property-index', 'property'],
-  reports: ['reports-index', 'reports', 'account_report-index'],
-  settings: ['settings-index', 'system_settings-index', 'system_settings', 'users-index', 'group_permissions-index'],
-  cms: ['settings-index', 'cms', 'cms-index'],
-  'front-end': ['settings-index', 'front-end', 'products-index'],
-};
-
-const hasUserPermission = (user, moduleKey) => {
-  if (!user) return true;
-  // Owner (level 1) bypasses all permission checks
-  if (user.level === 1 || user.group?.level === 1 || user.group_id === 1 || user.role === 'owner') {
-    return true;
-  }
-  if (!Array.isArray(user.permissions) || user.permissions.length === 0) {
-    return true;
-  }
-  const expectedKeys = moduleIndexPermissionMap[moduleKey] || [`${moduleKey}-index`, moduleKey];
-  return expectedKeys.some((k) => user.permissions.includes(k));
-};
-
   const modulesByKey = useMemo(() => Object.fromEntries(erpModules.map((module) => [module.key, module])), []);
 
-  // Filter out any closed/disabled modules and apply role & -index permission visibility
   const visibleModules = useMemo(() => {
-    return erpModules.filter((module) => {
-      if (!isModuleOpen(module.key)) return false;
-      if (!hasUserPermission(user, module.key)) return false;
-      // If role is buyer, restrict to buyer-relevant modules
-      if (user?.role === 'buyer' && !['sales', 'inventory', 'reports'].includes(module.key)) return false;
-      if (user?.role === 'supplier' && !['purchases', 'inventory', 'reports'].includes(module.key)) return false;
-      return true;
-    });
+    return erpModules.filter((module) => isModuleAllowedForUser(module.key, isModuleOpen, user));
   }, [isModuleOpen, user]);
 
   const visibleSectionGroups = useMemo(() => {
@@ -376,10 +523,7 @@ const hasUserPermission = (user, moduleKey) => {
       .map((section) => ({
         ...section,
         keys: section.keys.filter((moduleKey) => {
-          if (!isModuleOpen(moduleKey)) return false;
-          if (!hasUserPermission(user, moduleKey)) return false;
-          if (user?.role === 'buyer' && !['sales', 'inventory', 'reports'].includes(moduleKey)) return false;
-          if (user?.role === 'supplier' && !['purchases', 'inventory', 'reports'].includes(moduleKey)) return false;
+          if (!isModuleAllowedForUser(moduleKey, isModuleOpen, user)) return false;
           if (!term) return true;
           const mod = modulesByKey[moduleKey];
           return mod?.label?.toLowerCase().includes(term) || moduleKey.toLowerCase().includes(term);
@@ -425,21 +569,19 @@ const hasUserPermission = (user, moduleKey) => {
               justifyContent: 'center',
               fontSize: 18,
               cursor: 'pointer',
-              transition: 'all 0.18s ease',
+              transition: 'all 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
               padding: 0,
             }}
             onMouseEnter={(e) => {
               if (!isDashboardActive) {
                 e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
                 e.currentTarget.style.color = adminTheme.text;
-                e.currentTarget.style.transform = 'translateY(-1px)';
               }
             }}
             onMouseLeave={(e) => {
               if (!isDashboardActive) {
                 e.currentTarget.style.background = 'transparent';
                 e.currentTarget.style.color = adminTheme.subtext;
-                e.currentTarget.style.transform = 'none';
               }
             }}
           >
@@ -499,25 +641,22 @@ const hasUserPermission = (user, moduleKey) => {
                   justifyContent: 'center',
                   fontSize: 18,
                   cursor: 'pointer',
-                  transition: 'all 0.18s ease',
+                  transition: 'all 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
                   padding: 0,
                 }}
                 onMouseEnter={(e) => {
                   if (!isActive) {
                     e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
                     e.currentTarget.style.color = adminTheme.text;
-                    e.currentTarget.style.transform = 'translateY(-1px)';
                   }
                 }}
                 onMouseLeave={(e) => {
                   if (!isActive) {
                     e.currentTarget.style.background = 'transparent';
                     e.currentTarget.style.color = adminTheme.subtext;
-                    e.currentTarget.style.transform = 'none';
                   }
                 }}
               >
-                {/* Active Accent Bar on Left Edge */}
                 {isActive && (
                   <span
                     style={{
@@ -570,7 +709,10 @@ const hasUserPermission = (user, moduleKey) => {
               type="button"
               data-module-key="dashboard"
               data-menu-key="dashboard"
-              onClick={() => onNavigate('dashboard', 'dashboard')}
+              onClick={() => {
+                setOpenModuleKey(null);
+                onNavigate('dashboard', 'dashboard');
+              }}
               style={{
                 width: '100%',
                 position: 'relative',
@@ -590,7 +732,7 @@ const hasUserPermission = (user, moduleKey) => {
                 textAlign: 'left',
                 fontWeight: isDashboardActive ? 700 : 500,
                 fontSize: 13,
-                transition: 'all 0.18s ease',
+                transition: 'all 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
                 boxShadow: isDashboardActive ? `0 2px 8px ${adminTheme.primary}22` : 'none',
               }}
               onMouseEnter={(e) => {
@@ -661,7 +803,7 @@ const hasUserPermission = (user, moduleKey) => {
         );
       })()}
 
-      {/* 3. Grouped Sections */}
+      {/* 3. Grouped Sections (Original Clean Layout + Slow Smooth Accordion Slide) */}
       {visibleSectionGroups.map((section, idx) => (
         <div key={section.label}>
           <div
@@ -704,16 +846,23 @@ const hasUserPermission = (user, moduleKey) => {
               const module = modulesByKey[moduleKey];
               if (!module) return null;
               const isActive = activeModuleKey === module.key;
-              const isOpen = openModuleKey === module.key;
+              const visibleMenus = (module.menus || []).filter((item) =>
+                isMenuSubmoduleAllowed(item, isModuleOpen, isSubmoduleOpen)
+              );
+              const hasMenus = visibleMenus.length > 0;
+              const isOpen = hasMenus && openModuleKey === module.key;
 
               return (
-                <div key={module.key}>
+                <div key={module.key} data-module-wrapper={module.key}>
                   <button
                     type="button"
                     data-module-key={module.key}
                     onClick={() => {
-                      toggleModule(module.key);
-                      onNavigate(module.key, null);
+                      if (hasMenus) {
+                        toggleModule(module.key);
+                      } else {
+                        onNavigate(module.key, null);
+                      }
                     }}
                     style={{
                       width: '100%',
@@ -735,7 +884,7 @@ const hasUserPermission = (user, moduleKey) => {
                       fontWeight: isActive ? 600 : 500,
                       fontSize: 13,
                       boxShadow: isActive ? `0 2px 8px ${adminTheme.primary}22` : 'none',
-                      transition: 'all 0.15s ease',
+                      transition: 'all 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
                     }}
                     onMouseEnter={(e) => {
                       if (!isActive) {
@@ -780,31 +929,43 @@ const hasUserPermission = (user, moduleKey) => {
                           ? adminTheme.sidebarActiveText
                           : (module.accent || adminTheme.subtext),
                         flexShrink: 0,
+                        transition: 'all 0.35s cubic-bezier(0.22, 1, 0.36, 1)',
                       }}
                     >
                       {getIconNode(module.iconKey)}
                     </span>
                     <span style={{ flex: 1 }} className="truncate">{t(module.key, module.label)}</span>
-                    {module.menus?.length > 0 && (
-                      <RightOutlined
-                        rotate={isOpen ? 90 : 0}
-                        style={{ fontSize: 9.5, opacity: 0.5, transition: 'transform 0.2s ease' }}
-                      />
+                    {hasMenus && (
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          fontSize: 9.5,
+                          opacity: 0.5,
+                          transform: isOpen ? 'rotate(90deg)' : 'rotate(0deg)',
+                          transition: 'transform 0.52s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease',
+                        }}
+                      >
+                        <RightOutlined />
+                      </span>
                     )}
                   </button>
 
-                  {isOpen && module.menus?.length > 0 && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 2, marginBottom: 4 }}>
-                      <FlatMenuTree
-                        items={module.menus}
-                        moduleKey={module.key}
-                        activeMenuKey={isActive ? activeMenuKey : null}
-                        activeLineage={isActive ? activeLineage : []}
-                        openGroups={openGroups}
-                        onToggleGroup={toggleGroup}
-                        onNavigate={onNavigate}
-                      />
-                    </div>
+                  {hasMenus && (
+                    <SmoothAccordionPanel isOpen={isOpen}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2, marginTop: 2, marginBottom: 4 }}>
+                        <FlatMenuTree
+                          items={visibleMenus}
+                          moduleKey={module.key}
+                          activeMenuKey={isActive ? activeMenuKey : null}
+                          activeLineage={isActive ? activeLineage : []}
+                          openGroups={openGroups}
+                          onToggleGroup={toggleGroup}
+                          onNavigate={onNavigate}
+                          parentOpen={isOpen}
+                        />
+                      </div>
+                    </SmoothAccordionPanel>
                   )}
                 </div>
               );

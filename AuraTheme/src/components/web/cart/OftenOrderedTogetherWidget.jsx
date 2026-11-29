@@ -12,6 +12,7 @@ import {
 import { useCart } from '../../../contexts/CartContext';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import { fetchProducts } from '../../../utils/apiconfig';
+import { normalizeImageUrl } from '../../../utils/dataMappers';
 
 const { Text, Title } = Typography;
 
@@ -259,12 +260,12 @@ export default function OftenOrderedTogetherWidget({ className = '', style = {} 
 
       {/* Suggested Products Grid */}
       <Row gutter={[14, 14]}>
-        {recommendations.map((product) => {
+        {recommendations.map((product, idx) => {
           const isAdded = addedItemIds.has(product.id);
           const hasDiscount = product.originalPrice && product.originalPrice > product.price;
 
           return (
-            <Col xs={24} sm={12} md={8} key={product.id}>
+            <Col xs={24} sm={12} md={8} key={`${product.id}-${idx}`}>
               <div
                 style={{
                   background: '#f8fafc',
@@ -311,8 +312,12 @@ export default function OftenOrderedTogetherWidget({ className = '', style = {} 
                     }}
                   >
                     <img
-                      src={product.image}
+                      src={normalizeImageUrl(product.image) || '/assets/uploads/no_image.png'}
                       alt={product.name}
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = '/assets/uploads/no_image.png';
+                      }}
                       style={{
                         width: '100%',
                         height: '100%',

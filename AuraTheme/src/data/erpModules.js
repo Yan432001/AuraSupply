@@ -4,6 +4,8 @@ const leaf = (key, label, description, options = {}) => ({
   description,
   playbook: options.playbook || [],
   route: options.route,
+  submoduleKey: options.submoduleKey,
+  enabledIfAnyModules: options.enabledIfAnyModules,
 });
 
 const group = (key, label, description, children, options = {}) => ({
@@ -12,6 +14,8 @@ const group = (key, label, description, children, options = {}) => ({
   description,
   children,
   tone: options.tone || 'default',
+  submoduleKey: options.submoduleKey,
+  enabledIfAnyModules: options.enabledIfAnyModules,
 });
 
 export const erpModules = [
@@ -46,15 +50,16 @@ export const erpModules = [
         leaf('add-cost-adjustment', 'Add Cost Adjustment', 'Create a new cost revaluation voucher for products.', { route: '/admins/products/cost_adjustments/add' }),
       ]),
       group('inventory-movement', 'Stock Movement', 'Internal usage, receiving, and transfers.', [
-        leaf('using-stock', 'Stock Using', 'Record operational consumption and internal branch material use.', { route: '/admins/products?tab=using-stock' }),
-        leaf('stock-received', 'Stock Received', 'Review warehouse receipts against incoming purchase shipments.', { route: '/admins/products?tab=stock-received' }),
-        leaf('add-stock-received', 'Add Stock Received', 'Acknowledge and receive shipments into warehouse stock.', { route: '/admins/products/stock_received/add' }),
-        leaf('transfers', 'List Transfers', 'Dispatch, track, and receive inventory across multi-branch warehouses.', { route: '/admins/transfers' }),
-        leaf('add-transfer', 'Add Transfer', 'Create a new warehouse inventory transfer request or order.', { route: '/admins/transfers/add' }),
-        leaf('consignments', 'Consignments', 'Track supplier consignments and consignment customer agreements.', { route: '/admins/products?tab=consignments' }),
-        leaf('add-consignment', 'Add Consignment', 'Dispatch consigned products to customer location or shelf.', { route: '/admins/products/consignments/add' }),
-        leaf('rewards-exchange', 'Rewards Exchange', 'Process customer points exchange and ring gifts catalog.', { route: '/admins/products?tab=rewards-exchange' }),
-        leaf('add-reward-exchange', 'Add Rewards Exchange', 'Redeem loyalty points for reward products or gifts.', { route: '/admins/products/rewards_exchange/add' }),
+        leaf('warehouses-manage', 'Warehouses & Groups', 'Manage Warehouse Groups, Sub-Warehouses, per-warehouse product stock, and user permissions.', { route: '/admins/settings/warehouses' }),
+        leaf('using-stock', 'Stock Using', 'Record operational consumption and internal branch material use.', { route: '/admins/products?tab=using-stock', submoduleKey: 'stock_using' }),
+        leaf('stock-received', 'Stock Received', 'Review warehouse receipts (GRN) against incoming purchase shipments.', { route: '/admins/stock-received', submoduleKey: 'stock_received' }),
+        leaf('add-stock-received', 'Add Stock Received', 'Acknowledge and receive shipments into warehouse stock via GRN voucher.', { route: '/admins/stock-received/add', submoduleKey: 'stock_received' }),
+        leaf('transfers', 'List Transfers', 'Dispatch, track, and receive inventory across multi-branch warehouses.', { route: '/admins/transfers', submoduleKey: 'multi_warehouse' }),
+        leaf('add-transfer', 'Add Transfer', 'Create a new warehouse inventory transfer request or order.', { route: '/admins/transfers/add', submoduleKey: 'multi_warehouse' }),
+        leaf('consignments', 'Consignments', 'Track supplier consignments and consignment customer agreements.', { route: '/admins/products?tab=consignments', submoduleKey: 'sale_consignment' }),
+        leaf('add-consignment', 'Add Consignment', 'Dispatch consigned products to customer location or shelf.', { route: '/admins/products/consignments/add', submoduleKey: 'sale_consignment' }),
+        leaf('rewards-exchange', 'Rewards Exchange', 'Process customer points exchange and ring gifts catalog.', { route: '/admins/products?tab=rewards-exchange', submoduleKey: 'reward_exchange' }),
+        leaf('add-reward-exchange', 'Add Rewards Exchange', 'Redeem loyalty points for reward products or gifts.', { route: '/admins/products/rewards_exchange/add', submoduleKey: 'reward_exchange' }),
       ]),
     ],
     submodules: [
@@ -82,11 +87,12 @@ export const erpModules = [
       'Reconcile AP requested invoices and process return shipments.',
     ],
     menus: [
-      leaf('purchase-requests', 'Purchase Requests', 'Review purchase requisitions waiting for approval.', { route: '/admins/products?tab=purchase-requests' }),
-      leaf('add-purchase-request', 'Add Purchase Request', 'Create a new department material purchase requisition.', { route: '/admins/products/purchase_requests/add' }),
-      leaf('purchase-orders', 'Purchase Orders', 'Generate and track confirmed purchase orders issued to suppliers.', { route: '/admins/products?tab=purchase-orders' }),
-      leaf('add-purchase-order', 'Add Purchase Order', 'Create and dispatch purchase orders from scratch or approved requests.', { route: '/admins/products/purchase_orders/add' }),
-      leaf('purchases-list', 'List Purchases', 'Browse purchase invoices, supplier bills, and payment statuses.', { route: '/admins?module=procurement&menu=purchases-list' }),
+      leaf('purchase-requests', 'Purchase Requests', 'Review purchase requisitions waiting for approval.', { route: '/admins/purchase_requests', submoduleKey: 'purchase_request' }),
+      leaf('add-purchase-request', 'Add Purchase Request', 'Create a new department material purchase requisition.', { route: '/admins/purchase_requests/add', submoduleKey: 'purchase_request' }),
+      leaf('purchase-orders', 'Purchase Orders', 'Generate and track confirmed purchase orders issued to suppliers.', { route: '/admins/purchases_orders', submoduleKey: 'purchase_order' }),
+      leaf('add-purchase-order', 'Add Purchase Order', 'Create and dispatch purchase orders from scratch or approved requests.', { route: '/admins/purchases_orders/add', submoduleKey: 'purchase_order' }),
+      leaf('purchases-list', 'List Purchases', 'Browse purchase invoices, supplier bills, and payment statuses.', { route: '/admins/purchases' }),
+      leaf('add-purchase', 'Add Purchase', 'Create a final supplier purchase invoice (with direct stock-in when GRN is off).', { route: '/admins/purchases?tab=form' }),
       leaf('purchase-by-csv', 'Purchase by Excel', 'Upload supplier shipments in bulk via standardized spreadsheets.'),
       leaf('ap-requested', 'AP Requested', 'Track vendor payment requests awaiting financial authorization.'),
       leaf('purchase-returns', 'Purchase Returns', 'Manage vendor debit memos and returned inventory items.'),
@@ -94,7 +100,7 @@ export const erpModules = [
     submodules: [
       { key: 'purchase-request-toggle', label: 'Purchase Request', enabled: true, description: 'Enable multi-tier PR approval workflow.' },
       { key: 'purchase-order-toggle', label: 'Purchase Order', enabled: true, description: 'Formalize vendor agreements via POs.' },
-      { key: 'stock-received-toggle', label: 'Stock Received', enabled: true, description: 'Require GRN confirmation before payment.' },
+      { key: 'stock-received-toggle', label: 'Stock Received', enabled: true, description: 'Require GRN confirmation to add stock (turn OFF to receive directly on Purchase Final).' },
     ],
   },
 
@@ -116,26 +122,26 @@ export const erpModules = [
       'Coordinate logistics delivery notes and dispatch fleet schedules.',
     ],
     menus: [
-      group('sales-quotes', 'Quotations', 'Presales estimates and quotes.', [
-        leaf('quotes', 'Quotes', 'Draft and send customer quotations.'),
-        leaf('quotes-comparison', 'Quotes Comparison', 'Compare multi-vendor price quotations side-by-side.'),
+      group('sales-quotes', 'Quotations', 'Presales estimates and customer quotes before Sale Orders.', [
+        leaf('quotes', 'Quotes', 'Draft, send, and convert customer quotations into Sale Orders or Invoices.', { route: '/admins/quotes', submoduleKey: 'quotation' }),
+        leaf('add-quote', 'Add Quote', 'Create a new customer quotation without deducting inventory.', { route: '/admins/quotes/add', submoduleKey: 'quotation' }),
       ]),
-      group('sales-orders-group', 'Orders & Invoices', 'Commercial sales execution.', [
-        leaf('add-sale', 'Add Sale', 'Create and issue a new commercial sales order or invoice.', { route: '/admins/sales/add' }),
-        leaf('sales-list', 'List Sales', 'Browse sales invoices, receipts, and order statuses.', { route: '/admins/sales' }),
-        leaf('add-sale-order', 'Add Sale Order', 'Create confirmed sales order quotation for customer approval.', { route: '/admins/sales/orders/add', submoduleKey: 'sale_order' }),
-        leaf('sale-orders-list', 'List Sale Orders', 'Track customer sales orders, deposits, and status progression.', { route: '/admins/sales/orders', submoduleKey: 'sale_order' }),
-        leaf('monthly-auto-invoice', 'Monthly Auto Invoice', 'Automate recurring monthly retainer and subscription invoices.'),
-        leaf('tax-invoices', 'List Invoices (Tax)', 'Generate and file official tax compliance invoices.'),
+      group('sales-orders-group', 'Orders & Invoices', 'Sale orders and final stock-deducting commercial invoices.', [
+        leaf('sale-orders-list', 'List Sale Orders', 'Track customer sales orders, deposits, and conversion to final invoices.', { route: '/admins/sales/orders', submoduleKey: 'sale_order' }),
+        leaf('add-sale-order', 'Add Sale Order', 'Create confirmed sales order from scratch or from a quotation.', { route: '/admins/sales/orders/add', submoduleKey: 'sale_order' }),
+        leaf('sales-list', 'List Sales', 'Browse final sales invoices, receipts, payments, and stock deductions.', { route: '/admins/sales' }),
+        leaf('add-sale', 'Add Sale', 'Create and issue a final commercial sales invoice (deducts stock).', { route: '/admins/sales/add' }),
+        leaf('monthly-auto-invoice', 'Monthly Auto Invoice', 'Automate recurring monthly retainer and subscription invoices.', { submoduleKey: 'monthly_auto_invoice' }),
+        leaf('tax-invoices', 'List Invoices (Tax)', 'Generate and file official tax compliance invoices.', { enabledIfAnyModules: ['tax', 'sales'] }),
       ]),
       group('sales-fulfillment', 'Fulfillment & Returns', 'Logistics delivery and RMA returns.', [
-        leaf('shipping-requests', 'Shipping Request', 'Pick/pack staging requests sent to fulfillment team.'),
-        leaf('deliveries', 'Delivery Notes', 'Dispatch receipts with carrier tracking and proof of delivery.'),
+        leaf('shipping-requests', 'Shipping Request', 'Pick/pack staging requests sent to fulfillment team.', { submoduleKey: 'delivery-toggle' }),
+        leaf('deliveries', 'Delivery Notes', 'Dispatch receipts with carrier tracking and proof of delivery.', { submoduleKey: 'delivery-toggle' }),
         leaf('sale-returns', 'List Returns', 'Process customer returns, credit notes, and restock inspections.'),
-        leaf('maintenance', 'Maintenance', 'Track post-sale servicing, warranty, and technician visits.'),
-        leaf('sale-consignments', 'Consignments', 'Manage customer consignment agreements and stock reconciliation.'),
-        leaf('fuel-sales', 'Fuel Sales', 'Record meter readings and bulk petroleum sales transactions.'),
-        leaf('concrete-sales', 'Sale Concretes', 'Manage ready-mix concrete plant sales and cubic meter dispatches.'),
+        leaf('maintenance', 'Maintenance', 'Track post-sale servicing, warranty, and technician visits.', { submoduleKey: 'maintenance', route: '/admins?module=repairs&menu=maintenance-schedules' }),
+        leaf('sale-consignments', 'Consignments', 'Manage customer consignment agreements and stock reconciliation.', { submoduleKey: 'sale_consignment' }),
+        leaf('fuel-sales', 'Fuel Sales', 'Record meter readings and bulk petroleum sales transactions.', { enabledIfAnyModules: ['fuel'] }),
+        leaf('concrete-sales', 'Sale Concretes', 'Manage ready-mix concrete plant sales and cubic meter dispatches.', { enabledIfAnyModules: ['concretes'] }),
       ]),
     ],
     submodules: [
@@ -168,13 +174,19 @@ export const erpModules = [
       leaf('pos-screen', 'Open POS Terminal', 'Launch the fast counter touch-screen checkout register.', { route: '/admins/pos' }),
       leaf('pos-settings', 'POS Settings', 'Default POS register behaviors, sound effects, receipt printers, and cash drawer pins.', { route: '/admins/pos/settings' }),
       leaf('gift-cards', 'Gift Cards', 'Issue stored-value prepaid gift cards and check balances.'),
-      leaf('member-cards', 'Member Cards', 'Manage customer VIP membership cards, tiers, and loyalty points.'),
-      leaf('coupons', 'Coupons', 'Issue percentage and fixed promotional voucher codes.'),
-      leaf('customer-stocks', 'Customer Stocks', 'Manage prepaid customer stock held in store for later redemption.'),
+      leaf('member-cards', 'Member Cards', 'Manage customer VIP membership cards, tiers, and loyalty points.', { submoduleKey: 'member-card-toggle' }),
+      leaf('coupons', 'Coupons', 'Issue percentage and fixed promotional voucher codes.', { submoduleKey: 'coupon-toggle' }),
+      leaf('customer-stocks', 'Customer Stocks', 'Manage prepaid customer stock held in store for later redemption.', { submoduleKey: 'customer-stock-toggle' }),
     ],
     submodules: [
+      { key: 'pos-table-toggle', label: 'POS Tables & Floor Plan', enabled: true, description: 'Enable restaurant dining tables, floor zones, shared bills and chair tracking.' },
+      { key: 'pos-room-toggle', label: 'POS Rooms & VIP / KTV', enabled: true, description: 'Enable private rooms or bungalows, reservations, guest capacity and hourly billing.' },
+      { key: 'pos-emenu-toggle', label: 'POS QR e-Menu Integration', enabled: true, description: 'Allow generating QR codes and opening contactless table/room e-Menu links from POS.' },
+      { key: 'pos-kitchen-toggle', label: 'Kitchen Display & Order Tickets', enabled: true, description: 'Enable Kitchen Display System (KDS) and pre-payment kitchen order tickets.' },
+      { key: 'pos-split-bill-toggle', label: 'Split Bill & Pre-Check Print', enabled: true, description: 'Allow splitting open table/room bills across guests and printing F6 pre-check bills.' },
       { key: 'member-card-toggle', label: 'Member Cards', enabled: true, description: 'Enable customer loyalty point tracking.' },
       { key: 'coupon-toggle', label: 'Coupons', enabled: true, description: 'Support promotional coupon campaigns.' },
+      { key: 'customer-stock-toggle', label: 'Customer Stock / Bottle Keep', enabled: false, description: 'Track held customer goods or VIP bottle keep across restaurant and room visits.' },
     ],
   },
 
@@ -196,12 +208,19 @@ export const erpModules = [
       'Compute automated depreciation schedules and periodic asset revaluations.',
     ],
     menus: [
+      leaf('assets-dashboard', 'Dashboard', 'Fixed asset valuation overview, capital investments and KPIs.'),
       leaf('assets-list', 'List Assets', 'Review fixed asset inventory, serial numbers, and book values.'),
       leaf('add-asset', 'Add Asset', 'Register new capital equipment with depreciation schedule.'),
-      leaf('asset-expenses', 'Asset Purchases & Expenses', 'Capitalized acquisition costs and equipment servicing.'),
+      leaf('asset-categories', 'Asset Categories', 'Manage asset classifications, useful life, and depreciation rates.'),
+      leaf('asset-expenses', 'Asset Purchases & Expenses', 'Capitalized acquisition costs and equipment servicing.', { submoduleKey: 'asset-expense-toggle' }),
       leaf('asset-depreciation', 'Depreciation Schedule', 'Calculate monthly and yearly depreciation book amortizations.'),
-      leaf('asset-evaluation', 'Asset Evaluation', 'Record physical condition assessments and revaluation reserves.'),
-      leaf('asset-stock-using', 'Asset Stock Using', 'Track parts and supplies allocated for equipment maintenance.'),
+      leaf('asset-evaluation', 'Asset Evaluation', 'Record physical condition assessments and revaluation reserves.', { submoduleKey: 'asset-evaluation-toggle' }),
+      leaf('asset-stock-using', 'Asset Stock Using', 'Track parts and supplies allocated for equipment maintenance.', { submoduleKey: 'asset-stock-toggle' }),
+      leaf('asset-assignments', 'Custody Assignments', 'Track equipment custody assigned to staff, branches, and rooms.'),
+      leaf('asset-transfers', 'Asset Transfers', 'Manage internal asset transfers between warehouses and locations.'),
+      leaf('asset-maintenance', 'Maintenance & Servicing', 'Preventive inspections, service history, and repair tickets.'),
+      leaf('asset-disposals', 'Disposals & Scrap', 'Record retired assets, salvage sales, and capital write-offs.'),
+      leaf('asset-reports', 'Financial Reports', 'Depreciation schedule reports, net book values, and audit ledgers.'),
     ],
     submodules: [
       { key: 'asset-expense-toggle', label: 'Asset Expenses', enabled: true, description: 'Capitalize maintenance and servicing costs.' },
@@ -228,15 +247,17 @@ export const erpModules = [
       'Track defaulters and enforce lease termination / repossession protocols.',
     ],
     menus: [
-      leaf('leasing-assets', 'List Fleet Assets', 'Vehicle fleet register with license plates and odometer metrics.'),
-      leaf('leases-list', 'Lease Contracts', 'Active and historical rental / leasing agreements.'),
-      leaf('leasing-invoices', 'Generate Invoices', 'Monthly recurring rental invoices generated for fleet tenants.'),
-      leaf('leasing-blacklists', 'Blacklist', 'Track high-risk borrowers and non-paying lessees.'),
-      leaf('leasing-end', 'End Leasing', 'Process lease conclusion, damage assessment, and deposit refunds.'),
+      leaf('leasing-assets', 'List Fleet Assets', 'Vehicle fleet register with license plates and odometer metrics.', { route: '/admins?module=leasing&menu=leasing-assets', submoduleKey: 'leasing-fleet-assets' }),
+      leaf('leases-list', 'Lease Contracts', 'Active and historical rental / leasing agreements.', { route: '/admins?module=leasing&menu=leases-list' }),
+      leaf('leasing-invoices', 'Generate Invoices', 'Monthly recurring rental invoices generated for fleet tenants.', { route: '/admins?module=leasing&menu=leasing-invoices', submoduleKey: 'leasing-billing' }),
+      leaf('leasing-blacklists', 'Blacklist', 'Track high-risk borrowers and non-paying lessees.', { route: '/admins?module=leasing&menu=leasing-blacklists', submoduleKey: 'leasing-blacklists-toggle' }),
+      leaf('leasing-end', 'End Leasing', 'Process lease conclusion, damage assessment, and deposit refunds.', { route: '/admins?module=leasing&menu=leasing-end' }),
     ],
     submodules: [
-      { key: 'leasing-billing', label: 'Auto Recurring Billing', enabled: true, description: 'Automatically generate monthly lease charges.' },
-      { key: 'leasing-blacklists-toggle', label: 'Blacklist Governance', enabled: true, description: 'Enforce risk checks against defaulting clients.' },
+      { key: 'leasing-fleet-assets', label: 'Fleet & Vehicle Assets', enabled: true, description: 'Manage fleet vehicles, license plates, chassis numbers, and odometer logs.' },
+      { key: 'leasing-billing', label: 'Auto Recurring Billing', enabled: true, description: 'Automatically generate monthly lease invoices and amortization schedules.' },
+      { key: 'leasing-calculator', label: 'Lease & Loan Calculator', enabled: true, description: 'Enable interactive financing & monthly amortization simulation calculator.' },
+      { key: 'leasing-blacklists-toggle', label: 'Blacklist & Risk Governance', enabled: true, description: 'Flag defaulting lessees (60+ days overdue) and enforce repossession checks.' },
     ],
   },
 
@@ -261,8 +282,8 @@ export const erpModules = [
       leaf('leads-groups', 'Lead Groups', 'Segment prospects by industry, acquisition channel, and buyer personas.'),
       leaf('leads-list', 'Leads', 'Browse incoming prospective clients and contact history.'),
       leaf('add-lead', 'Add Lead', 'Create new prospective customer profile with inquiry details.'),
-      leaf('leads-pipeline', 'Sales Pipeline', 'Visual kanban pipeline for opportunity deal progression.'),
-      leaf('leads-report', 'Leads Report', 'Conversion velocity, channel effectiveness, and conversion rates.'),
+      leaf('leads-pipeline', 'Sales Pipeline', 'Visual kanban pipeline for opportunity deal progression.', { submoduleKey: 'crm-pipeline' }),
+      leaf('leads-report', 'Leads Report', 'Conversion velocity, channel effectiveness, and conversion rates.', { submoduleKey: 'crm-reports' }),
     ],
     submodules: [
       { key: 'crm-pipeline', label: 'Kanban Pipeline', enabled: true, description: 'Visual drag-and-drop stage progression.' },
@@ -348,17 +369,21 @@ export const erpModules = [
       'Manage loan products, interest rate formulas, and loan service charges.',
     ],
     menus: [
-      leaf('loan-applications', 'Applications', 'Underwriting queue for borrower loan submissions.'),
-      leaf('loans-list', 'List Loans', 'Active disbursed loan portfolio with outstanding balances.'),
-      leaf('missed-repayments', 'Missed Repayments', 'Delinquent borrowers with overdue principal or interest.'),
-      leaf('loan-borrowers', 'Borrowers', 'Customer KYC profiles, collateral pledges, and credit history.', { route: '/admins?module=loans&menu=loan-borrowers' }),
-      leaf('loan-products', 'Loan Products', 'Configure declining balance, flat, and balloon interest terms.'),
-      leaf('loan-charges', 'Loan Charges', 'Processing fees, late penalties, and document verification costs.'),
-      leaf('loan-calculator', 'Loan Calculator', 'Interactive amortization schedule estimator for borrowers.'),
+      leaf('loan-applications', 'Applications', 'Underwriting queue, KYC collaterals/guarantors, approval, and disbursement.', { submoduleKey: 'loan-applications-toggle' }),
+      leaf('loans-list', 'List Loans', 'Active disbursed loan portfolio with amortization schedule & collections.'),
+      leaf('missed-repayments', 'Missed Repayments', 'Delinquent installments, overdue days tracker, and automated penalty sync.'),
+      leaf('loan-borrowers', 'Borrowers', 'Customer KYC profiles, identity verification, GPS, and active loan history.'),
+      leaf('loan-products', 'Loan Products', 'Configure amortize, effective, flat, interest-only methods & penalty rules.'),
+      leaf('loan-admin-fees', 'Admin Fees', 'Collect upfront loan administration fees and issue payment receipts.', { submoduleKey: 'loan-adminfee-toggle' }),
+      leaf('loan-charges', 'Loan Charges', 'Processing fees, origination percentages, and service charge templates.', { submoduleKey: 'loan-charges-toggle' }),
+      leaf('loan-calculator', 'Loan Calculator', 'Interactive amortization simulator with printable schedule & 1-click loan creation.'),
+      leaf('loan-settings', 'Loan Settings', 'Prefixes, alert days, weekend schedule skipping, loan purposes & KYC masters.'),
     ],
     submodules: [
       { key: 'loan-applications-toggle', label: 'Applications', enabled: true, description: 'Support multi-step credit committee approvals.' },
       { key: 'loan-charges-toggle', label: 'Charges', enabled: true, description: 'Automate penalty fees on late installments.' },
+      { key: 'loan-adminfee-toggle', label: 'Admin Fees Collection', enabled: true, description: 'Track and collect upfront loan administration fees separately.' },
+      { key: 'loan-weekend-skip-toggle', label: 'Working Day Schedule Skip', enabled: true, description: 'Automatically shift repayment deadlines off closed weekends.' },
     ],
   },
 
@@ -504,32 +529,34 @@ export const erpModules = [
     ],
   },
 
-  // 16. CONCRETES & READY-MIX
+  // 16. CONCRETES & READY-MIX FLEET
   {
     key: 'concretes',
     label: 'Concretes',
     iconKey: 'concretes',
-    accent: '#64748b',
+    accent: '#0891b2',
     enabled: true,
     health: 'stable',
     kpiLabel: 'Batched Today',
-    kpiValue: '380 m³',
-    description: 'Ready-mix concrete sales, batching plant orders, mixer truck fleet dispatch, and slump testing.',
-    statusNote: 'Batch plant silos fully stocked with aggregate and cement.',
+    kpiValue: 'Live',
+    description: 'Ready-mix concrete sales, batching plant orders, delivery dispatch tickets, mixer & pump trucks fleet, and slump specifications.',
+    statusNote: 'Ready-mix batching plants and fleet trucks active.',
     detailBullets: [
-      'Manage ready-mix concrete formulations (200, 250, 300, 350, 400 kg/cm²).',
-      'Schedule mixer truck fleet dispatch and monitor pouring pump times.',
-      'Record customer site delivery tickets and lab compression test samples.',
+      'Manage ready-mix concrete formulations (200, 250, 300, 350, 400 kg/cm²) and slump classes.',
+      'Assign mixer trucks, boom pump trucks, and dispatch drivers with delivery tickets.',
+      'Track customer site delivery tickets, trip fuel consumption, and lab compression test samples.',
     ],
     menus: [
-      leaf('concretes-sales', 'Concrete Sales', 'Customer structural concrete supply agreements.'),
-      leaf('concretes-deliveries', 'Delivery Schedule', 'Live mixer truck delivery queue and pump allocations.'),
-      leaf('concrete-trucks', 'Mixer Trucks', 'Mixer fleet capacities, vehicle condition, and GPS trackers.'),
-      leaf('concrete-drivers', 'Drivers', 'Certified commercial mixer drivers and trip logs.'),
-      leaf('concrete-plants', 'Batching Plants', 'Silo inventories (Cement, Sand, Gravel, Admixtures).'),
+      leaf('concrete-deliveries', 'Delivery Tickets', 'Active and historical ready-mix concrete dispatch tickets.', { route: '/admins?module=concretes&menu=concrete-deliveries' }),
+      leaf('concrete-trucks', 'Mixer & Pump Fleet', 'Concrete mixer trucks, boom pumps, drum capacities, and drivers.', { route: '/admins?module=concretes&menu=concrete-trucks' }),
+      leaf('concrete-drivers', 'Dispatch Drivers', 'Concrete drivers, phone contacts, and vehicle assignments.', { route: '/admins?module=concretes&menu=concrete-drivers' }),
+      leaf('concrete-slumps', 'Slump & Casting Specs', 'Standard concrete slump classes and structural casting types.', { route: '/admins?module=concretes&menu=concrete-slumps' }),
+      leaf('concretes-sales', 'Concrete Sales', 'Customer structural concrete supply agreements.', { route: '/admins?module=concretes&menu=concrete-deliveries' }),
     ],
     submodules: [
       { key: 'concrete-gps', label: 'Fleet Telematics', enabled: true, description: 'Track mixer truck transit and slump times.' },
+      { key: 'concrete-pump-dispatch', label: 'Boom Pump Allocation', enabled: true, description: 'Track separate pump truck fees and boom pipe lengths.' },
+      { key: 'concrete-fuel-tracking', label: 'Trip Fuel Tracking', enabled: true, description: 'Monitor diesel consumption per cubic meter transported.' },
     ],
   },
 
@@ -613,6 +640,60 @@ export const erpModules = [
     ],
     submodules: [
       { key: 'wholesale-tiering', label: 'Wholesale Price Tiers', enabled: true, description: 'Apply automatic wholesale margin rules.' },
+    ],
+  },
+
+  // 19b. E-MENU (HOSPITALITY & DIGITAL MENU)
+  {
+    key: 'emenu',
+    label: 'eMenu',
+    iconKey: 'emenu',
+    accent: '#ea580c',
+    enabled: false,
+    health: 'stable',
+    kpiLabel: 'Active Digital Menus',
+    kpiValue: 'Multi-Store QR',
+    description: 'Contactless digital restaurant/cafe menu, QR table ordering, and store-level eMenu switches.',
+    statusNote: 'Toggleable separately from the main Website storefront and configurable per store.',
+    detailBullets: [
+      'Publish contactless digital menus under /menu for enabled restaurants, cafes, and hospitality stores.',
+      'Control eMenu visibility globally without affecting the main public website or B2B catalog.',
+      'Enable or disable eMenu per store/branch so retail-only shops stay clean.',
+    ],
+    menus: [
+      leaf('emenu-live', 'Live Web eMenu', 'Open the customer-facing digital menu showcase (/menu).', { route: '/menu' }),
+      leaf('emenu-stores', 'Store eMenu Settings', 'Enable or disable eMenu per company / store.', { route: '/admins/companies' }),
+      leaf('emenu-qr', 'Table QR Generator', 'Generate dining table QR codes linked to /menu.', { route: '/admins/qrcode' }),
+    ],
+    submodules: [
+      { key: 'emenu_table_qr', label: 'Table QR Ordering', enabled: true, description: 'Include table parameters and dining room QR codes.' },
+    ],
+  },
+
+  // 19B. TELEGRAM MINI APP MODULE
+  {
+    key: 'telegram',
+    label: 'Telegram Mini App',
+    iconKey: 'telegram',
+    accent: '#0284c7',
+    enabled: true,
+    isEnterprise: true,
+    kpiLabel: 'Mini App & Bots',
+    kpiValue: 'Telegram TMA',
+    description: 'Dedicated Telegram Mini App storefront (/tg, /tma, /shop), store bots, and Telegram group order dispatch.',
+    statusNote: 'Operates independently from Web eMenu (/menu) and is controllable globally and per store.',
+    detailBullets: [
+      'Launch native Telegram WebApp views (/tg, /tma, /shop) for mobile and desktop Telegram users.',
+      'Enable or disable Telegram Mini App storefront & Order Bot links globally or per store.',
+    ],
+    menus: [
+      leaf('telegram-bots', 'Bot & Mini App Settings', 'Configure Telegram bots, tokens, webhooks, and owner channels.', { route: '/admins/settings/telegrams' }),
+      leaf('telegram-live', 'Live Telegram Mini App', 'Open the standalone Telegram Mini App storefront (/tma).', { route: '/tma/sbc-store' }),
+      leaf('telegram-qr', 'Telegram Bot QR Generator', 'Generate t.me startapp QR codes and Telegram links.', { route: '/admins/qrcode' }),
+    ],
+    submodules: [
+      { key: 'tma_web_view', label: 'Telegram Mini App View (/tma)', enabled: true, description: 'Serve the dedicated Telegram Mini App interface under /tg, /tma, and /shop.' },
+      { key: 'tma_order_dispatch', label: 'Telegram Kitchen Dispatch', enabled: true, description: 'Send real-time Telegram order cards to each store bot & staff group.' },
     ],
   },
 
@@ -860,7 +941,7 @@ export const erpModules = [
       group('hr-recruitment', 'Recruitment', 'Talent acquisition pipeline.', [
         leaf('job-openings', 'Job Openings', 'Published company career vacancies and requirements.'),
         leaf('candidates', 'Candidates', 'Applicant resumes, interview stages, and hiring outcomes.'),
-      ]),
+      ], { submoduleKey: 'recruitment-toggle' }),
       group('hr-staff', 'Employee Governance', 'Workforce master records and records.', [
         leaf('employees', 'Employees', 'Directory of active, probation, and contract staff.', { route: '/admins/users' }),
         leaf('departments', 'Departments', 'Operational divisions and cost centers.'),
@@ -869,7 +950,7 @@ export const erpModules = [
         leaf('promotions', 'Promotions & Transfers', 'Role adjustments, department changes, and salary increments.'),
         leaf('awards-warnings', 'Awards & Warnings', 'Official commendations, merit awards, and disciplinary notices.'),
         leaf('resignations', 'Resignations', 'Staff exit interviews, asset clearances, and final settlements.'),
-        leaf('staff-training', 'Training', 'Professional development courses, certifications, and compliance programs.'),
+        leaf('staff-training', 'Training', 'Professional development courses, certifications, and compliance programs.', { submoduleKey: 'training-toggle' }),
       ]),
     ],
     submodules: [
@@ -903,7 +984,7 @@ export const erpModules = [
       leaf('day-off', 'Day Off & Holidays', 'Official public holidays and scheduled staff weekly rest days.'),
       leaf('approve-attendances', 'Approve Attendances', 'Manager sign-off on monthly working hours before payroll.'),
       leaf('overtime', 'Overtime (OT)', 'Pre-approved overtime requests and premium rate calculations.'),
-      leaf('attendance-devices', 'Devices', 'Configure ZKTeco and IP biometric attendance terminals.'),
+      leaf('attendance-devices', 'Devices', 'Configure ZKTeco and IP biometric attendance terminals.', { submoduleKey: 'device-sync' }),
     ],
     submodules: [
       { key: 'device-sync', label: 'Biometric Scanner Sync', enabled: true, description: 'Auto-pull punches from network biometric terminals.' },
@@ -928,8 +1009,8 @@ export const erpModules = [
       'Generate professional printed payslips and bank ABA/Wing transfer batch files.',
     ],
     menus: [
-      leaf('cash-advances', 'Cash Advances', 'Employee salary advances and monthly repayment deductions.'),
-      leaf('employee-benefits', 'Benefits & Allowances', 'Housing, transport, food allowances, and seniority pay.'),
+      leaf('cash-advances', 'Cash Advances', 'Employee salary advances and monthly repayment deductions.', { submoduleKey: 'cash-advance-toggle' }),
+      leaf('employee-benefits', 'Benefits & Allowances', 'Housing, transport, food allowances, and seniority pay.', { submoduleKey: 'benefit-reporting-toggle' }),
       leaf('pre-salaries', 'Pre-Salaries', 'Draft salary calculations awaiting HR and director verification.'),
       leaf('salaries-list', 'Salaries', 'Finalized monthly payroll register across all company departments.'),
       leaf('thirteenth-salary', '13th Month Salary', 'Annual bonus and statutory seniority indemnity calculations.'),
@@ -945,28 +1026,35 @@ export const erpModules = [
   // 30. REPAIRS & WORKSHOP
   {
     key: 'repairs',
-    label: 'Repairs',
+    label: 'Repairs & Maintenance',
     iconKey: 'repairs',
     accent: '#e11d48',
     enabled: true,
     health: 'stable',
     kpiLabel: 'Workshop Jobs',
-    kpiValue: '23 In Progress',
-    description: 'Service repair tickets, technician assignment, spare parts usage, warranty tracking, and job status.',
-    statusNote: 'Average turnaround time currently 1.8 days.',
+    kpiValue: '28 In Progress',
+    description: 'Workshop service repair tickets, technician assignment, spare parts usage, warranty tracking, and scheduled maintenance contracts.',
+    statusNote: 'All active workshop jobs and maintenance schedules monitored.',
     detailBullets: [
       'Accept customer repair equipment and generate tracked service intake tickets.',
-      'Assign workshop technicians, diagnose defects, and log replacement parts.',
-      'Notify customer upon repair completion and issue warranty invoices.',
+      'Assign workshop technicians, diagnose defect symptoms, and log replacement spare parts.',
+      'Schedule regular post-sale preventive maintenance visits with automatic alerts.',
+      'Notify customers upon completion and issue warranty invoices.',
     ],
     menus: [
-      leaf('repairs-list', 'Repair Orders', 'Active workshop service tickets and job statuses.'),
-      leaf('add-repair', 'Add Repair Order', 'Intake customer device or machinery for inspection.'),
-      leaf('repair-technicians', 'Technicians', 'Assigned service engineers and workload capacity.'),
-      leaf('repair-warranty', 'Warranty Status', 'Check manufacturer and shop warranty eligibility on repair items.'),
+      leaf('repairs-list', 'Repair Orders', 'Active workshop service tickets, customer devices, and job statuses.', { route: '/admins?module=repairs&menu=repairs-list' }),
+      leaf('repair-items', 'Spare Parts & Items', 'Spare parts catalog, replacement items, and used materials in repair.', { route: '/admins?module=repairs&menu=repair-items' }),
+      leaf('repair-checks', 'Intake Checks', 'Pre-repair inspection checklists, physical condition, and accessories.', { route: '/admins?module=repairs&menu=repair-checks', submoduleKey: 'repair-intake-checks' }),
+      leaf('maintenance-schedules', 'Maintenance Schedules', 'Post-sale scheduled servicing contracts, visit dates, and due alerts.', { route: '/admins?module=repairs&menu=maintenance-schedules', submoduleKey: 'maintenance-schedules-toggle' }),
+      leaf('repair-diagnostics', 'Diagnostics & Problems', 'Technical defect tests, symptoms, trouble codes, and known issues.', { route: '/admins?module=repairs&menu=repair-diagnostics', submoduleKey: 'repair-diagnostics-toggle' }),
+      leaf('machine-types', 'Machine Types', 'Equipment categories, commercial machinery models, and warranty rules.', { route: '/admins?module=repairs&menu=machine-types' }),
     ],
     submodules: [
+      { key: 'repair-intake-checks', label: 'Intake Checklists', enabled: true, description: 'Enable pre-repair device inspection checklists, physical condition & accessories log.' },
+      { key: 'repair-diagnostics-toggle', label: 'Diagnostics & Trouble Codes', enabled: true, description: 'Track technical fault symptoms, trouble codes, and standard labor estimates.' },
+      { key: 'maintenance-schedules-toggle', label: 'Preventive Maintenance Schedules', enabled: true, description: 'Enable scheduled post-sale maintenance contracts, visit frequency & due dates.' },
       { key: 'sms-repair-notify', label: 'SMS Customer Alerts', enabled: true, description: 'Notify clients via SMS when repairs are ready for collection.' },
+      { key: 'maintenance-alerts', label: 'Maintenance Due Reminders', enabled: true, description: 'Alert dispatchers before scheduled preventive maintenance visits are due.' },
     ],
   },
 
@@ -1042,18 +1130,14 @@ export const erpModules = [
       'Manage administrative user accounts, roles, and branch assignments.',
     ],
     menus: [
-      leaf('users-list', 'Users & Roles', 'Administrative staff logins, roles, and permission levels.', { route: '/admins/users' }),
-      leaf('billers-list', 'Billers / Stores', 'Company corporate entities, registered branches, and tax IDs.', { route: '/admins/branches' }),
-      leaf('customers-list', 'Customers', 'Client accounts, pricing tiers, and credit limit settings.', { route: '/admins/customers' }),
-      leaf('suppliers-list', 'Suppliers', 'Vendor contact directory, payment terms, and bank details.'),
-      leaf('customer-groups', 'Customer Groups', 'Segment buyers into Wholesale, Retail, Corporate, and VIP tiers.'),
+      leaf('users-list', 'All People & Users', 'Unified directory (aura_users) across all enabled modules & roles.', { route: '/admins?module=people&menu=users-list' }),
     ],
     submodules: [
       { key: 'credit-limit-enforce', label: 'Credit Limit Lock', enabled: true, description: 'Prevent new sales to customers with overdue balances.' },
     ],
   },
 
-  // 34. COMPANIES & BRANCHES
+  // 34. COMPANIES (Unified Company, Branch, Biller & Store Entities)
   {
     key: 'companies',
     label: 'Companies',
@@ -1061,22 +1145,21 @@ export const erpModules = [
     accent: '#475569',
     enabled: true,
     health: 'stable',
-    kpiLabel: 'Active Branches',
-    kpiValue: '21 Branches',
-    description: 'Multi-store billers, physical branch locations, tax registration details, and warehouse assignments.',
-    statusNote: 'All company branch entities operating and configured.',
+    kpiLabel: 'Active Companies',
+    kpiValue: '21 Companies',
+    description: 'Unified company, branch, biller, and store management with VAT/invoicing, banking, eMenu, POS, and warehouse assignments.',
+    statusNote: 'All company entities operating and configured.',
     detailBullets: [
-      'Manage multiple registered business entities under a single unified ERP instance.',
-      'Assign distinct warehouses, price lists, and letterheads per branch.',
-      'Control user access so employees only see their assigned branch records.',
+      'Manage companies, branches, billers, and stores in one unified Companies List.',
+      'Assign warehouses, VAT TIN, invoice prefixes, Bakong KHQR, eMenu, and POS profiles per company.',
+      'Control user access so staff only see their assigned company records.',
     ],
     menus: [
-      leaf('companies-list', 'Companies List', 'Registered corporate holding entities and subsidiary stores.', { route: '/admins/branches' }),
-      leaf('branches-list', 'Branches', 'Physical store locations, addresses, phone numbers, and managers.', { route: '/admins/branches' }),
-      leaf('warehouses-list', 'Warehouses', 'Storage facilities, distribution hubs, and bin locations.', { route: '/admins/products?tab=warehouses' }),
+      leaf('companies-list', 'Companies List', 'Unified companies, branches, billers, and stores directory.', { route: '/admins/companies' }),
+      leaf('warehouses-list', 'Warehouses & Groups', 'Warehouse Groups, Sub-Warehouses, product stock allocations, and user access control.', { route: '/admins/settings/warehouses' }),
     ],
     submodules: [
-      { key: 'branch-isolation', label: 'Data Isolation', enabled: true, description: 'Isolate reports and records strictly by branch ID.' },
+      { key: 'branch-isolation', label: 'Data Isolation', enabled: true, description: 'Isolate reports and records strictly by company / biller ID.' },
     ],
   },
 
@@ -1100,23 +1183,25 @@ export const erpModules = [
     menus: [
       group('settings-general', 'General Settings', 'Core enterprise parameters.', [
         leaf('system-settings', 'System Settings', 'Company name, timezone, default currency, and system behaviors.', { route: '/admins?module=settings&menu=system-settings' }),
-        leaf('change-logo', 'Branding & Logo', 'Upload enterprise logos for website, invoices, and POS receipts.'),
-        leaf('currencies', 'Currencies', 'Configure base currency and secondary exchange rates (USD, KHR, THB).'),
-        leaf('tax-rates', 'Tax Rates', 'Define VAT, GST, and service charge rates applied to orders.'),
+        leaf('warehouses', 'Warehouses & Groups', 'Manage Warehouse Groups, Sub-Warehouses, per-warehouse product stock, and user access permissions.', { route: '/admins/settings/warehouses' }),
+        leaf('media-assets', 'Assets & Media Folder', 'Local assets/ subfolders (logos, products, files/contracts) & Owner image crop settings.', { route: '/admins/settings/media-assets' }),
+        leaf('change-logo', 'Branding & Logo', 'Upload enterprise logos directly from computer to assets/logos.', { route: '/admins/settings/media-assets' }),
+        leaf('currencies', 'Currencies', 'Configure base currency and secondary exchange rates (USD, KHR, THB).', { route: '/admins?module=settings&menu=currencies' }),
+        leaf('tax-rates', 'Tax Rates', 'Define VAT, GST, and service charge rates applied to orders.', { route: '/admins?module=settings&menu=tax-rates' }),
       ]),
       group('settings-catalog-data', 'Catalog Master Data', 'Product classification taxonomy.', [
         leaf('categories', 'Categories', 'Hierarchical category tree and subcategories for products.', { route: '/admins/settings/categories' }),
-        leaf('brands', 'Brands', 'Catalog manufacturer brands, logos, and supplier links.'),
+        leaf('brands', 'Brands', 'Catalog manufacturer brands, logos, and supplier links.', { route: '/admins?module=settings&menu=brands' }),
         leaf('units', 'Units', 'Units of measurement (Piece, Box, Carton, Kilogram, Liter).', { route: '/admins?module=settings&menu=units' }),
-        leaf('variants', 'Variants & Attributes', 'Size, color, specification, and flavor option matrices.'),
+        leaf('variants', 'Variants & Attributes', 'Size, color, specification, and flavor option matrices.', { route: '/admins?module=settings&menu=variants' }),
       ]),
       group('settings-security', 'Security & Administration', 'Permissions, backups, and telemetry.', [
         leaf('user-permissions', 'Permissions Matrix', 'Role-based access control (RBAC) across all 39 modules.', { route: '/admins/settings/permissions' }),
         leaf('user-groups', 'User Groups & Roles', 'Manage Owner, Admin, Cashier, Warehouse, and Accountant roles.', { route: '/admins/settings/roles' }),
         leaf('audit-trail', 'Audit Trail', 'Full chronological telemetry log of all admin operations and edits.', { route: '/admins/settings/access' }),
-        leaf('backups', 'Backups', 'Create and download full database SQL dumps and asset archives.'),
-        leaf('api-keys', 'API Keys', 'Issue secure API bearer tokens for external integrations and webhooks.'),
-        leaf('telegrams', 'Telegram Bots', 'Configure automated order notifications and Telegram Mini App bots.'),
+        leaf('backups', 'Backups', 'Create and download full database SQL dumps and asset archives.', { route: '/admins?module=settings&menu=backups' }),
+        leaf('api-keys', 'API Keys', 'Issue secure API bearer tokens for external integrations and webhooks.', { route: '/admins?module=settings&menu=api-keys', submoduleKey: 'api-keys-toggle' }),
+        leaf('telegrams', 'Telegram Bots', 'Configure automated order notifications and Telegram Mini App bots.', { route: '/admins?module=settings&menu=telegrams', enabledIfAnyModules: ['telegram'] }),
       ]),
     ],
     submodules: [
@@ -1147,27 +1232,27 @@ export const erpModules = [
       group('reports-inventory', 'Inventory Reports', 'Stock valuations and movements.', [
         leaf('report-stock-value', 'Stock Value & Cost', 'Current inventory valuation at cost and retail selling prices.', { route: '/admins/reports/inventory' }),
         leaf('report-product-quantity', 'Product Quantity Alerts', 'Items below alert threshold requiring purchase replenishment.'),
-        leaf('report-warehouse-stock', 'Warehouse Stock', 'Stock distribution across all physical company depots.'),
+        leaf('report-warehouse-stock', 'Warehouse Stock', 'Stock distribution across all physical company depots.', { submoduleKey: 'multi_warehouse' }),
         leaf('report-adjustments', 'Adjustments Report', 'Audit log of all inventory additions and write-offs.'),
-      ]),
+      ], { enabledIfAnyModules: ['inventory'], submoduleKey: 'inventory-pack' }),
       group('reports-sales', 'Sales Reports', 'Commercial sales and profit metrics.', [
         leaf('report-sales-overview', 'Sales Report', 'Historical revenue, invoice counts, and payment methods.', { route: '/admins/reports/sales' }),
         leaf('report-daily-sales', 'Daily Sales', 'Day-by-day sales breakdown with tax and discount totals.'),
         leaf('report-monthly-sales', 'Monthly Sales', 'Yearly trends and month-over-month performance growth.'),
         leaf('report-product-sales', 'Product Sales', 'Best-selling items by revenue, volume, and gross margin.'),
         leaf('report-payments', 'Payments Report', 'Cash, bank transfer, and card payment collections.'),
-      ]),
+      ], { enabledIfAnyModules: ['sales', 'pos'], submoduleKey: 'sales-pack' }),
       group('reports-procurement', 'Purchases Reports', 'Vendor spend and fulfillment.', [
         leaf('report-purchases', 'Purchases Report', 'Vendor spend analysis, payment terms, and outstanding balances.'),
         leaf('report-daily-purchases', 'Daily Purchases', 'Daily receiving receipts and inventory intake values.'),
-      ]),
+      ], { enabledIfAnyModules: ['procurement'] }),
       group('reports-finance-hr', 'Finance & People Reports', 'Ledger, loans, and HR analytics.', [
-        leaf('report-customers', 'Customer Reports', 'Customer lifetime spend, purchase frequency, and credit health.'),
-        leaf('report-suppliers', 'Supplier Reports', 'Vendor delivery reliability and total annual expenditure.'),
-        leaf('report-hr', 'HR & Attendance Report', 'Employee attendance rates, tardiness, and leave utilization.'),
-        leaf('report-payroll', 'Payroll Report', 'Historical salary disbursements, taxes, and benefit expenses.'),
-        leaf('report-loans', 'Loans Report', 'Credit portfolio health, earned interest, and default rates.'),
-        leaf('report-accounts', 'Financial Statements Report', 'Comprehensive balance sheet and P&L export packs.'),
+        leaf('report-customers', 'Customer Reports', 'Customer lifetime spend, purchase frequency, and credit health.', { enabledIfAnyModules: ['crm', 'sales', 'pos', 'ecommerce', 'emenu'] }),
+        leaf('report-suppliers', 'Supplier Reports', 'Vendor delivery reliability and total annual expenditure.', { enabledIfAnyModules: ['procurement'] }),
+        leaf('report-hr', 'HR & Attendance Report', 'Employee attendance rates, tardiness, and leave utilization.', { enabledIfAnyModules: ['hr', 'attendance'] }),
+        leaf('report-payroll', 'Payroll Report', 'Historical salary disbursements, taxes, and benefit expenses.', { enabledIfAnyModules: ['payroll'] }),
+        leaf('report-loans', 'Loans Report', 'Credit portfolio health, earned interest, and default rates.', { enabledIfAnyModules: ['loans'] }),
+        leaf('report-accounts', 'Financial Statements Report', 'Comprehensive balance sheet and P&L export packs.', { enabledIfAnyModules: ['accounting'], submoduleKey: 'finance-pack' }),
       ]),
     ],
     submodules: [
@@ -1177,101 +1262,38 @@ export const erpModules = [
     ],
   },
 
-  // 37. FRONT END & STORE CONTROL
+  // 37. UNIFIED WEBSITE & STOREFRONT MANAGEMENT (Consolidates Front-End, Storefront, E-commerce & Website, and Website CMS/SME)
   {
     key: 'front-end',
-    label: 'Front End',
+    label: 'Website & Storefront',
     iconKey: 'front-end',
-    accent: '#06b6d4',
-    enabled: true,
-    health: 'stable',
-    kpiLabel: 'Customer Channels',
-    kpiValue: '3 Channels',
-    description: 'Public storefront settings, store banners, e-menu customization, and Telegram Mini App controls.',
-    statusNote: 'Web catalog, Telegram Mini App, and mobile web synced.',
-    detailBullets: [
-      'Control public website display, featured store products, and hero carousel banners.',
-      'Configure mobile Telegram Mini App (TMA) branding and menu navigation.',
-      'Manage multi-branch store listings and public contact parameters.',
-    ],
-    menus: [
-      leaf('shop-control', 'Stores Controller', 'Assign products, categories, and branding per public retail store.', { route: '/admins/frontend' }),
-      leaf('store-products', 'Store Products', 'Filter and publish catalog items to the public website and app.'),
-      leaf('website-display', 'Website Display', 'Configure public homepage layout, featured sections, and badges.'),
-      leaf('slider-settings', 'Slider & Banners', 'Manage promotional hero banners, discount badges, and links.'),
-      leaf('list-pages', 'Custom Pages', 'Create informational pages (About Us, Terms, FAQs, Shipping Policy).'),
-      leaf('shop-settings', 'Shop Settings', 'Online ordering policies, minimum order amounts, and operating hours.'),
-    ],
-    submodules: [
-      { key: 'frontend-stores-toggle', label: 'Stores Controller', enabled: true, description: 'Segment public stores by biller ID.' },
-      { key: 'frontend-products-toggle', label: 'Store Products', enabled: true, description: 'Curate products visible in the public store.' },
-      { key: 'frontend-slider-toggle', label: 'Slider & Banners', enabled: true, description: 'Promotional marketing banner carousel.' },
-    ],
-  },
-
-  // 37b. E-COMMERCE & MULTI-PURPOSE WEBSITE
-  {
-    key: 'ecommerce',
-    label: 'E-commerce & Website',
-    iconKey: 'portal',
     accent: '#2563eb',
     enabled: true,
     health: 'stable',
-    kpiLabel: 'Active Website Template',
-    kpiValue: 'E-commerce',
-    description: 'Master toggle for public website visibility, shopping storefront, and extensible multi-service website templates.',
-    statusNote: 'Connected directly to public website storefront visibility and template engine.',
+    kpiLabel: 'Unified Website Control',
+    kpiValue: 'Single Hub',
+    description: 'ប្រព័ន្ធគ្រប់គ្រងរចនាសម្ព័ន្ធ Website រួមតែមួយគត់ (Stores, Hero Sliders, Pages/Articles, Template & Branding) ភ្ជាប់ផ្ទាល់ជាមួយ Inventory -> List Products។',
+    statusNote: 'All website products are controlled exclusively via Inventory -> List Products.',
     detailBullets: [
-      'Master On/Off switch controls public website availability (Maintenance mode when OFF).',
-      'Selectable sub-modules for Default E-commerce, Education Website, Company Profile, and Booking.',
-      'Full catalog sync, Telegram Mini App ordering, and multi-service template switching.'
+      'គ្រប់គ្រងស្ថានភាព Website (Online / Maintenance) និងជ្រើសរើសប្រភេទ Template (E-commerce, Education, Company, Booking)។',
+      'គ្រប់គ្រងហាង (Stores Directory) និងភ្ជាប់ទំនិញដោយផ្ទាល់ទៅកាន់ Inventory -> List Products តាមហាងនីមួយៗ។',
+      'គ្រប់គ្រង Hero Sliders & Banners, ទំព័រ CMS / ម៉ឺនុយ / អត្ថបទ និងការកំណត់ Branding / Contact / QR Code ក្នុងកន្លែងតែមួយ។',
     ],
     menus: [
-      leaf('website-home', 'View Public Website', 'Open the live customer-facing website storefront.', { route: '/' }),
-      leaf('template-settings', 'Website Templates', 'Configure active sub-website template and appearance.', { route: '/admins/settings/modules' }),
-      leaf('storefront-controls', 'Storefront Control', 'Featured products, hero banners, and retail store settings.', { route: '/admins/frontend' })
+      leaf('website-overview', 'Website Overview & Template', 'Control public website status, active template mode, and live Inventory catalog sync.', { route: '/admins?module=front-end&menu=website-overview' }),
+      leaf('shop-control', 'Stores & Branches Directory', 'Manage public retail stores, branch profiles, and store products linked to Inventory.', { route: '/admins?module=front-end&menu=shop-control', submoduleKey: 'frontend-stores-toggle' }),
+      leaf('slider-settings', 'Hero Banners & Sliders', 'Manage homepage hero sliders, promotional banners, and CTA links.', { route: '/admins?module=front-end&menu=slider-settings', submoduleKey: 'frontend-slider-toggle' }),
+      leaf('list-pages', 'Pages, Menus & Articles', 'Manage navigation menus, custom CMS pages, blog articles, and FAQs.', { route: '/admins?module=front-end&menu=list-pages' }),
+      leaf('shop-settings', 'Branding, Contact & QR', 'Configure website logo, contact info, social links, ordering policies, and QR codes.', { route: '/admins?module=front-end&menu=shop-settings' }),
+      leaf('login-ui-settings', 'Admin Login UI & Branding', 'Customize admin login page layout preset, theme, background, colors, and all-modules showcase.', { route: '/admins?module=front-end&menu=login-ui-settings' }),
     ],
     submodules: [
       { key: 'ecommerce-default', label: 'Default E-commerce', enabled: true, description: 'Base retail store with product catalog, cart, and checkout.' },
       { key: 'ecommerce-education', label: 'Education Website', enabled: true, description: 'Interactive courses, academy LMS portal, and admissions.' },
       { key: 'ecommerce-company', label: 'Company Profile', enabled: true, description: 'Corporate showcase, enterprise solutions, and portfolio.' },
-      { key: 'ecommerce-booking', label: 'Service / Booking Website', enabled: true, description: 'Service consultation menu, appointments, and booking engine.' }
-    ]
-  },
-
-  // 38. WEBSITE CMS
-  {
-    key: 'cms',
-    label: 'Website CMS',
-    iconKey: 'portal',
-    accent: '#2563eb',
-    enabled: true,
-    health: 'stable',
-    kpiLabel: 'Live Website Modules',
-    kpiValue: '13 Modules',
-    description: 'Complete dynamic content management for public website pages, hero banners, menus, blog, and inquiries.',
-    statusNote: 'Real-time database sync with English and Khmer bilingual support.',
-    detailBullets: [
-      'Manage Site Settings, Branding, Logos, Contact details, and Social Links.',
-      'Configure Hero Slides, Navigation Menus, Custom Pages, and Blog Articles.',
-      'Manage Team, Testimonials, FAQs, Partners, Media Assets, and Inquiries.',
-    ],
-    menus: [
-      leaf('cms-dashboard', 'Admin Data Dashboard', 'Overview of total users, posts, stories, media, and recent activity.', { route: '/admins?module=data&section=dashboard' }),
-      leaf('cms-users', 'Users & Roles', 'User accounts, permissions, and status.', { route: '/admins?module=data&section=users' }),
-      leaf('cms-posts', 'Posts & Articles', 'Articles, brewing guides, and announcements.', { route: '/admins?module=data&section=posts' }),
-      leaf('cms-stories', 'Visual Stories', 'Short videos and interactive visual stories.', { route: '/admins?module=data&section=stories' }),
-      leaf('cms-media', 'Images & Media', 'Central asset gallery, dimensions, and file sizes.', { route: '/admins?module=data&section=media' }),
-      leaf('cms-categories', 'Categories', 'Content groupings, tags, and taxonomies.', { route: '/admins?module=data&section=categories' }),
-      leaf('cms-comments', 'Comments & Reviews', 'Reader comments and moderation status.', { route: '/admins?module=data&section=comments' }),
-      leaf('cms-saved', 'Saved Items', 'User bookmarks, wishlists, and reading lists.', { route: '/admins?module=data&section=saved' }),
-      leaf('cms-reports', 'Activity Reports', 'Website traffic, engagement, and audit logs.', { route: '/admins?module=data&section=reports' }),
-      leaf('cms-qrcode', 'QR Code Generator', 'Generate and download printable table and counter QR codes for stores.', { route: '/admins/qrcode' }),
-      leaf('cms-settings', 'Website Settings', 'Global branding, logo, contact, footer, and SEO configuration.', { route: '/admins?module=data&section=settings' }),
-    ],
-    submodules: [
-      { key: 'cms-bilingual', label: 'Khmer Bilingual Support', enabled: true, description: 'Allows dual-language content editing.' },
-      { key: 'cms-mysql', label: 'Local MySQL Sync', enabled: true, description: 'Synchronize directly to database tables.' },
+      { key: 'ecommerce-booking', label: 'Service / Booking Website', enabled: true, description: 'Service consultation menu, appointments, and booking engine.' },
+      { key: 'frontend-stores-toggle', label: 'Stores Directory', enabled: true, description: 'Segment public stores by biller ID.' },
+      { key: 'frontend-slider-toggle', label: 'Hero Banners & Sliders', enabled: true, description: 'Promotional marketing banner carousel.' },
     ],
   },
 
@@ -1302,7 +1324,7 @@ export const erpModules = [
         leaf('medication-dose', 'Medication Dose', 'Control medication schedules and dosing changes.'),
         leaf('operations', 'Operations', 'Prepare and track surgical procedure records.'),
         leaf('pathology', 'Pathology', 'Monitor pathology lab requests and test results.'),
-      ]),
+      ], { submoduleKey: 'ipd' }),
       group('clinic-sales', 'Sales & Invoices', 'Clinical prescriptions and billing.', [
         leaf('prescription', 'Prescription', 'Issue and review doctor medicine prescriptions.'),
         leaf('clinic-invoices', 'Invoice', 'Track clinic sales invoices and treatment payment status.'),
@@ -1310,11 +1332,11 @@ export const erpModules = [
       group('clinic-pharmacy', 'Pharmacy', 'Medicine master data and issue flow.', [
         leaf('medicines', 'Medicines', 'Browse stocked pharmaceuticals and dosage forms.'),
         leaf('add-medicine', 'Add Medicine', 'Register a new medicine into pharmacy master data.'),
-      ]),
+      ], { submoduleKey: 'pharmacy-toggle' }),
       group('clinic-bed', 'Bed & Wards', 'Bed list and patient room allocation.', [
         leaf('bed-list', 'Beds', 'Track bed occupancy and room readiness.'),
         leaf('bed-assign', 'Assign Bed', 'Assign or transfer inpatient hospital beds.'),
-      ]),
+      ], { submoduleKey: 'beds' }),
     ],
     submodules: [
       { key: 'ipd', label: 'IPD', enabled: true, description: 'Enable inpatient treatment workflows.' },
@@ -1369,9 +1391,65 @@ export const flattenMenuItems = (items = []) => {
 
 export const countLeafMenus = (items = []) => flattenMenuItems(items).length;
 
+const MODULE_KEY_ALIAS_MAP = {
+  ecommerce: 'front-end',
+  cms: 'front-end',
+  frontend: 'front-end',
+  storefront: 'front-end',
+  shop: 'front-end',
+  e_menu: 'emenu',
+  module_emenu: 'emenu',
+  telegram_mini_app: 'telegram',
+  tma: 'telegram',
+  enable_telegram: 'telegram',
+  module_telegram: 'telegram',
+  rental: 'leasing',
+  module_rental: 'leasing',
+  repair: 'repairs',
+  module_repair: 'repairs',
+  concrete: 'concretes',
+  module_concrete: 'concretes',
+  loan: 'loans',
+  module_loan: 'loans',
+  pawn: 'pawns',
+  module_pawn: 'pawns',
+  saving: 'savings',
+  module_save: 'savings',
+  installment: 'installments',
+  module_installment: 'installments',
+  school: 'schools',
+  module_school: 'schools',
+  hotel_apartment: 'rooms',
+  module_hotel_apartment: 'rooms',
+  e_ticket: 'tickets',
+  module_e_ticket: 'tickets',
+  expense: 'expenses',
+  module_expense: 'expenses',
+  exchange: 'money_change',
+  module_exchange: 'money_change',
+  project: 'projects',
+  manufaturing: 'workorder',
+  manufacturing: 'workorder',
+  module_manufacturing: 'workorder',
+  purchases: 'procurement',
+  module_purchase: 'procurement',
+  sale: 'sales',
+  module_sale: 'sales',
+  assets: 'asset',
+  module_asset: 'asset',
+  products: 'inventory',
+  module_inventory: 'inventory',
+  account: 'accounting',
+  accounts: 'accounting',
+  module_account: 'accounting',
+  sale_man: 'commission',
+  system_settings: 'settings',
+};
+
 export const getModuleByKey = (moduleKey) => {
   if (!moduleKey) return null;
-  return erpModules.find((module) => module.key === moduleKey) || null;
+  const normalized = MODULE_KEY_ALIAS_MAP[moduleKey] || moduleKey;
+  return erpModules.find((module) => module.key === normalized) || null;
 };
 
 export const getDefaultMenu = (moduleKey) => {
@@ -1428,6 +1506,103 @@ export const moduleHealthLabel = {
   paused: 'Deactivated / Paused',
 };
 
+export const POS_MODE_OPTIONS = [
+  { value: 'inherit', label: 'Inherit Global POS', icon: '⚙️', description: 'Follow global POS settings & sub-modules' },
+  { value: 'pos', label: 'Quick Mart / Retail Counter', icon: '🏪', description: 'Fast barcode checkout only (no tables, rooms, kitchen or e-Menu)' },
+  { value: 'table', label: 'Restaurant & Cafe Dining', icon: '🍽️', description: 'Dining tables, floor zones, KDS & optional QR e-Menu' },
+  { value: 'room', label: 'Rooms / VIP / KTV & Bungalow', icon: '🛏️', description: 'Private rooms, reservations, time-duration billing & e-Menu' },
+  { value: 'hybrid', label: 'Mixed Mart + Restaurant / Rooms', icon: '🏬', description: 'Supports quick counter checkout, dining tables, private rooms & e-Menu together' },
+];
+
+/**
+ * Single source of truth resolving effective POS capabilities by combining:
+ * 1) Global POS Sub-modules (`moduleState` / `posSubmodules`)
+ * 2) Global `aura_pos_settings` (`globalPosSettings`)
+ * 3) Active Biller / Branch POS Profile (`biller`)
+ */
+export const resolvePosProfile = ({ biller = null, globalPosSettings = {}, moduleState = {}, posSubmodules = {} } = {}) => {
+  const pickFlag = (subKey, settingCol, fallback) => {
+    if (posSubmodules && posSubmodules[subKey] !== undefined) return Boolean(posSubmodules[subKey]);
+    if (moduleState && moduleState[subKey] !== undefined) return Boolean(moduleState[subKey]);
+    if (globalPosSettings && globalPosSettings[settingCol] !== undefined && globalPosSettings[settingCol] !== null) {
+      return Boolean(Number(globalPosSettings[settingCol]));
+    }
+    return fallback;
+  };
+
+  const rawGlobalType = String(globalPosSettings?.pos_type || 'table').toLowerCase();
+  const globalNotMart = rawGlobalType !== 'pos';
+
+  const globalHasTable = pickFlag('pos-table-toggle', 'pos_has_table', globalNotMart);
+  const globalHasRoom = pickFlag('pos-room-toggle', 'pos_has_room', rawGlobalType === 'room' || rawGlobalType === 'hybrid' || globalNotMart);
+  const globalHasEmenu = pickFlag('pos-emenu-toggle', 'pos_has_emenu', true);
+  const globalHasKitchen = pickFlag('pos-kitchen-toggle', 'pos_has_kitchen', globalNotMart);
+  const globalHasSplitBill = pickFlag('pos-split-bill-toggle', 'pos_has_split_bill', globalNotMart);
+  const hasMemberCard = pickFlag('member-card-toggle', 'member_card', true);
+  const hasCoupon = pickFlag('coupon-toggle', 'coupon_card', true);
+  const hasCustomerStock = pickFlag('customer-stock-toggle', 'pos_has_customer_stock', false);
+
+  const branchMode = biller?.pos_mode && biller.pos_mode !== 'inherit'
+    ? String(biller.pos_mode).toLowerCase()
+    : rawGlobalType;
+
+  const isExplicitMart = branchMode === 'pos';
+  const modeDefaultTable = !isExplicitMart && branchMode !== 'room';
+  const modeDefaultRoom = !isExplicitMart && branchMode !== 'table';
+  const modeDefaultEmenu = !isExplicitMart;
+  const modeDefaultKitchen = !isExplicitMart;
+
+  const applyBranchFlag = (branchVal, globalEnabled, modeDefault) => {
+    if (!globalEnabled) return false;
+    if (branchVal !== null && branchVal !== undefined) return Boolean(branchVal);
+    return modeDefault;
+  };
+
+  const hasTable = applyBranchFlag(biller?.pos_has_table, globalHasTable, modeDefaultTable);
+  const hasRoom = applyBranchFlag(biller?.pos_has_room, globalHasRoom, modeDefaultRoom);
+  const branchEmenuAllowed = biller ? biller.emenu_enabled !== false : true;
+  const hasEmenu = branchEmenuAllowed && applyBranchFlag(biller?.pos_has_emenu, globalHasEmenu, modeDefaultEmenu);
+  const hasKitchen = applyBranchFlag(biller?.pos_has_kitchen, globalHasKitchen, modeDefaultKitchen);
+  const hasSpaces = hasTable || hasRoom;
+  const hasSplitBill = hasSpaces && globalHasSplitBill;
+
+  const effectiveMode = !hasSpaces
+    ? 'pos'
+    : (hasTable && hasRoom ? 'hybrid' : (hasRoom ? 'room' : 'table'));
+
+  const billerId = biller?.id || null;
+  const billerSlug = biller?.slug || biller?.store_slug || (biller?.id ? `store-${biller.id}` : '');
+  const billerName = biller?.name || biller?.company || '';
+  const billerLogo = biller?.logo || '';
+
+  return {
+    branchMode,
+    effectiveMode,
+    isMartMode: effectiveMode === 'pos',
+    hasTable,
+    hasRoom,
+    hasSpaces,
+    hasEmenu,
+    branchEmenuAllowed,
+    hasKitchen,
+    hasSplitBill,
+    hasMemberCard,
+    hasCoupon,
+    hasCustomerStock,
+    billerId,
+    billerSlug,
+    billerName,
+    billerLogo,
+    globalFlags: {
+      globalHasTable,
+      globalHasRoom,
+      globalHasEmenu,
+      globalHasKitchen,
+      globalHasSplitBill,
+    },
+  };
+};
+
 export const resolveActiveModuleAndMenu = (pathname = '', search = '') => {
   const searchParams = new URLSearchParams(search);
   const moduleParam = searchParams.get('module');
@@ -1437,13 +1612,45 @@ export const resolveActiveModuleAndMenu = (pathname = '', search = '') => {
 
   // 1. Explicit ?module=... parameter (e.g. /admins?module=sales&menu=quotes)
   if (moduleParam) {
+    const normalizedModule =
+      moduleParam === 'ecommerce' || moduleParam === 'cms' || moduleParam === 'frontend' || moduleParam === 'storefront'
+        ? 'front-end'
+        : moduleParam;
     let resolvedMenu = menuParam;
+
+    // Special asset module link & tab resolution (AURA_v1 asset concept support)
+    // Ensures links like ?module=asset&menu=add-asset&tab=categories correctly map to asset-categories
+    if (normalizedModule === 'asset' || normalizedModule === 'assets') {
+      const assetTabToMenu = {
+        dashboard: 'assets-dashboard',
+        register: 'assets-list',
+        'list-assets': 'assets-list',
+        'assets-list': 'assets-list',
+        'add-asset': 'add-asset',
+        categories: 'asset-categories',
+        'asset-categories': 'asset-categories',
+        assignments: 'asset-assignments',
+        transfers: 'asset-transfers',
+        maintenance: 'asset-maintenance',
+        expenses: 'asset-expenses',
+        depreciation: 'asset-depreciation',
+        evaluation: 'asset-evaluation',
+        'using-stock': 'asset-stock-using',
+        'stock-using': 'asset-stock-using',
+        disposals: 'asset-disposals',
+        reports: 'asset-reports'
+      };
+      if (tabParam && assetTabToMenu[tabParam]) {
+        resolvedMenu = assetTabToMenu[tabParam];
+      }
+    }
+
     if (!resolvedMenu) {
       if (tabParam) resolvedMenu = tabParam;
-      else resolvedMenu = getDefaultMenuKey(moduleParam);
+      else resolvedMenu = getDefaultMenuKey(normalizedModule);
     }
     return {
-      moduleKey: moduleParam,
+      moduleKey: normalizedModule,
       menuKey: resolvedMenu,
     };
   }
@@ -1569,14 +1776,23 @@ export const resolveActiveModuleAndMenu = (pathname = '', search = '') => {
     return { moduleKey: 'procurement', menuKey: 'purchase-requests' };
   }
   if (cleanPath.startsWith('/admins/purchases')) {
+    if (tabParam === 'form' || cleanPath.endsWith('/add')) return { moduleKey: 'procurement', menuKey: 'add-purchase' };
     return { moduleKey: 'procurement', menuKey: 'purchases-list' };
+  }
+  if (cleanPath.startsWith('/admins/stock-received') || cleanPath.startsWith('/admins/stock_received')) {
+    if (cleanPath.endsWith('/add')) return { moduleKey: 'inventory', menuKey: 'add-stock-received' };
+    return { moduleKey: 'inventory', menuKey: 'stock-received' };
   }
   if (cleanPath.startsWith('/admins/transfers')) {
     if (cleanPath.endsWith('/add')) return { moduleKey: 'inventory', menuKey: 'add-transfer' };
     return { moduleKey: 'inventory', menuKey: 'transfers' };
   }
 
-  // Sales Orders & Commercial Sales
+  // Quotations, Sales Orders & Commercial Sales
+  if (cleanPath.startsWith('/admins/quotes') || cleanPath.startsWith('/admins/sales/quotes')) {
+    if (cleanPath.endsWith('/add')) return { moduleKey: 'sales', menuKey: 'add-quote' };
+    return { moduleKey: 'sales', menuKey: 'quotes' };
+  }
   if (cleanPath.startsWith('/admins/sales/orders') || cleanPath.startsWith('/admins/sales_orders') || cleanPath.startsWith('/admins/sales-orders')) {
     if (cleanPath.endsWith('/add')) return { moduleKey: 'sales', menuKey: 'add-sale-order' };
     return { moduleKey: 'sales', menuKey: 'sale-orders-list' };
@@ -1643,10 +1859,24 @@ export const resolveActiveModuleAndMenu = (pathname = '', search = '') => {
     return { moduleKey: 'reports', menuKey: 'report-stock-value' };
   }
 
-  // Settings & Branches & Modules
-  if (cleanPath.startsWith('/admins/settings') || cleanPath.startsWith('/admins/system_settings') || cleanPath.startsWith('/admins/modules') || cleanPath.startsWith('/admins/branches') || cleanPath.startsWith('/admins/billers')) {
+  // Companies (Unified Company / Branch / Biller / Store)
+  if (
+    cleanPath.startsWith('/admins/companies') ||
+    cleanPath.startsWith('/admins/settings/companies') ||
+    cleanPath.startsWith('/admins/branches') ||
+    cleanPath.startsWith('/admins/settings/branches') ||
+    cleanPath.startsWith('/admins/billers') ||
+    cleanPath.startsWith('/admins/settings/billers')
+  ) {
+    return { moduleKey: 'companies', menuKey: 'companies-list' };
+  }
+
+  // Settings & Modules
+  if (cleanPath.startsWith('/admins/settings') || cleanPath.startsWith('/admins/system_settings') || cleanPath.startsWith('/admins/modules') || cleanPath.startsWith('/admins/media-assets') || cleanPath.startsWith('/admins/assets-library')) {
+    if (cleanPath.includes('telegrams')) return { moduleKey: 'telegram', menuKey: 'telegram-bots' };
+    if (cleanPath.includes('media-assets') || cleanPath.includes('assets-library')) return { moduleKey: 'settings', menuKey: 'media-assets' };
     if (cleanPath.includes('modules')) return { moduleKey: 'settings', menuKey: 'template-settings' };
-    if (cleanPath.includes('branches') || cleanPath.includes('billers')) return { moduleKey: 'settings', menuKey: 'branches-list' };
+    if (cleanPath.includes('warehouses')) return { moduleKey: 'companies', menuKey: 'warehouses-list' };
     if (cleanPath.includes('categories')) return { moduleKey: 'settings', menuKey: 'categories' };
     if (cleanPath.includes('units')) return { moduleKey: 'settings', menuKey: 'units' };
     if (cleanPath.includes('users')) return { moduleKey: 'settings', menuKey: 'user-groups' };
@@ -1659,14 +1889,21 @@ export const resolveActiveModuleAndMenu = (pathname = '', search = '') => {
     return { moduleKey: 'access-control', menuKey: 'access-control' };
   }
 
-  // CMS & QR
-  if (cleanPath.startsWith('/admins/qrcode') || cleanPath.startsWith('/admins/qr-generator') || cleanPath.startsWith('/admins/cms')) {
-    return { moduleKey: 'cms', menuKey: 'cms-qrcode' };
+  // Unified Website & Storefront (Front-End, Storefront, CMS, QR)
+  if (cleanPath === '/menu' || cleanPath.startsWith('/menu/')) {
+    return { moduleKey: 'emenu', menuKey: 'emenu-live' };
   }
-
-  // Front-End
+  if (cleanPath === '/tg' || cleanPath.startsWith('/tma')) {
+    return { moduleKey: 'telegram', menuKey: 'telegram-live' };
+  }
+  if (cleanPath.startsWith('/admins/qrcode') || cleanPath.startsWith('/admins/qr-generator')) {
+    return { moduleKey: 'front-end', menuKey: 'shop-settings' };
+  }
+  if (cleanPath.startsWith('/admins/cms')) {
+    return { moduleKey: 'front-end', menuKey: 'list-pages' };
+  }
   if (cleanPath.startsWith('/admins/frontend') || cleanPath.startsWith('/admins/storefront')) {
-    return { moduleKey: 'front-end', menuKey: 'storefront-controls' };
+    return { moduleKey: 'front-end', menuKey: 'website-overview' };
   }
 
   // Fallback: match any module whose route starts with cleanPath

@@ -23,7 +23,8 @@ import {
   Alert,
   Tooltip,
   Breadcrumb,
-  Statistic
+  Statistic,
+  notification
 } from 'antd';
 import {
   PlusOutlined,
@@ -55,6 +56,7 @@ import { formatCurrency } from '../../utils/uiTheme';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
 import { useTranslation } from '../../contexts/LanguageContext';
 import { unitToBaseQty, convertFromBasePrice } from '../../utils/unitConverter';
+import AuraAssetUploader from '../../components/common/AuraAssetUploader';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -64,13 +66,18 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
   const adminTheme = useAdminTheme();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const [form] = Form.useForm();
+
+  const urlParams = new URLSearchParams(location.search);
+  const urlBillerId = Number(urlParams.get('biller_id') || urlParams.get('store_id') || urlParams.get('shop_id')) || null;
 
   const [activeTab, setActiveTab] = useState('required');
   const [productType, setProductType] = useState(editProduct?.type || 'standard');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Metadata Lists
+  const [billersList, setBillersList] = useState([]);
   const [categoriesList, setCategoriesList] = useState([]);
   const [unitsList, setUnitsList] = useState([]);
   const [brandsList, setBrandsList] = useState([]);
@@ -254,8 +261,10 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
     const loadMetadata = async () => {
       try {
         const res = await axios.get('/api/products/meta/options');
+        let loadedBillers = [];
         if (res.data?.status && res.data?.data) {
           const d = res.data.data;
+          loadedBillers = Array.isArray(d.billers) && d.billers.length > 0 ? d.billers : Array.isArray(d.stores) ? d.stores : [];
           setCategoriesList(d.categories || []);
           setUnitsList(d.units || []);
           setBrandsList(d.brands || []);
@@ -276,6 +285,31 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
             );
           }
         }
+
+        if (!loadedBillers.length) {
+          try {
+            const shopsRes = await axios.get('/api/shops');
+            const rawShops = shopsRes.data?.data || shopsRes.data || [];
+            if (Array.isArray(rawShops) && rawShops.length > 0) {
+              loadedBillers = rawShops.map((s) => ({
+                id: Number(s.id),
+                name: s.name || s.company,
+                company: s.company || s.name,
+                code: s.code || s.slug,
+                city: s.city || ''
+              }));
+            }
+          } catch (_) {}
+        }
+
+        if (loadedBillers.length > 0) {
+          setBillersList(loadedBillers);
+          if (!editProduct && !form.getFieldValue('biller_id')) {
+            form.setFieldsValue({
+              biller_id: urlBillerId || Number(loadedBillers[0].id) || 3
+            });
+          }
+        }
       } catch (err) {
         console.warn('Metadata note in Add Product:', err.message);
       }
@@ -290,8 +324,21 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
       setProductType(editProduct.type || 'standard');
 
       const initialUnitId = Number(editProduct.unit_id || editProduct.unit) || undefined;
+      const resolvedBillerId =
+        Number(editProduct.biller_id || editProduct.storeId || editProduct.shop_id) ||
+        urlBillerId ||
+        Number(billersList[0]?.id) ||
+        3;
+
       form.setFieldsValue({
         type: editProduct.type || 'standard',
+        track_quantity:
+          editProduct.track_quantity !== undefined && editProduct.track_quantity !== null
+            ? Number(editProduct.track_quantity) === 1
+            : !['service', 'digital'].includes(String(editProduct.type || 'standard').toLowerCase()),
+        biller_id: resolvedBillerId,
+        status: editProduct.status !== undefined ? Number(editProduct.status) : 1,
+        featured: Boolean(editProduct.featured),
         name: editProduct.name || '',
         second_name: editProduct.second_name || '',
         code: editProduct.code || '',
@@ -371,6 +418,10 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
       // Default clean values for new product
       form.setFieldsValue({
         type: 'standard',
+        track_quantity: true,
+        biller_id: urlBillerId || Number(billersList[0]?.id) || 3,
+        status: 1,
+        featured: false,
         currency: 'USD',
         price: 25.0,
         cost: 15.0,
@@ -379,7 +430,7 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
         barcode_symbology: 'Code128'
       });
     }
-  }, [editProduct, warehousesList]);
+  }, [editProduct, warehousesList, billersList, urlBillerId]);
 
   // Random Code / Barcode generator (AURA_v1 <i class="fa fa-random"></i>)
   const handleRandomCode = () => {
@@ -470,8 +521,26 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
 
       setIsSubmitting(true);
 
+      const token =
+        localStorage.getItem('aura_admin_token') ||
+        localStorage.getItem('admin_token') ||
+        localStorage.getItem('token') ||
+        localStorage.getItem('auth_token');
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+
+      const selectedBillerId = Number(values.biller_id) || urlBillerId || Number(billersList[0]?.id) || 3;
+
       const payload = {
         ...values,
+        biller_id: selectedBillerId,
+        store_id: selectedBillerId,
+        shop_id: selectedBillerId,
+        status: values.status !== undefined ? Number(values.status) : 1,
+        track_quantity:
+          values.track_quantity !== undefined
+            ? (values.track_quantity ? 1 : 0)
+            : (['service', 'digital'].includes(String(values.type || 'standard').toLowerCase()) ? 0 : 1),
+        featured: values.featured ? 1 : 0,
         image: coverImageUrl,
         barcode: values.barcode || values.code,
         sku: values.sku || values.code,
@@ -503,16 +572,18 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
       };
 
       if (editProduct?.id) {
-        const res = await axios.put(`/api/admin/products/${editProduct.id}`, payload);
+        const res = await axios.put(`/api/admin/products/${editProduct.id}`, payload, { headers });
         if (res.data?.success || res.data?.status) {
           message.success(`Product "${values.name}" updated successfully!`);
         }
       } else {
-        const res = await axios.post('/api/admin/products', payload);
+        const res = await axios.post('/api/admin/products', payload, { headers });
         if (res.data?.success || res.data?.status) {
           message.success(`Product "${values.name}" created successfully in catalog!`);
         }
       }
+
+      window.dispatchEvent(new CustomEvent('aura_live_products_updated'));
 
       if (onBack) {
         onBack();
@@ -520,8 +591,30 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
         navigate('/admins/products');
       }
     } catch (err) {
-      console.error('Submit product error:', err);
-      message.error(err.response?.data?.message || err.message || 'Please check required fields.');
+      if (err.errorFields && Array.isArray(err.errorFields) && err.errorFields.length > 0) {
+        setActiveTab('required');
+        const errorList = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        const uniqueErrors = Array.from(new Set(errorList));
+        notification.warning({
+          message: 'សូមបំពេញព័ត៌មានដែលចាំបាច់ (Required Fields)',
+          description: (
+            <div>
+              <p style={{ margin: '0 0 6px 0', fontSize: 13, color: '#334155' }}>
+                សូមពិនិត្យនិងបំពេញគ្រប់ចន្លោះដែលមានផ្កាយក្រហម (*) ៖
+              </p>
+              <ul style={{ margin: 0, paddingLeft: 18, color: '#d97706', fontSize: 12.5 }}>
+                {uniqueErrors.map((msg, i) => (
+                  <li key={i} style={{ fontWeight: 600 }}>{msg}</li>
+                ))}
+              </ul>
+            </div>
+          ),
+          placement: 'topRight',
+          duration: 5,
+        });
+        return;
+      }
+      message.error(err.response?.data?.message || err.message || 'សូមពិនិត្យព័ត៌មានឡើងវិញ');
     } finally {
       setIsSubmitting(false);
     }
@@ -543,9 +636,11 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
           gap: 12,
           padding: '14px 20px',
           background: adminTheme.surface,
-          border: `1px solid ${adminTheme.border}`,
-          borderRadius: 8,
-          borderLeft: '4px solid #2563eb'
+          borderTop: `1px solid ${adminTheme.border}`,
+          borderRight: `1px solid ${adminTheme.border}`,
+          borderBottom: `1px solid ${adminTheme.border}`,
+          borderLeft: '4px solid #2563eb',
+          borderRadius: 8
         }}
       >
         <Space direction="vertical" size={2}>
@@ -621,12 +716,28 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
                               name="type"
                               rules={[{ required: true, message: 'Please select product type' }]}
                             >
-                              <Select onChange={(val) => setProductType(val)}>
+                              <Select
+                                onChange={(val) => {
+                                  setProductType(val);
+                                  form.setFieldValue('track_quantity', !['service', 'digital'].includes(val));
+                                }}
+                              >
                                 <Option value="standard">Standard (Physical Good)</Option>
                                 <Option value="combo">Combo (Bundle of Products)</Option>
                                 <Option value="digital">Digital (Downloadable / Serial)</Option>
                                 <Option value="service">Service (Non-Physical / Labor)</Option>
                               </Select>
+                            </Form.Item>
+                          </Col>
+
+                          <Col xs={24} sm={12}>
+                            <Form.Item
+                              label={<strong>Track Stock / Check Quantity</strong>}
+                              name="track_quantity"
+                              valuePropName="checked"
+                              tooltip="Turn ON to enforce inventory stock deduction & oversell blocking in POS. Turn OFF for unlimited pure services."
+                            >
+                              <Switch checkedChildren="Track Qty" unCheckedChildren="Unlimited Service" />
                             </Form.Item>
                           </Col>
 
@@ -671,6 +782,34 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
 
                           <Col xs={24} sm={12}>
                             <Form.Item
+                              label={
+                                <Space size={6}>
+                                  <ShopOutlined style={{ color: '#2563eb' }} />
+                                  <strong>ជ្រើសរើសហាង / Store (Website & POS)</strong>
+                                </Space>
+                              }
+                              name="biller_id"
+                              rules={[{ required: true, message: 'សូមជ្រើសរើសហាងសម្រាប់ដាក់ទំនិញនេះ (Please select Store)' }]}
+                            >
+                              <Select
+                                placeholder="ជ្រើសរើសហាង (Select Store / Branch)"
+                                showSearch
+                                optionFilterProp="children"
+                              >
+                                {(billersList.length > 0
+                                  ? billersList
+                                  : [{ id: 3, company: 'Aura Specialty Coffee', name: 'Aura Specialty Coffee', city: 'Phnom Penh' }]
+                                ).map((b) => (
+                                  <Option key={b.id} value={Number(b.id)}>
+                                    🏪 {b.company || b.name} {b.city ? `(${b.city})` : ''}
+                                  </Option>
+                                ))}
+                              </Select>
+                            </Form.Item>
+                          </Col>
+
+                          <Col xs={24} sm={12}>
+                            <Form.Item
                               label={<strong>Category</strong>}
                               name="category_id"
                               rules={[{ required: true, message: 'Please select category' }]}
@@ -682,6 +821,29 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
                                   </Option>
                                 ))}
                               </Select>
+                            </Form.Item>
+                          </Col>
+
+                          <Col xs={24} sm={8}>
+                            <Form.Item
+                              label={<strong>ការបង្ហាញលើ Website (Status)</strong>}
+                              name="status"
+                            >
+                              <Select>
+                                <Option value={1}>✅ Active (បង្ហាញលើ Website)</Option>
+                                <Option value={0}>🚫 Hidden / Archived (លាក់ពី Website)</Option>
+                              </Select>
+                            </Form.Item>
+                          </Col>
+
+                          <Col xs={24} sm={4}>
+                            <Form.Item
+                              label={<strong>Featured</strong>}
+                              name="featured"
+                              valuePropName="checked"
+                              tooltip="បង្ហាញក្នុងផ្នែកទំនិញពេញនិយមលើទំព័រដើម Website"
+                            >
+                              <Switch checkedChildren="ពេញនិយម" unCheckedChildren="ធម្មតា" />
                             </Form.Item>
                           </Col>
 
@@ -923,55 +1085,36 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
                         </Row>
                       </Col>
 
-                      {/* Right Column: Image & Media Upload */}
+                      {/* Right Column: Image & Document Upload (Local assets/products & assets/files/documents) */}
                       <Col xs={24} lg={8}>
                         <Card
-                          title={<span style={{ fontWeight: 700 }}>Product Cover Image</span>}
+                          title={<span style={{ fontWeight: 700 }}>Product Cover Image (assets/products)</span>}
                           size="small"
-                          style={{ background: '#f8fafc', borderColor: '#e2e8f0', textAlign: 'center' }}
+                          style={{ background: adminTheme.cardMuted, borderColor: adminTheme.border, marginBottom: 14 }}
                         >
-                          <div
-                            style={{
-                              width: '100%',
-                              height: 180,
-                              background: '#fff',
-                              border: '1px dashed #cbd5e1',
-                              borderRadius: 8,
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              marginBottom: 12,
-                              overflow: 'hidden'
-                            }}
-                          >
-                            {coverImageUrl ? (
-                              <img
-                                src={coverImageUrl.startsWith('http') || coverImageUrl.startsWith('/') ? coverImageUrl : `/assets/uploads/${coverImageUrl}`}
-                                alt="Product Preview"
-                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                onError={(e) => {
-                                  e.currentTarget.onerror = null;
-                                  e.currentTarget.src = '/assets/uploads/no_image.png';
-                                }}
-                              />
-                            ) : (
-                              <div style={{ color: '#94a3b8' }}>
-                                <InboxOutlined style={{ fontSize: 36 }} />
-                                <div style={{ fontSize: 12, marginTop: 4 }}>No Cover Image</div>
-                              </div>
-                            )}
-                          </div>
+                          <AuraAssetUploader
+                            section="product"
+                            folder="products"
+                            previewHeight={165}
+                            value={coverImageUrl}
+                            onChange={(uploadedUrl) => setCoverImageUrl(uploadedUrl || '')}
+                            helperText="PNG, JPG, WEBP — រក្សាទុកក្នុង assets/products"
+                          />
+                        </Card>
 
-                          <Form.Item label="Image File / URL" style={{ marginBottom: 8 }}>
-                            <Input
-                              placeholder="e.g. no_image.png or URL"
-                              value={coverImageUrl}
-                              onChange={(e) => setCoverImageUrl(e.target.value)}
+                        <Card
+                          title={<span style={{ fontWeight: 700 }}>Product Brochure / Spec Document</span>}
+                          size="small"
+                          style={{ background: adminTheme.cardMuted, borderColor: adminTheme.border }}
+                        >
+                          <Form.Item name="file" style={{ marginBottom: 0 }}>
+                            <AuraAssetUploader
+                              section="document"
+                              folder="files/documents"
+                              mode="document"
+                              compact
                             />
                           </Form.Item>
-                          <Text type="secondary" style={{ fontSize: 11 }}>
-                            Supported: PNG, JPG, WEBP (Max 2MB)
-                          </Text>
                         </Card>
                       </Col>
                     </Row>
@@ -1331,7 +1474,7 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
                     <Row gutter={[16, 16]}>
                       {/* Supplier 1 */}
                       <Col span={24}>
-                        <Card title="Primary Supplier" size="small" style={{ background: '#f8fafc' }}>
+                        <Card title="Primary Supplier" size="small" style={{ background: adminTheme.cardMuted, borderColor: adminTheme.border }}>
                           <Row gutter={12}>
                             <Col xs={24} sm={10}>
                               <Form.Item label="Supplier" name="supplier1">
@@ -1360,7 +1503,7 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
 
                       {/* Supplier 2 */}
                       <Col span={24}>
-                        <Card title="Secondary Supplier" size="small" style={{ background: '#f8fafc' }}>
+                        <Card title="Secondary Supplier" size="small" style={{ background: adminTheme.cardMuted, borderColor: adminTheme.border }}>
                           <Row gutter={12}>
                             <Col xs={24} sm={10}>
                               <Form.Item label="Supplier" name="supplier2">
@@ -1389,7 +1532,7 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
 
                       {/* Supplier 3 */}
                       <Col span={24}>
-                        <Card title="Tertiary Supplier" size="small" style={{ background: '#f8fafc' }}>
+                        <Card title="Tertiary Supplier" size="small" style={{ background: adminTheme.cardMuted, borderColor: adminTheme.border }}>
                           <Row gutter={12}>
                             <Col xs={24} sm={10}>
                               <Form.Item label="Supplier" name="supplier3">
@@ -1535,7 +1678,7 @@ export default function BpasAddProductPage({ onBack, editProduct = null }) {
         </Paragraph>
         <Space direction="vertical" style={{ width: '100%' }} size={12}>
           {attributesList.map((attr) => (
-            <div key={attr.id} style={{ background: '#f8fafc', padding: 10, borderRadius: 6, border: '1px solid #e2e8f0' }}>
+            <div key={attr.id} style={{ background: adminTheme.cardMuted, padding: 10, borderRadius: 6, border: `1px solid ${adminTheme.border}` }}>
               <div style={{ fontWeight: 700, marginBottom: 6 }}>{attr.name}</div>
               <Select
                 mode="multiple"

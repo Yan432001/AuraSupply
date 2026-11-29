@@ -1,0 +1,44 @@
+[10/11/2026 21:20:19]TypeError: db.promise is not a function
+    at Object.getDeliveries (C:\AuraSupply\API\app\models\admins\concretes.model.js:44:34)
+    at exports.getDeliveries (C:\AuraSupply\API\app\controller\admin\concretes.controller.js:26:41)
+    at Layer.handle [as handle_request] (C:\AuraSupply\node_modules\express\lib\router\layer.js:95:5)
+    at next (C:\AuraSupply\node_modules\express\lib\router\route.js:149:13)
+    at Route.dispatch (C:\AuraSupply\node_modules\express\lib\router\route.js:119:3)
+    at Layer.handle [as handle_request] (C:\AuraSupply\node_modules\express\lib\router\layer.js:95:5)
+    at C:\AuraSupply\node_modules\express\lib\router\index.js:284:15
+    at Function.process_params (C:\AuraSupply\node_modules\express\lib\router\index.js:346:12)
+    at next (C:\AuraSupply\node_modules\express\lib\router\index.js:280:10)
+    at C:\AuraSupply\node_modules\express\lib\router\index.js:646:15
+[10/11/2026 21:20:23]TypeError: db.promise is not a function
+    at Object.getDeliveries (C:\AuraSupply\API\app\models\admins\concretes.model.js:44:34)
+    at exports.getDeliveries (C:\AuraSupply\API\app\controller\admin\concretes.controller.js:26:41)
+    at Layer.handle [as handle_request] (C:\AuraSupply\node_modules\express\lib\router\layer.js:95:5)
+    at next (C:\AuraSupply\node_modules\express\lib\router\route.js:149:13)
+    at Route.dispatch (C:\AuraSupply\node_modules\express\lib\router\route.js:119:3)
+    at Layer.handle [as handle_request] (C:\AuraSupply\node_modules\express\lib\router\layer.js:95:5)
+    at C:\AuraSupply\node_modules\express\lib\router\index.js:284:15
+    at Function.process_params (C:\AuraSupply\node_modules\express\lib\router\index.js:346:12)
+    at next (C:\AuraSupply\node_modules\express\lib\router\index.js:280:10)
+    at C:\AuraSupply\node_modules\express\lib\router\index.js:646:15
+[10/11/2026 21:21:55]TypeError: db.promise is not a function
+    at Object.getDeliveries (C:\AuraSupply\API\app\models\admins\concretes.model.js:44:34)
+    at exports.getDeliveries (C:\AuraSupply\API\app\controller\admin\concretes.controller.js:26:41)
+    at Layer.handle [as handle_request] (C:\AuraSupply\node_modules\express\lib\router\layer.js:95:5)
+    at next (C:\AuraSupply\node_modules\express\lib\router\route.js:149:13)
+    at Route.dispatch (C:\AuraSupply\node_modules\express\lib\router\route.js:119:3)
+    at Layer.handle [as handle_request] (C:\AuraSupply\node_modules\express\lib\router\layer.js:95:5)
+    at C:\AuraSupply\node_modules\express\lib\router\index.js:284:15
+    at Function.process_params (C:\AuraSupply\node_modules\express\lib\router\index.js:346:12)
+    at next (C:\AuraSupply\node_modules\express\lib\router\index.js:280:10)
+    at C:\AuraSupply\node_modules\express\lib\router\index.js:646:15
+[10/11/2026 21:22:02]TypeError: db.promise is not a function
+    at Object.getDeliveries (C:\AuraSupply\API\app\models\admins\concretes.model.js:44:34)
+    at exports.getDeliveries (C:\AuraSupply\API\app\controller\admin\concretes.controller.js:26:41)
+    at Layer.handle [as handle_request] (C:\AuraSupply\node_modules\express\lib\router\layer.js:95:5)
+    at next (C:\AuraSupply\node_modules\express\lib\router\route.js:149:13)
+    at Route.dispatch (C:\AuraSupply\node_modules\express\lib\router\route.js:119:3)
+    at Layer.handle [as handle_request] (C:\AuraSupply\node_modules\express\lib\router\layer.js:95:5)
+    at C:\AuraSupply\node_modules\express\lib\router\index.js:284:15
+    at Function.process_params (C:\AuraSupply\node_modules\express\lib\router\index.js:346:12)
+    at next (C:\AuraSupply\node_modules\express\lib\router\index.js:280:10)
+    at C:\AuraSupply\node_modules\express\lib\router\index.js:646:15

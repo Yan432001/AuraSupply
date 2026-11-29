@@ -2,6 +2,21 @@ const { db } = require('../../config/utill/helper');
 const { sendSuccess, sendError, sendPaginated } = require('../../config/utill/response');
 const { logActivity } = require('../../services/auditLogger.service');
 
+const TABLE_HAS_BILLER_CACHE = new Map();
+async function tableHasColumn(tableName, colName) {
+  const key = `${tableName}.${colName}`;
+  if (TABLE_HAS_BILLER_CACHE.has(key)) return TABLE_HAS_BILLER_CACHE.get(key);
+  try {
+    const [cols] = await db.query(`SHOW COLUMNS FROM \`${tableName}\` LIKE ?`, [colName]);
+    const exists = Array.isArray(cols) && cols.length > 0;
+    TABLE_HAS_BILLER_CACHE.set(key, exists);
+    return exists;
+  } catch {
+    TABLE_HAS_BILLER_CACHE.set(key, false);
+    return false;
+  }
+}
+
 // Table resolution map (Aura Prefix / BPAS Prefix)
 const ENTITY_CONFIG = {
   purchases: {
@@ -293,6 +308,102 @@ const ENTITY_CONFIG = {
     amountCol: 'price',
     statusCol: 'status',
     defaultStatus: 'available'
+  },
+  leasing_assets: {
+    tables: ['aura_vehicles', 'aura_leasing_assets', 'bpas_vehicles'],
+    searchCols: ['code', 'model', 'note'],
+    dateCol: 'id',
+    amountCol: 'id',
+    statusCol: 'status',
+    defaultStatus: 'active'
+  },
+  leases: {
+    tables: ['aura_reservation', 'aura_leases', 'aura_sales_order', 'aura_sales'],
+    searchCols: ['reference_no', 'customer', 'company', 'note'],
+    dateCol: 'date',
+    amountCol: 'grand_total',
+    statusCol: 'status',
+    defaultStatus: 'active'
+  },
+  leasing_blacklists: {
+    tables: ['aura_leasing_blacklists', 'aura_companies'],
+    searchCols: ['name', 'phone', 'email', 'note'],
+    dateCol: 'id',
+    amountCol: 'id',
+    statusCol: 'status',
+    defaultStatus: 'active'
+  },
+  store_sales: {
+    tables: ['aura_sales_order', 'aura_store_sales', 'aura_sales'],
+    searchCols: ['reference_no', 'customer', 'biller', 'note'],
+    dateCol: 'date',
+    amountCol: 'grand_total',
+    statusCol: 'sale_status',
+    defaultStatus: 'completed'
+  },
+  store_deliveries: {
+    tables: ['aura_deliveries', 'aura_sales_order'],
+    searchCols: ['reference_no', 'customer', 'note'],
+    dateCol: 'date',
+    amountCol: 'grand_total',
+    statusCol: 'status',
+    defaultStatus: 'delivered'
+  },
+  sales_declarations: {
+    tables: ['aura_sales_order', 'aura_sales'],
+    searchCols: ['reference_no', 'customer', 'note'],
+    dateCol: 'date',
+    amountCol: 'grand_total',
+    statusCol: 'sale_status',
+    defaultStatus: 'completed'
+  },
+  repairs: {
+    tables: ['aura_repairs', 'bpas_repairs'],
+    searchCols: ['reference_no', 'customer', 'phone', 'imei_number', 'note'],
+    dateCol: 'date',
+    amountCol: 'grand_total',
+    statusCol: 'status',
+    defaultStatus: 'received'
+  },
+  repair_items: {
+    tables: ['aura_repair_items', 'bpas_repair_items'],
+    searchCols: ['product_name', 'product_code', 'problem_note'],
+    dateCol: 'id',
+    amountCol: 'subtotal',
+    statusCol: 'problem_status',
+    defaultStatus: 'repairing'
+  },
+  repair_checks: {
+    tables: ['aura_repair_checks', 'bpas_repair_checks'],
+    searchCols: ['reference_no', 'repair_reference_no', 'customer', 'imei_number'],
+    dateCol: 'date',
+    amountCol: 'id',
+    statusCol: 'status',
+    defaultStatus: 'received'
+  },
+  maintenances: {
+    tables: ['aura_maintenance', 'bpas_maintenance', 'aura_asset_maintenances'],
+    searchCols: ['reference_no', 'note'],
+    dateCol: 'maintenance_date',
+    amountCol: 'amount',
+    statusCol: 'maintenance_status',
+    defaultStatus: 'pending'
+  },
+  repair_diagnostics: {
+    tables: ['aura_repair_diagnostics'],
+    searchCols: ['code', 'name', 'characteristic'],
+    dateCol: 'id',
+    amountCol: 'id',
+    statusCol: 'id',
+    defaultStatus: 'active'
+  },
+  machine_types: {
+    tables: ['aura_machine_types'],
+    searchCols: ['name'],
+    dateCol: 'id',
+    amountCol: 'id',
+    statusCol: 'id',
+    defaultStatus: 'active'
   }
 };
 
@@ -348,7 +459,13 @@ function getSampleEntities(entityName, limit = 20) {
     stock_counts: 'STK-',
     patients: 'PAT-',
     students: 'STU-',
-    properties: 'PROP-'
+    properties: 'PROP-',
+    leasing_assets: 'VEH-',
+    leases: 'LSE-',
+    leasing_blacklists: 'BLK-',
+    store_sales: 'STR-',
+    store_deliveries: 'ST-DN-',
+    sales_declarations: 'DEC-'
   };
 
   const pfx = prefixes[entityName] || 'REC-';
@@ -441,9 +558,25 @@ exports.listEntityRecords = async (req, res) => {
       params.push(status);
     }
 
-    if (billerId && (resolvedTable.includes('sales') || resolvedTable.includes('purchases'))) {
-      whereSql += ` AND (biller_id = ? OR biller LIKE ?)`;
-      params.push(billerId, `%${billerId}%`);
+    const scopedIds = req.storeScope?.effectiveBillerIds ?? null;
+    const hasBillerCol = await tableHasColumn(resolvedTable, 'biller_id');
+    let isStoreFiltered = false;
+
+    if (hasBillerCol && Array.isArray(scopedIds)) {
+      isStoreFiltered = true;
+      if (scopedIds.length === 0) {
+        whereSql += ' AND 1 = 0';
+      } else if (scopedIds.length === 1) {
+        whereSql += ' AND biller_id = ?';
+        params.push(scopedIds[0]);
+      } else {
+        whereSql += ` AND biller_id IN (${scopedIds.map(() => '?').join(', ')})`;
+        params.push(...scopedIds);
+      }
+    } else if (billerId && hasBillerCol) {
+      isStoreFiltered = true;
+      whereSql += ' AND biller_id = ?';
+      params.push(Number(billerId) || billerId);
     }
 
     if (startDate && endDate && cfg.dateCol) {
@@ -488,8 +621,11 @@ exports.listEntityRecords = async (req, res) => {
       }
     } catch (_) {}
 
-    // If table has 0 rows, provide sample seed so UI shows rich BPAS data
-    const finalRows = (rows && rows.length > 0) ? rows.map(r => ({ ...r, key: r.id })) : getSampleEntities(entity, 15);
+    // When filtering by store/search/status, show real empty results instead of fake sample rows
+    const hasActiveFilter = Boolean(isStoreFiltered || search || status || (startDate && endDate));
+    const finalRows = (rows && rows.length > 0)
+      ? rows.map(r => ({ ...r, key: r.id }))
+      : (hasActiveFilter ? [] : getSampleEntities(entity, 15));
 
     return res.json({
       status: true,
@@ -536,6 +672,10 @@ exports.createEntityRecord = async (req, res) => {
     const now = new Date().toISOString().replace('T', ' ').substring(0, 19);
 
     if (resolvedTable) {
+      const hasBillerCol = await tableHasColumn(resolvedTable, 'biller_id');
+      if (hasBillerCol && !body.biller_id && req.storeScope?.activeBillerId) {
+        body.biller_id = req.storeScope.activeBillerId;
+      }
       const keys = Object.keys(body).filter(k => k !== 'id' && k !== 'key');
       if (keys.length > 0) {
         const placeholders = keys.map(() => '?').join(', ');

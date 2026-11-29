@@ -1,0 +1,4 @@
+[22/11/2026 20:39:06]Error: Stock Received (GRN) sub-module is ON. Please use "Add Stock Received" to receive stock, or disable "Stock Received" in Module Settings to receive directly on Purchase.
+    at Object.updateStatus (C:\AuraSupply\API\app\models\admins\purchases.model.js:1127:17)
+    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)
+    at async exports.updateStatus (C:\AuraSupply\API\app\controller\admin\purchases.controller.js:167:21)

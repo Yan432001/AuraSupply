@@ -195,6 +195,11 @@ export default function UnitsManagement() {
         }
       }
     } catch (err) {
+      if (err.errorFields && err.errorFields.length > 0) {
+        const missing = err.errorFields.map(f => f.errors?.[0]).filter(Boolean);
+        message.warning(`សូមបំពេញព័ត៌មានខ្នាតដែលចាំបាច់ (Required Fields)៖ ${missing.join(', ')}`);
+        return;
+      }
       console.error('Save unit error:', err);
       if (err.response?.data?.message) {
         message.error(err.response.data.message);

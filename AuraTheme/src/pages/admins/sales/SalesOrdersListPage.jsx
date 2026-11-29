@@ -50,8 +50,12 @@ import axios from 'axios';
 import dayjs from 'dayjs';
 import { formatCurrency } from '../../../utils/uiTheme';
 import { useAdminTheme } from '../../../hooks/useAdminTheme';
+import { useAdminModules } from '../../../contexts/AdminModulesContext';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import SaleOrderDetailModal from './SaleOrderDetailModal';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
+import { buildDetailRowProps } from '../../../utils/tableRowClick';
 
 const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -60,6 +64,8 @@ const { Option } = Select;
 export default function SalesOrdersListPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { isSubmoduleOpen } = useAdminModules();
+  const quotationEnabled = isSubmoduleOpen ? isSubmoduleOpen('quotation') !== false : true;
   const adminTheme = useAdminTheme();
   const isDark = adminTheme?.isDark;
 
@@ -67,6 +73,7 @@ export default function SalesOrdersListPage() {
   const [loading, setLoading] = useState(false);
   const [orders, setOrders] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
+  const salesOrderSelection = useTableBulkSelection({ dataSource: orders, rowKey: 'id' });
   const [metrics, setMetrics] = useState({
     totalOrders: 0,
     totalRevenue: 0,
@@ -530,24 +537,46 @@ export default function SalesOrdersListPage() {
         </Space>
       </div>
 
-      {/* Submodule Navigation Switcher (AURA_v1 Concept: Sales vs Sales Orders) */}
+      {/* Submodule Navigation Switcher (AURA_v1 Pipeline: Quotation -> Sales Orders -> Commercial Sales) */}
       <div style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <Button
-            icon={<ShoppingCartOutlined />}
-            onClick={() => navigate('/admins/sales')}
-            style={{ borderRadius: 6, fontWeight: 500 }}
-          >
-            {t('commercial_sales', 'Commercial Sales (Invoices)')}
-          </Button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {quotationEnabled && (
+            <>
+              <Button
+                icon={<FileTextOutlined />}
+                onClick={() => navigate('/admins/quotes')}
+                style={{ borderRadius: 6, fontWeight: 500 }}
+              >
+                {t('quotes', '1. Quotations')}
+              </Button>
+              <ArrowRightOutlined style={{ color: '#94a3b8' }} />
+            </>
+          )}
           <Button
             type="primary"
             icon={<FileTextOutlined />}
             style={{ borderRadius: 6, fontWeight: 600, background: '#0284c7', borderColor: '#0284c7' }}
           >
-            {t('sales_orders', 'Sales Orders (SO)')}
+            {quotationEnabled ? t('sales_orders_step', '2. Sales Orders (SO)') : t('sales_orders', '1. Sales Orders (SO)')}
+          </Button>
+          <ArrowRightOutlined style={{ color: '#94a3b8' }} />
+          <Button
+            icon={<ShoppingCartOutlined />}
+            onClick={() => navigate('/admins/sales')}
+            style={{ borderRadius: 6, fontWeight: 500 }}
+          >
+            {quotationEnabled ? t('commercial_sales_step', '3. Commercial Sales (Deduct Stock)') : t('commercial_sales', '2. Commercial Sales (Deduct Stock)')}
           </Button>
         </div>
+        {quotationEnabled && (
+          <Button
+            icon={<PlusOutlined />}
+            onClick={() => navigate('/admins/quotes/add')}
+            style={{ borderColor: '#2563eb', color: '#2563eb' }}
+          >
+            {t('add_quote', 'Add Quote')}
+          </Button>
+        )}
       </div>
 
       {/* KPI Telemetry Metrics */}
@@ -709,10 +738,30 @@ export default function SalesOrdersListPage() {
           boxShadow: isDark ? '0 4px 12px rgba(0,0,0,0.3)' : '0 1px 3px rgba(0,0,0,0.05)'
         }}
       >
+        <ListBulkActionsBar
+          selectedCount={salesOrderSelection.selectedCount}
+          totalCount={pagination.total || orders.length}
+          itemLabel="sales orders"
+          onExportSelected={() => salesOrderSelection.exportSelected({ columns, fileName: 'aura_sales_orders' })}
+          onBulkDelete={() =>
+            salesOrderSelection.runBulkDelete(
+              (id) => axios.delete(`/api/admin/sales_orders/${id}`),
+              { onRefresh: () => fetchOrders(pagination.page), entityLabel: 'sales order' }
+            )
+          }
+          bulkDeleting={salesOrderSelection.bulkDeleting}
+          onClear={salesOrderSelection.clearSelection}
+        />
+
         <Table
           dataSource={orders}
           columns={columns}
           rowKey="id"
+          rowSelection={salesOrderSelection.rowSelection}
+          onRow={buildDetailRowProps((record) => {
+            setViewOrderId(record.id);
+            setIsViewModalOpen(true);
+          })}
           loading={loading}
           pagination={{
             current: pagination.page,

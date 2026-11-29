@@ -1,16 +1,52 @@
-import { useTheme } from '../contexts/ThemeContext';
+import { useContext } from 'react';
+import { ThemeContext } from '../contexts/ThemeContext';
 import { useAdminThemeTokens, adminTheme } from '../utils/uiTheme';
+
+const POS_DEFAULT_THEME = {
+  isDark: false,
+  themeMode: 'light',
+  primary: '#2F6FED',
+  colorPrimary: '#2F6FED',
+  colorBgLayout: '#f8fafc',
+  pageBackground: '#f8fafc',
+  colorTextHeading: '#0f172a',
+  colorText: '#0f172a',
+  text: '#0f172a',
+  colorTextSecondary: '#64748b',
+  subtext: '#64748b',
+  colorBorder: 'rgba(226, 232, 240, 0.85)',
+  border: 'rgba(226, 232, 240, 0.85)',
+  colorBgContainer: '#ffffff',
+  card: '#ffffff',
+  cardBg: '#ffffff',
+  cardMuted: '#f8fafc',
+  headerBg: '#ffffff',
+  headerButtonBg: '#ffffff',
+  isTransparent: false,
+  fontFamily: '"Plus Jakarta Sans", "Inter", "Segoe UI", sans-serif',
+  borderRadius: 8,
+};
 
 // Custom-styled admin pages call this instead of importing the static
 // `adminTheme` object, so their colors follow both the light/dark toggle
 // and the color preset chosen in the Theme Customizer.
-// Also provides themeTokens directly and as a nested property for components
-// that destructure `{ themeTokens } = useAdminTheme()`.
+// NOTE: /admins/pos is strictly isolated and always uses the website default light theme.
 export const useAdminTheme = () => {
-  try {
-    const themeContext = useTheme();
-    const { themeMode, currentTheme, customSettings } = themeContext || {};
-    const baseTheme = (themeContext && useAdminThemeTokens(themeMode, currentTheme?.token?.colorPrimary, customSettings)) || adminTheme;
+  // Always call useContext unconditionally at the top of the hook (Rule of Hooks)
+  const themeContext = useContext(ThemeContext);
+
+  // If inside POS (/admins/pos), strictly return website default light theme tokens
+  // POS is completely isolated from admin Night/Light mode and "Theme & Visual Appearance"
+  const isPos = typeof window !== 'undefined' && window.location.pathname.startsWith('/admins/pos');
+  if (isPos) {
+    const tokens = { ...POS_DEFAULT_THEME };
+    tokens.themeTokens = tokens;
+    return tokens;
+  }
+
+  if (themeContext) {
+    const { themeMode, currentTheme, customSettings } = themeContext;
+    const baseTheme = useAdminThemeTokens(themeMode, currentTheme?.token?.colorPrimary, customSettings) || adminTheme;
     const isDark = themeMode === 'dark';
 
     const tokens = {
@@ -27,21 +63,22 @@ export const useAdminTheme = () => {
     };
     tokens.themeTokens = tokens;
     return tokens;
-  } catch (_) {
-    const tokens = {
-      ...adminTheme,
-      isDark: false,
-      themeMode: 'light',
-      colorPrimary: adminTheme?.primary || '#2563eb',
-      colorBgLayout: adminTheme?.pageBackground || adminTheme?.cardMuted || '#f8fafc',
-      colorTextHeading: adminTheme?.text || '#0f172a',
-      colorText: adminTheme?.text || '#0f172a',
-      colorTextSecondary: adminTheme?.subtext || '#64748b',
-      colorBorder: adminTheme?.border || '#e2e8f0',
-      colorBgContainer: adminTheme?.cardBg || adminTheme?.card || '#ffffff',
-    };
-    tokens.themeTokens = tokens;
-    return tokens;
   }
+
+  // Fallback if rendered outside ThemeProvider
+  const tokens = {
+    ...adminTheme,
+    isDark: false,
+    themeMode: 'light',
+    colorPrimary: adminTheme?.primary || '#2563eb',
+    colorBgLayout: adminTheme?.pageBackground || adminTheme?.cardMuted || '#f8fafc',
+    colorTextHeading: adminTheme?.text || '#0f172a',
+    colorText: adminTheme?.text || '#0f172a',
+    colorTextSecondary: adminTheme?.subtext || '#64748b',
+    colorBorder: adminTheme?.border || '#e2e8f0',
+    colorBgContainer: adminTheme?.cardBg || adminTheme?.card || '#ffffff',
+  };
+  tokens.themeTokens = tokens;
+  return tokens;
 };
 

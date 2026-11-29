@@ -502,7 +502,7 @@ export default function ShopHome() {
                     <Text strong style={{ color: shopTheme.primary }}>{t('hot_rankings', 'Hot rankings')}</Text>
                     {productsList.slice(0, 4).map((product, index) => (
                       <Flex
-                        key={product.id}
+                        key={`${product.id}-${index}`}
                         align="center"
                         gap={12}
                         onClick={() => navigate(`/products/${product.slug || product.id}`)}
@@ -605,8 +605,8 @@ export default function ShopHome() {
 
             {hotProducts.length > 0 ? (
               <Row gutter={[16, 16]}>
-                {hotProducts.map((product) => (
-                  <Col xs={12} md={8} xl={6} key={product.id}>
+                {hotProducts.map((product, idx) => (
+                  <Col xs={12} md={8} xl={6} key={`${product.id}-${idx}`}>
                     <MarketplaceTile product={product} compact />
                   </Col>
                 ))}

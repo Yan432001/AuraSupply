@@ -307,6 +307,10 @@ export default function BpasAddStockReceivedPage({ onBack = null, onSuccess = nu
         message.error(`Received quantity for "${it.product_name}" must be greater than 0.`);
         return;
       }
+      if (it.purchase_item_id && it.quantity_balance > 0 && qty > parseFloat(it.quantity_balance) + 0.0001) {
+        message.error(`Receiving quantity (${qty}) for "${it.product_name}" exceeds remaining purchase balance (${it.quantity_balance}).`);
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -348,11 +352,12 @@ export default function BpasAddStockReceivedPage({ onBack = null, onSuccess = nu
 
       const res = await axios.post('/api/admin/stock_received', payload);
       if (res.data?.success) {
-        message.success('Stock received voucher created successfully and inventory posted!');
+        window.dispatchEvent(new Event('aura_live_products_updated'));
+        message.success('Stock received voucher created successfully and posted to stock movement!');
         if (onSuccess) {
           onSuccess(res.data.data);
         } else {
-          navigate('/admins/products?tab=stock-received');
+          navigate('/admins/stock-received');
         }
       }
     } catch (err) {
@@ -367,7 +372,7 @@ export default function BpasAddStockReceivedPage({ onBack = null, onSuccess = nu
     if (onBack) {
       onBack();
     } else {
-      navigate('/admins/products?tab=stock-received');
+      navigate('/admins/stock-received');
     }
   };
 
@@ -413,15 +418,23 @@ export default function BpasAddStockReceivedPage({ onBack = null, onSuccess = nu
     {
       title: 'Receiving Qty *',
       key: 'quantity',
-      width: 125,
+      width: 135,
       render: (_, it, index) => (
-        <InputNumber
-          min={0.01}
-          step={1}
-          value={it.quantity}
-          onChange={(val) => handleItemChange(index, 'quantity', val)}
-          style={{ width: '100%', borderColor: '#2563eb' }}
-        />
+        <div>
+          <InputNumber
+            min={0.01}
+            max={it.purchase_item_id && it.quantity_balance > 0 ? parseFloat(it.quantity_balance) : undefined}
+            step={1}
+            value={it.quantity}
+            onChange={(val) => handleItemChange(index, 'quantity', val)}
+            style={{ width: '100%', borderColor: '#2563eb' }}
+          />
+          {it.purchase_item_id ? (
+            <div style={{ fontSize: 11, color: '#0369a1', marginTop: 2 }}>
+              Max bal: {parseFloat(it.quantity_balance || 0)}
+            </div>
+          ) : null}
+        </div>
       ),
     },
     {
@@ -656,7 +669,7 @@ export default function BpasAddStockReceivedPage({ onBack = null, onSuccess = nu
                   <Select>
                     <Option value="completed">Completed (Post to Stock)</Option>
                     <Option value="received">Received (Post to Stock)</Option>
-                    <Option value="partial">Partial Shipment</Option>
+                    <Option value="partial">Partial Shipment (Post Received Qty to Stock)</Option>
                     <Option value="pending">Pending Inspection (No Stock Post)</Option>
                   </Select>
                 </Form.Item>

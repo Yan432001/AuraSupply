@@ -1,5 +1,14 @@
 const { db } = require('../../config/utill/helper');
 const { sendSuccess, sendError } = require('../../config/utill/response');
+const InventoryModel = require('../../models/admins/inventory.model');
+const { isEmenuModuleActive } = require('../admin/adminModules.controller');
+
+// Ensure all existing products in aura_products belong to a valid Store (biller) rather than supplier id=1 or null
+(async () => {
+  try {
+    await db.query("UPDATE aura_products SET biller_id = 3 WHERE biller_id IS NULL OR biller_id = 0 OR biller_id = 1");
+  } catch (_) {}
+})();
 
 // Helper to format an image URL cleanly
 function formatImageUrl(img) {
@@ -13,7 +22,7 @@ function formatImageUrl(img) {
 const ThemePublicController = {
   /**
    * GET /api/products
-   * Public wholesale & retail product catalog with rich multi-facet filtering
+   * Public wholesale & retail product catalog — unified 1-to-1 with Admin Inventory -> List Products
    */
   async getProducts(req, res) {
     try {
@@ -23,6 +32,7 @@ const ThemePublicController = {
         brand,
         shop_id,
         biller_id,
+        store_id,
         search,
         q,
         featured,
@@ -30,57 +40,45 @@ const ThemePublicController = {
         moq,
         min_price,
         max_price,
-        sort_by = 'featured',
+        sort_by = 'newest',
         page = 1,
-        limit = 50
+        limit = 200
       } = req.query;
 
       const searchTerm = (search || q || '').trim();
-      const numLimit = Math.min(Math.max(parseInt(limit) || 24, 1), 200);
+      const numLimit = Math.min(Math.max(parseInt(limit) || 200, 1), 1000);
       const numPage = Math.max(parseInt(page) || 1, 1);
       const offset = (numPage - 1) * numLimit;
 
-      const whereConditions = ['p.status = 1'];
+      const whereConditions = ['(p.status = 1 OR p.status IS NULL)'];
       const params = [];
-
-      // Check hide0 setting from aura_shop_settings
-      try {
-        const [settingsRows] = await db.query('SELECT hide0 FROM aura_shop_settings LIMIT 1');
-        if (settingsRows && settingsRows[0] && Number(settingsRows[0].hide0) === 1) {
-          if (stock !== 'all' && stock !== 'out_of_stock' && stock !== '0') {
-            whereConditions.push('p.quantity > 0');
-          }
-        }
-      } catch (_) {}
 
       // Category filter (by id, slug, or name)
       if (category_id && category_id !== 'all') {
         whereConditions.push('p.category_id = ?');
         params.push(category_id);
       } else if (category && category !== 'all') {
-        whereConditions.push('(c.slug = ? OR c.name = ? OR c.code = ?)');
-        params.push(category, category, category);
+        whereConditions.push('(c.slug = ? OR c.name = ? OR c.code = ? OR p.category_id = ?)');
+        params.push(category, category, category, category);
       }
 
       // Brand filter
       if (brand && brand !== 'all') {
-        whereConditions.push('(p.brand = ? OR b.slug = ? OR b.name = ?)');
-        params.push(brand, brand, brand);
+        whereConditions.push('(p.brand = ? OR p.brand_id = ? OR b.slug = ? OR b.name = ?)');
+        params.push(brand, brand, brand, brand);
       }
 
       // Shop / Biller filter (strictly by companies.id or store slug)
-      const effectiveShop = shop_id || biller_id;
+      const effectiveShop = shop_id || biller_id || store_id;
       if (effectiveShop && effectiveShop !== 'all') {
         const isNumeric = /^\d+$/.test(String(effectiveShop));
         if (isNumeric) {
           whereConditions.push('p.biller_id = ?');
           params.push(parseInt(effectiveShop));
         } else {
-          whereConditions.push('(comp.slug = ? OR comp.store_slug = ?)');
-          params.push(effectiveShop, effectiveShop);
+          whereConditions.push('(comp.slug = ? OR comp.store_slug = ? OR comp.code = ?)');
+          params.push(effectiveShop, effectiveShop, effectiveShop);
         }
-        whereConditions.push("comp.group_name = 'biller'");
-        whereConditions.push("(comp.group_id IS NULL OR comp.group_id = 0)");
       }
 
       // Text search
@@ -131,28 +129,37 @@ const ThemePublicController = {
       const [countResult] = await db.query(countSql, params);
       const total = countResult[0]?.total || 0;
 
-      // Order By clause
-      let orderBySql = 'p.featured DESC, p.id DESC';
-      if (sort_by === 'price_asc' || sort_by === 'price-low') {
+      // Order By clause — Default to p.id DESC so Public Website matches Admin Inventory -> List Products 1-to-1
+      let orderBySql = 'p.id DESC';
+      if (featured === '1' || featured === 'true' || sort_by === 'featured_only') {
+        orderBySql = 'p.featured DESC, p.id DESC';
+      } else if (sort_by === 'price_asc' || sort_by === 'price-low') {
         orderBySql = 'p.price ASC, p.id DESC';
       } else if (sort_by === 'price_desc' || sort_by === 'price-high') {
         orderBySql = 'p.price DESC, p.id DESC';
       } else if (sort_by === 'rating') {
         orderBySql = 'p.rating DESC, p.reviews_count DESC';
-      } else if (sort_by === 'newest') {
+      } else if (sort_by === 'newest' || sort_by === 'featured') {
         orderBySql = 'p.id DESC';
       } else if (sort_by === 'name') {
         orderBySql = 'p.name ASC';
       }
 
-      // Fetch products list (strictly omitting costs and ERP internals)
+      // Fetch products list unified with InventoryModel
       const dataSql = `
         SELECT 
           p.id,
           p.code,
+          p.barcode,
+          p.sku,
           p.name,
+          p.second_name,
           p.slug,
           p.price,
+          p.promo_price,
+          p.promotion,
+          p.start_date,
+          p.end_date,
           p.currency,
           p.image,
           p.category_id,
@@ -162,23 +169,33 @@ const ThemePublicController = {
           p.details,
           p.product_details,
           p.featured,
+          p.status,
           p.rating,
           p.reviews_count,
           p.moq,
           p.type,
           p.brand,
+          p.brand_id,
+          p.alert_quantity,
+          p.quantity,
           c.name AS category_name,
           c.slug AS category_slug,
+          b.name AS brand_name,
+          u.name AS unit_name,
           comp.name AS store_name,
+          comp.company AS store_company,
           comp.name AS biller_name,
           comp.slug AS store_slug,
           comp.logo AS store_logo,
+          COALESCE(comp.emenu_enabled, 0) AS store_emenu_enabled,
+          COALESCE(comp.telegram_enabled, 1) AS store_telegram_enabled,
           proj.project_name,
           COALESCE(SUM(wp.quantity), p.quantity, 0) AS in_stock
         FROM aura_products p
         LEFT JOIN aura_categories c ON p.category_id = c.id
-        LEFT JOIN aura_brands b ON (p.brand = b.id OR p.brand = b.name)
-        LEFT JOIN aura_companies comp ON p.biller_id = comp.id
+        LEFT JOIN aura_brands b ON (b.id = COALESCE(p.brand_id, p.brand) OR p.brand = b.name)
+        LEFT JOIN aura_units u ON p.unit = u.id
+        LEFT JOIN aura_companies comp ON p.biller_id = comp.id AND comp.group_name = 'biller'
         LEFT JOIN aura_projects proj ON p.project_id = proj.project_id
         LEFT JOIN aura_warehouses_products wp ON wp.product_id = p.id
         WHERE ${whereSql}
@@ -189,40 +206,175 @@ const ThemePublicController = {
 
       const [rows] = await db.query(dataSql, [...params, numLimit, offset]);
 
+      // Multi-unit and variant mapping for public products (AURA_v1 Multi-Unit Control)
+      const productIds = rows.map((p) => p.id);
+      let unitPricesByProductId = {};
+      let variantsByProductId = {};
+
+      if (productIds.length > 0) {
+        const placeholders = productIds.map(() => '?').join(',');
+        const [unitRows] = await db.query(`
+          SELECT 
+            cp.product_id,
+            u.id AS unit_id,
+            u.code,
+            u.name,
+            u.base_unit,
+            u.operator,
+            u.unit_value,
+            u.operation_value,
+            COALESCE(CAST(u.operation_value AS DECIMAL(15,4)), 1) AS unit_qty,
+            COALESCE(cp.price, 0) AS price,
+            COALESCE(cp.cost, 0) AS cost,
+            cp.product_code AS product_code
+          FROM aura_cost_price_by_units cp
+          JOIN aura_units u ON u.id = cp.unit_id
+          WHERE cp.product_id IN (${placeholders})
+          ORDER BY (u.id = u.base_unit OR u.base_unit IS NULL) DESC, cp.id ASC
+        `, productIds);
+
+        unitRows.forEach((uRow) => {
+          if (!unitPricesByProductId[uRow.product_id]) unitPricesByProductId[uRow.product_id] = [];
+          unitPricesByProductId[uRow.product_id].push({
+            id: uRow.unit_id,
+            unit_id: uRow.unit_id,
+            name: uRow.name,
+            unit_name: uRow.name,
+            code: uRow.code,
+            unit_code: uRow.code,
+            base_unit: uRow.base_unit,
+            operator: uRow.operator,
+            unit_qty: parseFloat(uRow.unit_qty) || 1,
+            price: parseFloat(uRow.price) || 0,
+            unit_price: parseFloat(uRow.price) || 0,
+            cost: parseFloat(uRow.cost) || 0,
+            unit_cost: parseFloat(uRow.cost) || 0,
+            product_code: uRow.product_code || ''
+          });
+        });
+
+        const [variantRows] = await db.query(`
+          SELECT pv.* FROM aura_product_variants pv
+          WHERE pv.product_id IN (${placeholders})
+          ORDER BY pv.id ASC
+        `, productIds);
+
+        variantRows.forEach((v) => {
+          if (!variantsByProductId[v.product_id]) variantsByProductId[v.product_id] = [];
+          variantsByProductId[v.product_id].push(v);
+        });
+      }
+
       const formatted = rows.map((p) => {
-        const price = parseFloat(p.price) || 0;
-        const stockQty = parseFloat(p.in_stock) || 0;
+        const regularPrice = parseFloat(p.price) || 0;
+        const promoPrice = p.promo_price !== null && p.promo_price !== undefined ? parseFloat(p.promo_price) : null;
+        const stockQty = Math.max(parseFloat(p.in_stock) || 0, parseFloat(p.quantity) || 0);
+        const resolvedStoreId = p.biller_id && p.biller_id !== 1 ? p.biller_id : 3;
+        const resolvedStoreName = p.store_name || p.biller_name || p.store_company || 'Aura Specialty Coffee';
+        const resolvedUnit = p.unit_name || (typeof p.unit === 'string' && isNaN(p.unit) ? p.unit : 'Pcs');
+        const resolvedBrand = p.brand_name || (typeof p.brand === 'string' && isNaN(p.brand) ? p.brand : resolvedStoreName);
+
+        // Check if promotion is currently active within the configured timeline
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        let isPromoActive = false;
+        if (Boolean(p.promotion) && promoPrice !== null && promoPrice > 0) {
+          let isWithinTimeline = true;
+          if (p.start_date) {
+            const sDate = new Date(p.start_date);
+            sDate.setHours(0, 0, 0, 0);
+            if (today < sDate) isWithinTimeline = false;
+          }
+          if (p.end_date) {
+            const eDate = new Date(p.end_date);
+            eDate.setHours(23, 59, 59, 999);
+            if (today > eDate) isWithinTimeline = false;
+          }
+          isPromoActive = isWithinTimeline;
+        }
+
+        const effectivePrice = isPromoActive ? promoPrice : regularPrice;
+        const effectiveOriginalPrice = isPromoActive
+          ? regularPrice
+          : (regularPrice > 0 ? Number((regularPrice * 1.25).toFixed(2)) : null);
+        const discountPercent = isPromoActive && regularPrice > promoPrice
+          ? Math.round(((regularPrice - promoPrice) / regularPrice) * 100)
+          : (effectiveOriginalPrice && effectiveOriginalPrice > effectivePrice
+            ? Math.round(((effectiveOriginalPrice - effectivePrice) / effectiveOriginalPrice) * 100)
+            : 0);
+
+        const pUnits = unitPricesByProductId[p.id] || [];
+        const resolvedUnits = pUnits.length > 0 ? pUnits : [
+          {
+            id: p.unit || 1,
+            unit_id: p.unit || 1,
+            name: resolvedUnit,
+            unit_name: resolvedUnit,
+            code: p.code || 'pcs',
+            unit_code: p.code || 'pcs',
+            unit_qty: 1,
+            price: effectivePrice,
+            unit_price: effectivePrice,
+            cost: parseFloat(p.cost) || 0,
+            unit_cost: parseFloat(p.cost) || 0,
+            product_code: p.code || ''
+          }
+        ];
+
         return {
           id: p.id,
           key: p.id,
           code: p.code || '',
+          barcode: p.barcode || p.code || '',
+          sku: p.sku || p.code || '',
           name: p.name || 'Untitled Product',
+          second_name: p.second_name || '',
           slug: p.slug || `prod-${p.id}`,
-          price: price,
-          originalPrice: Number((price * 1.25).toFixed(2)),
+          price: effectivePrice,
+          regular_price: regularPrice,
+          regularPrice: regularPrice,
+          promo_price: promoPrice,
+          promoPrice: promoPrice,
+          promotion: isPromoActive ? 1 : 0,
+          is_promo: isPromoActive,
+          isPromoActive: isPromoActive,
+          start_date: p.start_date ? new Date(p.start_date).toISOString().slice(0, 10) : null,
+          end_date: p.end_date ? new Date(p.end_date).toISOString().slice(0, 10) : null,
+          originalPrice: effectiveOriginalPrice,
+          discountPercent: discountPercent,
           currency: p.currency || 'USD',
-          image: formatImageUrl(p.image),
+          image: formatImageUrl(p.image) || '/assets/uploads/no_image.png',
           category_id: p.category_id,
           category: p.category_name || 'General',
+          category_name: p.category_name || 'General',
           categorySlug: p.category_slug || 'general',
-          brand: p.brand || p.store_name || 'Aura Partner',
-          biller_id: p.biller_id,
-          storeId: p.biller_id,
-          shop_id: p.biller_id,
-          shopId: p.biller_id,
-          billerName: p.biller_name || p.store_name || `Store #${p.biller_id}`,
-          shopName: p.store_name || p.biller_name || `Store #${p.biller_id}`,
-          storeName: p.store_name || p.biller_name || `Store #${p.biller_id}`,
-          store_name: p.store_name || p.biller_name || `Store #${p.biller_id}`,
-          storeSlug: p.store_slug || `store-${p.biller_id}`,
+          brand_id: p.brand_id || p.brand || null,
+          brand: resolvedBrand,
+          brand_name: resolvedBrand,
+          biller_id: resolvedStoreId,
+          storeId: resolvedStoreId,
+          shop_id: resolvedStoreId,
+          shopId: resolvedStoreId,
+          billerName: resolvedStoreName,
+          biller_name: resolvedStoreName,
+          shopName: resolvedStoreName,
+          storeName: resolvedStoreName,
+          store_name: resolvedStoreName,
+          storeSlug: p.store_slug || `store-${resolvedStoreId}`,
+          store_emenu_enabled: Boolean(Number(p.store_emenu_enabled)),
+          storeEmenuEnabled: Boolean(Number(p.store_emenu_enabled)),
+          store_telegram_enabled: p.store_telegram_enabled === undefined ? true : Boolean(Number(p.store_telegram_enabled)),
+          storeTelegramEnabled: p.store_telegram_enabled === undefined ? true : Boolean(Number(p.store_telegram_enabled)),
           project_id: p.project_id || null,
           projectName: p.project_name || '',
-          seller: p.store_name || 'Aura Partner',
+          seller: resolvedStoreName,
           sellerSlug: p.store_slug || 'sbc-store',
           sellerLogo: p.store_logo || null,
           details: p.details || p.product_details || '',
           description: p.details || p.product_details || '',
           featured: Boolean(p.featured),
+          status: p.status === 0 ? 'inactive' : 'active',
+          visibleOnWebsite: p.status !== 0,
           rating: parseFloat(p.rating) || 5.0,
           reviews: parseInt(p.reviews_count) || 0,
           reviewsCount: parseInt(p.reviews_count) || 0,
@@ -230,19 +382,35 @@ const ThemePublicController = {
           inStock: stockQty > 0,
           stock: stockQty,
           stockCount: stockQty,
-          unit: p.unit || 'unit'
+          quantity: stockQty,
+          alert_quantity: parseFloat(p.alert_quantity) || 10,
+          type: p.type || 'standard',
+          unit_id: p.unit,
+          unit: resolvedUnit,
+          unit_name: resolvedUnit,
+          unit_prices: resolvedUnits,
+          units: resolvedUnits,
+          variants: variantsByProductId[p.id] || []
         };
+      });
+
+      // Defensive deduplication to ensure unique product IDs across complex joins
+      const seenProductIds = new Set();
+      const uniqueFormatted = formatted.filter((p) => {
+        if (!p || !p.id || seenProductIds.has(p.id)) return false;
+        seenProductIds.add(p.id);
+        return true;
       });
 
       return res.status(200).json({
         success: true,
         status: true,
-        data: formatted,
-        products: formatted,
+        data: uniqueFormatted,
+        products: uniqueFormatted,
         pagination: {
           page: numPage,
           limit: numLimit,
-          total,
+          total: uniqueFormatted.length,
           totalPages: Math.ceil(total / numLimit)
         }
       });
@@ -263,7 +431,7 @@ const ThemePublicController = {
 
       let query = `
         SELECT 
-          p.id, p.code, p.name, p.slug, p.price, p.currency, p.image,
+          p.id, p.code, p.name, p.slug, p.price, p.promo_price, p.promotion, p.start_date, p.end_date, p.currency, p.image,
           p.category_id, p.biller_id, p.unit, p.details, p.product_details,
           p.featured, p.rating, p.reviews_count, p.moq, p.type, p.brand,
           c.name AS category_name, c.slug AS category_slug,
@@ -286,8 +454,34 @@ const ThemePublicController = {
       }
 
       const p = rows[0];
-      const price = parseFloat(p.price) || 0;
+      const regularPrice = parseFloat(p.price) || 0;
+      const promoPrice = p.promo_price !== null && p.promo_price !== undefined ? parseFloat(p.promo_price) : null;
       const stockQty = parseFloat(p.in_stock) || 0;
+
+      // Promotion timeline check
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      let isPromoActive = false;
+      if (Boolean(p.promotion) && promoPrice !== null && promoPrice > 0) {
+        let isWithin = true;
+        if (p.start_date) {
+          const s = new Date(p.start_date);
+          s.setHours(0, 0, 0, 0);
+          if (today < s) isWithin = false;
+        }
+        if (p.end_date) {
+          const e = new Date(p.end_date);
+          e.setHours(23, 59, 59, 999);
+          if (today > e) isWithin = false;
+        }
+        isPromoActive = isWithin;
+      }
+
+      const effectivePrice = isPromoActive ? promoPrice : regularPrice;
+      const effectiveOriginalPrice = isPromoActive ? regularPrice : Number((regularPrice * 1.25).toFixed(2));
+      const discountPercent = isPromoActive && regularPrice > promoPrice
+        ? Math.round(((regularPrice - promoPrice) / regularPrice) * 100)
+        : Math.round(((effectiveOriginalPrice - effectivePrice) / effectiveOriginalPrice) * 100);
 
       // Fetch photos from aura_product_photos if available
       const [photos] = await db.query('SELECT photo FROM aura_product_photos WHERE product_id = ?', [p.id]);
@@ -296,13 +490,69 @@ const ThemePublicController = {
         photoUrls.push(formatImageUrl(p.image));
       }
 
-      // Fetch units from aura_product_units
-      const [units] = await db.query(`
-        SELECT u.id, u.name, pu.unit_price, pu.unit_qty
-        FROM aura_product_units pu
-        LEFT JOIN aura_units u ON pu.unit_id = u.id
-        WHERE pu.product_id = ?
+      // Fetch multi-units from aura_cost_price_by_units joined with aura_units
+      const [unitRows] = await db.query(`
+        SELECT 
+          cp.product_id,
+          u.id AS unit_id,
+          u.code,
+          u.name,
+          u.base_unit,
+          u.operator,
+          u.unit_value,
+          u.operation_value,
+          COALESCE(CAST(u.operation_value AS DECIMAL(15,4)), 1) AS unit_qty,
+          COALESCE(cp.price, 0) AS price,
+          COALESCE(cp.cost, 0) AS cost,
+          cp.product_code AS product_code
+        FROM aura_cost_price_by_units cp
+        JOIN aura_units u ON u.id = cp.unit_id
+        WHERE cp.product_id = ?
+        ORDER BY (u.id = u.base_unit OR u.base_unit IS NULL) DESC, cp.id ASC
       `, [p.id]);
+
+      let pUnits = unitRows.map((uRow) => ({
+        id: uRow.unit_id,
+        unit_id: uRow.unit_id,
+        name: uRow.name,
+        unit_name: uRow.name,
+        code: uRow.code,
+        unit_code: uRow.code,
+        base_unit: uRow.base_unit,
+        operator: uRow.operator,
+        unit_qty: parseFloat(uRow.unit_qty) || 1,
+        price: parseFloat(uRow.price) || 0,
+        unit_price: parseFloat(uRow.price) || 0,
+        cost: parseFloat(uRow.cost) || 0,
+        unit_cost: parseFloat(uRow.cost) || 0,
+        product_code: uRow.product_code || ''
+      }));
+
+      if (pUnits.length === 0) {
+        // Fallback to base unit from aura_units
+        const [baseUnitRows] = await db.query('SELECT id, name, code FROM aura_units WHERE id = ? LIMIT 1', [p.unit]);
+        const bName = baseUnitRows[0]?.name || 'Unit';
+        const bCode = baseUnitRows[0]?.code || 'pcs';
+        pUnits = [
+          {
+            id: p.unit || 1,
+            unit_id: p.unit || 1,
+            name: bName,
+            unit_name: bName,
+            code: bCode,
+            unit_code: bCode,
+            unit_qty: 1,
+            price: effectivePrice,
+            unit_price: effectivePrice,
+            cost: 0,
+            unit_cost: 0,
+            product_code: p.code || ''
+          }
+        ];
+      }
+
+      // Fetch product variants
+      const [variants] = await db.query('SELECT * FROM aura_product_variants WHERE product_id = ? ORDER BY id ASC', [p.id]);
 
       const formatted = {
         id: p.id,
@@ -310,8 +560,18 @@ const ThemePublicController = {
         code: p.code || '',
         name: p.name,
         slug: p.slug || `prod-${p.id}`,
-        price: price,
-        originalPrice: Number((price * 1.25).toFixed(2)),
+        price: effectivePrice,
+        regular_price: regularPrice,
+        regularPrice: regularPrice,
+        promo_price: promoPrice,
+        promoPrice: promoPrice,
+        promotion: isPromoActive ? 1 : 0,
+        is_promo: isPromoActive,
+        isPromoActive: isPromoActive,
+        start_date: p.start_date ? new Date(p.start_date).toISOString().slice(0, 10) : null,
+        end_date: p.end_date ? new Date(p.end_date).toISOString().slice(0, 10) : null,
+        originalPrice: effectiveOriginalPrice,
+        discountPercent: discountPercent,
         currency: p.currency || 'USD',
         image: formatImageUrl(p.image),
         photos: photoUrls,
@@ -330,7 +590,9 @@ const ThemePublicController = {
         inStock: stockQty > 0,
         stock: stockQty,
         stockCount: stockQty,
-        units: units,
+        units: pUnits,
+        unit_prices: pUnits,
+        variants: variants,
         shop: {
           id: p.store_slug || p.company_id,
           storeId: p.company_id,
@@ -437,7 +699,7 @@ const ThemePublicController = {
    */
   async getShops(req, res) {
     try {
-      const { search, branch } = req.query;
+      const { search, branch, emenu } = req.query;
 
       // Strictly stores from companies table where group_name = 'biller' and group_id IS NULL
       let whereConditions = [
@@ -445,6 +707,14 @@ const ThemePublicController = {
         "c.group_id IS NULL"
       ];
       const params = [];
+
+      if (emenu === '1' || emenu === 'true') {
+        whereConditions.push('COALESCE(c.emenu_enabled, 0) = 1');
+      }
+
+      if (req.query.telegram === '1' || req.query.telegram === 'true') {
+        whereConditions.push('COALESCE(c.telegram_enabled, 1) = 1');
+      }
 
       if (search && search.trim() !== '') {
         whereConditions.push('(c.name LIKE ? OR c.company LIKE ? OR c.slug LIKE ? OR c.tagline LIKE ?)');
@@ -465,6 +735,10 @@ const ThemePublicController = {
           c.phone, c.email, c.city, c.country, c.logo, c.banner, c.theme_color,
           c.currency_code, c.currency_symbol, c.tagline, c.rating, c.reviews_count,
           c.operating_hours, c.group_name,
+          COALESCE(c.emenu_enabled, 0) AS emenu_enabled,
+          COALESCE(c.telegram_enabled, 1) AS telegram_enabled,
+          COALESCE(c.pos_mode, 'inherit') AS pos_mode,
+          c.pos_has_table, c.pos_has_room, c.pos_has_emenu, c.pos_has_kitchen,
           COUNT(DISTINCT p.id) AS products_count
         FROM aura_companies c
         LEFT JOIN aura_products p ON p.biller_id = c.id AND p.status = 1
@@ -498,6 +772,13 @@ const ThemePublicController = {
         productsCount: parseInt(s.products_count) || 0,
         operating_hours: s.operating_hours || '8:00 AM - 9:00 PM',
         role: 'Direct Biller Store',
+        emenu_enabled: Boolean(Number(s.emenu_enabled)),
+        telegram_enabled: s.telegram_enabled === undefined ? true : Boolean(Number(s.telegram_enabled)),
+        pos_mode: s.pos_mode || 'inherit',
+        pos_has_table: s.pos_has_table === null || s.pos_has_table === undefined ? null : Boolean(Number(s.pos_has_table)),
+        pos_has_room: s.pos_has_room === null || s.pos_has_room === undefined ? null : Boolean(Number(s.pos_has_room)),
+        pos_has_emenu: s.pos_has_emenu === null || s.pos_has_emenu === undefined ? null : Boolean(Number(s.pos_has_emenu)),
+        pos_has_kitchen: s.pos_has_kitchen === null || s.pos_has_kitchen === undefined ? null : Boolean(Number(s.pos_has_kitchen)),
         is_active: 1,
         is_open: true
       }));
@@ -530,6 +811,10 @@ const ThemePublicController = {
           c.phone, c.email, c.city, c.country, c.logo, c.banner, c.theme_color,
           c.currency_code, c.currency_symbol, c.tagline, c.rating, c.reviews_count,
           c.operating_hours, c.group_name,
+          COALESCE(c.emenu_enabled, 0) AS emenu_enabled,
+          COALESCE(c.telegram_enabled, 1) AS telegram_enabled,
+          COALESCE(c.pos_mode, 'inherit') AS pos_mode,
+          c.pos_has_table, c.pos_has_room, c.pos_has_emenu, c.pos_has_kitchen,
           COUNT(DISTINCT p.id) AS products_count
         FROM aura_companies c
         LEFT JOIN aura_products p ON p.biller_id = c.id AND p.status = 1
@@ -570,6 +855,13 @@ const ThemePublicController = {
         operating_hours: s.operating_hours || '8:00 AM - 9:00 PM',
         specialties: ['Direct Store', 'Live Kitchen Dispatch', 'Instant Checkout'],
         role: 'Direct Biller Store',
+        emenu_enabled: Boolean(Number(s.emenu_enabled)),
+        telegram_enabled: s.telegram_enabled === undefined ? true : Boolean(Number(s.telegram_enabled)),
+        pos_mode: s.pos_mode || 'inherit',
+        pos_has_table: s.pos_has_table === null || s.pos_has_table === undefined ? null : Boolean(Number(s.pos_has_table)),
+        pos_has_room: s.pos_has_room === null || s.pos_has_room === undefined ? null : Boolean(Number(s.pos_has_room)),
+        pos_has_emenu: s.pos_has_emenu === null || s.pos_has_emenu === undefined ? null : Boolean(Number(s.pos_has_emenu)),
+        pos_has_kitchen: s.pos_has_kitchen === null || s.pos_has_kitchen === undefined ? null : Boolean(Number(s.pos_has_kitchen)),
         is_active: 1,
         is_open: true
       };
@@ -653,6 +945,16 @@ const ThemePublicController = {
       });
 
       const shop = shopSettings[0] || {};
+      let adminLoginUi = null;
+      if (themeMap.admin_login_ui) {
+        try {
+          adminLoginUi = typeof themeMap.admin_login_ui === 'string'
+            ? JSON.parse(themeMap.admin_login_ui)
+            : themeMap.admin_login_ui;
+        } catch (_) {
+          adminLoginUi = null;
+        }
+      }
 
       const data = {
         shopName: themeMap.site_name || shop.shop_name || 'Aura Supply',
@@ -668,7 +970,20 @@ const ThemePublicController = {
         primaryColor: themeMap.theme_primary_color || '#2F6FED',
         accentColor: themeMap.theme_accent_color || '#FF7A3D',
         currency: themeMap.currency_default || 'USD',
-        cookieMessage: shop.cookie_message || 'We use cookies to ensure optimal procurement experience.'
+        cookieMessage: shop.cookie_message || 'We use cookies to ensure optimal procurement experience.',
+        storefront_title: themeMap.site_name || shop.shop_name || 'AURA B2B & Multi-Store Supply',
+        support_phone: themeMap.contact_phone || shop.phone || '+855 12 345 678',
+        support_email: themeMap.contact_email || shop.email || 'support@aurasupply.com',
+        owner_telegram_username: themeMap.owner_telegram_username || '@AuraOwner',
+        owner_telegram_phone: themeMap.owner_telegram_phone || '+855 12 345 678',
+        telegram_bot_username: themeMap.telegram_bot_username || '@AuraSupplyOrderBot',
+        facebook_url: themeMap.facebook_url || shop.facebook || 'https://facebook.com/aurasupply',
+        announcement_bar: themeMap.announcement_bar || '',
+        min_order_amount: themeMap.min_order_amount ? Number(themeMap.min_order_amount) : 10,
+        free_delivery_threshold: themeMap.free_delivery_threshold ? Number(themeMap.free_delivery_threshold) : 50,
+        exchange_rate_khr: themeMap.exchange_rate_khr ? Number(themeMap.exchange_rate_khr) : 4100,
+        ...themeMap,
+        admin_login_ui: adminLoginUi
       };
 
       return res.status(200).json({
@@ -881,8 +1196,52 @@ const ThemePublicController = {
   },
 
   /**
+   * GET /api/emenu/tables
+   * Public read-only list of restaurant tables & floors for QR eMenu table resolution
+   */
+  async getEmenuTables(req, res) {
+    try {
+      const emenuActive = await isEmenuModuleActive();
+      if (!emenuActive) {
+        return res.status(403).json({
+          success: false,
+          status: false,
+          message: 'eMenu module is currently disabled.'
+        });
+      }
+
+      const [floors] = await db.query('SELECT id, name FROM aura_floors ORDER BY id ASC');
+      const [rawTables] = await db.query(`
+        SELECT
+          n.note_id AS id,
+          n.note_id,
+          n.name,
+          n.floor,
+          COALESCE(f.name, n.floor, 'Main Area') AS floor_name,
+          COALESCE(n.customer_qty, 4) AS seats,
+          LOWER(COALESCE(n.type, 'table')) AS type,
+          COALESCE(n.qr_code, '') AS qr_code
+        FROM aura_suspended_note n
+        LEFT JOIN aura_floors f ON f.id = n.floor
+        ORDER BY n.floor ASC, n.note_id ASC
+      `);
+
+      return res.status(200).json({
+        success: true,
+        status: true,
+        floors: floors || [],
+        tables: rawTables || []
+      });
+    } catch (err) {
+      console.error('[ThemePublicController.getEmenuTables]', err);
+      return sendError(res, err.message, 500);
+    }
+  },
+
+  /**
    * POST /api/orders
-   * Place commercial procurement order into aura_sales_order & aura_sales
+   * Place commercial procurement or eMenu QR table order into aura_sales_order, aura_sales,
+   * and (for dine-in table QR orders) sync live into POS aura_suspended_bills + Kitchen Display.
    */
   async submitOrder(req, res) {
     try {
@@ -892,7 +1251,12 @@ const ThemePublicController = {
         deliveryMethod = 'standard',
         paymentMethod = 'khqr',
         notes = '',
-        poNumber = ''
+        poNumber = '',
+        table_id = null,
+        table_name = '',
+        biller_id = null,
+        biller_name = '',
+        source = ''
       } = req.body;
 
       if (!items || items.length === 0) {
@@ -905,6 +1269,21 @@ const ThemePublicController = {
       const customerEmail = customer.email || 'client@auraglobal.com';
       const customerAddress = customer.address || 'Phnom Penh';
 
+      const normalizedDelivery = String(deliveryMethod || 'standard').toLowerCase();
+      const isEmenuOrder = source === 'emenu_table_qr' || normalizedDelivery === 'dine-in' || normalizedDelivery === 'takeaway';
+
+      // Resolve store / biller cleanly
+      let effectiveBillerId = Number(biller_id) || Number(items[0]?.shop_id) || 3;
+      let effectiveBillerName = biller_name || 'Aura Specialty Coffee';
+      if (effectiveBillerId && !biller_name) {
+        try {
+          const [bRows] = await db.query('SELECT id, name, company FROM aura_companies WHERE id = ? LIMIT 1', [effectiveBillerId]);
+          if (bRows && bRows[0]) {
+            effectiveBillerName = bRows[0].name || bRows[0].company || effectiveBillerName;
+          }
+        } catch (_) {}
+      }
+
       // Calculate totals
       let subtotal = 0;
       for (const item of items) {
@@ -913,11 +1292,23 @@ const ThemePublicController = {
         subtotal += itemQty * itemPrice;
       }
 
-      // Volume bulk discount
-      const bulkDiscount = subtotal >= 500 ? Number((subtotal * 0.10).toFixed(2)) : subtotal >= 200 ? Number((subtotal * 0.05).toFixed(2)) : 0;
+      // Volume bulk discount (commercial orders only; eMenu orders use direct menu prices)
+      const bulkDiscount = isEmenuOrder
+        ? 0
+        : subtotal >= 500
+          ? Number((subtotal * 0.10).toFixed(2))
+          : subtotal >= 200
+            ? Number((subtotal * 0.05).toFixed(2))
+            : 0;
       const taxable = Math.max(0, subtotal - bulkDiscount);
-      const tax = Number((taxable * 0.1).toFixed(2));
-      const shipping = deliveryMethod === 'pickup' ? 0 : deliveryMethod === 'express' ? 15 : subtotal >= 100 ? 0 : 10;
+      const tax = isEmenuOrder ? 0 : Number((taxable * 0.1).toFixed(2));
+      const shipping = (normalizedDelivery === 'pickup' || normalizedDelivery === 'dine-in' || normalizedDelivery === 'takeaway')
+        ? 0
+        : normalizedDelivery === 'express'
+          ? 15
+          : subtotal >= 100
+            ? 0
+            : 10;
       const grandTotal = Number((taxable + tax + shipping).toFixed(2));
 
       // 1. Insert into aura_sales_order
@@ -927,9 +1318,13 @@ const ThemePublicController = {
           total, product_discount, total_discount, order_tax, total_tax, shipping,
           grand_total, sale_status, order_status, payment_status, total_items,
           created_by, note, payment_method, updated_at
-        ) VALUES (?, NOW(), 2, ?, 3, 'Aura Specialty Coffee', 1, ?, 0, ?, ?, ?, ?, ?, 'completed', 'completed', 'paid', ?, 1, ?, ?, NOW())
+        ) VALUES (?, NOW(), 2, ?, ?, ?, 1, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, NOW())
       `, [
-        orderRef, customerName, subtotal, bulkDiscount, tax, tax, shipping, grandTotal,
+        orderRef, customerName, effectiveBillerId, effectiveBillerName,
+        subtotal, bulkDiscount, tax, tax, shipping, grandTotal,
+        isEmenuOrder ? 'pending' : 'completed',
+        isEmenuOrder ? 'pending' : 'completed',
+        isEmenuOrder ? 'pending' : 'paid',
         items.length, notes || customer.notes || '', paymentMethod
       ]);
 
@@ -960,11 +1355,15 @@ const ThemePublicController = {
           warehouse_id, total, product_discount, total_discount, total_tax, shipping,
           grand_total, sale_status, payment_status, total_items, created_by, note,
           payment_method, paid
-        ) VALUES (?, ?, ?, NOW(), 2, ?, 3, 'Aura Specialty Coffee', 1, ?, 0, ?, ?, ?, ?, 'completed', 'paid', ?, 1, ?, ?, ?)
+        ) VALUES (?, ?, ?, NOW(), 2, ?, ?, ?, 1, ?, 0, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
       `, [
         salesOrderId, orderRef, poNumber || customer.poNumber || `PO-${Date.now()}`,
-        customerName, subtotal, bulkDiscount, tax, shipping, grandTotal,
-        items.length, notes || '', paymentMethod, grandTotal
+        customerName, effectiveBillerId, effectiveBillerName,
+        subtotal, bulkDiscount, tax, shipping, grandTotal,
+        isEmenuOrder ? 'pending' : 'completed',
+        isEmenuOrder ? 'pending' : 'paid',
+        items.length, notes || '', paymentMethod,
+        isEmenuOrder ? 0 : grandTotal
       ]);
 
       const saleId = saleResult.insertId;
@@ -986,11 +1385,98 @@ const ThemePublicController = {
         ]);
       }
 
+      // 4. For eMenu Table / Takeaway QR Orders, sync into POS live orders & Kitchen Display!
+      let posSuspendId = null;
+      if (isEmenuOrder && (normalizedDelivery === 'dine-in' || normalizedDelivery === 'takeaway')) {
+        try {
+          const isTakeaway = normalizedDelivery === 'takeaway';
+          let resolvedTableId = !isTakeaway && table_id ? Number(table_id) : null;
+          let resolvedTableName = isTakeaway ? 'Takeaway / Walk-in' : String(table_name || '').trim();
+
+          if (!isTakeaway && resolvedTableId) {
+            const [tRows] = await db.query('SELECT note_id, name FROM aura_suspended_note WHERE note_id = ? LIMIT 1', [resolvedTableId]);
+            if (tRows && tRows[0]) {
+              resolvedTableId = tRows[0].note_id;
+              resolvedTableName = tRows[0].name;
+            }
+          } else if (!isTakeaway && resolvedTableName) {
+            const [tRows] = await db.query('SELECT note_id, name FROM aura_suspended_note WHERE LOWER(name) = LOWER(?) LIMIT 1', [resolvedTableName]);
+            if (tRows && tRows[0]) {
+              resolvedTableId = tRows[0].note_id;
+              resolvedTableName = tRows[0].name;
+            }
+          }
+
+          if (isTakeaway || resolvedTableId || resolvedTableName) {
+            const qrRef = isTakeaway
+              ? `TK-${Date.now().toString().slice(-6)}`
+              : `QR-${Date.now().toString().slice(-6)}`;
+            const subLabel = isTakeaway ? 'Takeaway QR' : 'eMenu QR';
+            const noteLabel = isTakeaway
+              ? `Takeaway QR (${customerName})`
+              : `${resolvedTableName || `Table #${resolvedTableId}`} (eMenu QR)`;
+            const [billRes] = await db.query(`
+              INSERT INTO aura_suspended_bills
+              (date, refer, customer_id, customer, count, total, original_price, biller_id, warehouse_id, created_by, suspend_note, table_id, table_name, sub_bill_name, bill_status)
+              VALUES (NOW(), ?, 2, ?, ?, ?, ?, ?, 1, 1, ?, ?, ?, ?, 'open')
+            `, [
+              qrRef,
+              customerName,
+              items.length,
+              grandTotal,
+              grandTotal,
+              effectiveBillerId,
+              noteLabel,
+              isTakeaway ? null : (resolvedTableId || null),
+              resolvedTableName || `Table #${resolvedTableId}`,
+              subLabel
+            ]);
+            posSuspendId = billRes.insertId;
+
+            for (const item of items) {
+              const qty = parseFloat(item.quantity) || 1;
+              const price = parseFloat(item.price) || 0;
+              const lineSub = qty * price;
+              const comment = [item.variantLabel, item.note, notes].filter(Boolean).join(' • ').slice(0, 240);
+              await db.query(`
+                INSERT INTO aura_suspended_items
+                (suspend_id, product_id, product_code, product_name, net_unit_price, unit_price, real_unit_price, original_price, unit_quantity, quantity, subtotal, product_unit_id, product_unit_code, warehouse_id, comment, status)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'pending')
+              `, [
+                posSuspendId,
+                item.id || 0,
+                item.code || `PRD-${item.id || 0}`,
+                item.name || 'Item',
+                price,
+                price,
+                price,
+                price,
+                qty,
+                qty,
+                lineSub,
+                item.unit_id || null,
+                item.unit_name || 'pcs',
+                comment
+              ]);
+            }
+
+            if (!isTakeaway && resolvedTableId) {
+              await db.query('UPDATE aura_suspended_note SET status = 1 WHERE note_id = ?', [resolvedTableId]);
+            }
+          }
+        } catch (posSyncErr) {
+          console.warn('[ThemePublicController.submitOrder] POS table sync warning:', posSyncErr.message);
+        }
+      }
+
       const orderData = {
         orderId: orderRef,
         reference_no: orderRef,
         salesOrderId,
         saleId,
+        posSuspendId,
+        tableId: table_id || null,
+        tableName: table_name || null,
         createdAt: new Date().toISOString(),
         customer: {
           name: customerName,
@@ -1014,7 +1500,9 @@ const ThemePublicController = {
       return res.status(201).json({
         success: true,
         status: true,
-        message: `Commercial Order ${orderRef} placed successfully!`,
+        message: isEmenuOrder
+          ? `Table Order ${orderRef} sent to POS & Kitchen!`
+          : `Commercial Order ${orderRef} placed successfully!`,
         data: orderData,
         order: orderData
       });
@@ -1081,10 +1569,17 @@ const ThemePublicController = {
    */
   async getCurrencies(req, res) {
     try {
-      const [rows] = await db.query('SELECT id, code, name, rate, symbol FROM aura_currencies ORDER BY id ASC');
+      let defaultCurrency = 'USD';
+      try {
+        const [setRows] = await db.query('SELECT default_currency FROM aura_settings WHERE setting_id = 1 LIMIT 1');
+        if (setRows[0]?.default_currency) defaultCurrency = setRows[0].default_currency;
+      } catch (_) {}
+
+      const [rows] = await db.query('SELECT id, code, name, rate, symbol FROM aura_currencies ORDER BY (CASE WHEN code = ? THEN 0 ELSE 1 END), id ASC', [defaultCurrency]);
       return res.status(200).json({
         success: true,
         status: true,
+        default_currency: defaultCurrency,
         data: rows,
         currencies: rows
       });
@@ -1317,7 +1812,13 @@ const ThemePublicController = {
    */
   async getWarehouses(req, res) {
     try {
-      const [wh] = await db.query(`SELECT id, code, name, address FROM aura_warehouses ORDER BY id ASC`);
+      const [wh] = await db.query(`
+        SELECT id, code, name, address, parent_id, COALESCE(is_group, 0) AS is_group,
+               biller_id, saleable, COALESCE(status, 'active') AS status
+        FROM aura_warehouses
+        WHERE COALESCE(status, 'active') = 'active'
+        ORDER BY COALESCE(is_group, 0) DESC, COALESCE(parent_id, id) ASC, id ASC
+      `);
       return sendSuccess(res, wh, 'Warehouses fetched successfully');
     } catch (err) {
       return sendSuccess(res, [
@@ -1328,190 +1829,419 @@ const ThemePublicController = {
   },
 
   /**
-   * POST /api/products (Create Product with all multi-tab fields)
+   * POST /api/products (Delegates directly to InventoryModel.createProduct — Single Source of Truth)
    */
   async createProduct(req, res) {
     try {
-      const {
-        name,
-        code,
-        barcode,
-        type = 'standard',
-        category_id,
-        unit = 1,
-        purchase_unit = 1,
-        sale_unit = 1,
-        currency = 'DOLLAR',
-        price = 0,
-        cost = 0,
-        biller_id,
-        project_id,
-        image,
-        gallery = [],
-        item_code,
-        serial_no,
-        max_serial,
-        batch_numer,
-        second_name,
-        weight,
-        barcode_symbology = 'Code128',
-        brand,
-        tax_rate,
-        tax_method = 'exclusive',
-        alert_quantity = 10,
-        expiry_alert_days,
-        stock_type,
-        details,
-        product_details,
-        supplier1,
-        supplier1price,
-        supplier1_part_no,
-        promotion,
-        promo_price,
-        start_date,
-        end_date,
-        variants = [],
-        quantity = 50,
-        warehouse_id = 1
-      } = req.body;
-
-      if (!name) {
-        return sendError(res, 'Product name is required', 400);
-      }
-
-      const generatedCode = code || barcode || `PRD-${Date.now().toString().slice(-6)}`;
-      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') + '-' + Date.now().toString().slice(-4);
-
-      const [insertResult] = await db.query(`
-        INSERT INTO aura_products (
-          code, name, type, category_id, unit, purchase_unit, sale_unit, currency,
-          price, cost, biller_id, project_id, image, slug, item_code, serial_no,
-          max_serial, batch_numer, second_name, weight, barcode_symbology, brand,
-          tax_rate, tax_method, alert_quantity, expiry_alert_days, stock_type,
-          details, product_details, supplier1, supplier1price, supplier1_part_no,
-          promotion, promo_price, start_date, end_date, status
-        ) VALUES (
-          ?, ?, ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, 1
-        )
-      `, [
-        generatedCode, name, type, category_id || 1, unit, purchase_unit, sale_unit, currency,
-        price, cost, biller_id || 3, project_id || null, image || '', slug, item_code || '', serial_no || '',
-        max_serial || '', batch_numer || '', second_name || '', weight || '', barcode_symbology, brand || null,
-        tax_rate || null, tax_method, alert_quantity, expiry_alert_days || null, stock_type || null,
-        details || '', product_details || '', supplier1 || '', supplier1price || 0, supplier1_part_no || '',
-        promotion ? 1 : 0, promo_price || null, start_date || null, end_date || null
-      ]);
-
-      const newProductId = insertResult.insertId;
-
-      // Warehouse Stock
-      await db.query(`
-        INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost)
-        VALUES (?, ?, ?, ?)
-        ON DUPLICATE KEY UPDATE quantity = VALUES(quantity), avg_cost = VALUES(avg_cost)
-      `, [newProductId, warehouse_id, quantity, cost]);
-
-      // Gallery Photos
-      if (Array.isArray(gallery) && gallery.length > 0) {
-        for (const photoUrl of gallery) {
-          if (photoUrl && String(photoUrl).trim()) {
-            await db.query(`INSERT INTO aura_product_photos (product_id, photo) VALUES (?, ?)`, [newProductId, String(photoUrl).trim()]);
-          }
-        }
-      }
-
-      // Variants
-      if (Array.isArray(variants) && variants.length > 0) {
-        for (const v of variants) {
-          if (v && v.name) {
-            await db.query(`
-              INSERT INTO aura_product_variants (product_id, name, cost, price, quantity)
-              VALUES (?, ?, ?, ?, ?)
-            `, [newProductId, v.name, cost, v.price || price, v.quantity || 10]);
-          }
-        }
-      }
-
-      return sendSuccess(res, {
-        id: newProductId,
-        code: generatedCode,
-        name,
-        slug,
-        price,
-        biller_id,
-        project_id
-      }, 'Product created successfully', null, 201);
+      const created = await InventoryModel.createProduct(req.body);
+      return sendSuccess(res, created, 'Product created successfully in Inventory', null, 201);
     } catch (err) {
       console.error('[ThemePublicController.createProduct]', err);
-      return sendError(res, 'Failed to create product: ' + err.message, 500);
+      return sendError(res, 'Failed to create product: ' + err.message, 400);
     }
   },
 
   /**
-   * PUT /api/products/:id (Update Product)
+   * PUT /api/products/:id (Delegates directly to InventoryModel.updateProduct — Single Source of Truth)
    */
   async updateProduct(req, res) {
     try {
       const { id } = req.params;
-      const data = req.body;
+      const updated = await InventoryModel.updateProduct(id, req.body);
+      return sendSuccess(res, updated, 'Product updated successfully in Inventory');
+    } catch (err) {
+      console.error('[ThemePublicController.updateProduct]', err);
+      return sendError(res, 'Failed to update product: ' + err.message, 400);
+    }
+  },
 
-      const [existing] = await db.query('SELECT id FROM aura_products WHERE id = ?', [id]);
-      if (!existing || existing.length === 0) {
-        return sendError(res, 'Product not found', 404);
+  /**
+   * POST /api/shops & PUT /api/shops/:id — Save Store (aura_companies where group_name = 'biller')
+   */
+  async saveShop(req, res) {
+    try {
+      const id = req.params.id || req.body.id;
+      const {
+        name,
+        company,
+        code,
+        slug,
+        tagline,
+        summary,
+        address,
+        city = 'Phnom Penh',
+        phone = '',
+        email = '',
+        logo = null,
+        banner = null,
+        heroImage = null,
+        theme_color = '#2563eb',
+        operating_hours = '8:00 AM - 9:00 PM',
+        emenu_enabled,
+        telegram_enabled
+      } = req.body;
+
+      if (!name || !String(name).trim()) {
+        return sendError(res, 'Store name is required', 400);
       }
 
-      const updates = [];
-      const params = [];
+      const cleanName = String(name).trim();
+      const cleanSlug = (slug || code || cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-')).replace(/(^-|-$)/g, '');
+      const cleanTagline = tagline || summary || 'Official Verified Partner Store';
+      const cleanBanner = banner || heroImage || null;
+      const emenuFlag = emenu_enabled === undefined
+        ? null
+        : ((emenu_enabled === true || emenu_enabled === 1 || emenu_enabled === '1' || emenu_enabled === 'true') ? 1 : 0);
+      const telegramFlag = telegram_enabled === undefined
+        ? null
+        : ((telegram_enabled === true || telegram_enabled === 1 || telegram_enabled === '1' || telegram_enabled === 'true') ? 1 : 0);
 
-      const allowedFields = [
-        'name', 'code', 'type', 'category_id', 'unit', 'purchase_unit', 'sale_unit',
-        'currency', 'price', 'cost', 'biller_id', 'project_id', 'image', 'item_code',
-        'serial_no', 'max_serial', 'batch_numer', 'second_name', 'weight', 'barcode_symbology',
-        'brand', 'tax_rate', 'tax_method', 'alert_quantity', 'expiry_alert_days', 'stock_type',
-        'details', 'product_details', 'supplier1', 'supplier1price', 'supplier1_part_no',
-        'promotion', 'promo_price', 'start_date', 'end_date', 'featured', 'status'
-      ];
+      if (id && /^\d+$/.test(String(id))) {
+        await db.query(`
+          UPDATE aura_companies
+          SET name = ?, company = ?, code = ?, slug = ?, store_slug = ?,
+              tagline = ?, address = ?, city = ?, phone = ?, email = ?,
+              logo = COALESCE(?, logo), banner = COALESCE(?, banner),
+              theme_color = ?, operating_hours = ?,
+              emenu_enabled = COALESCE(?, emenu_enabled),
+              telegram_enabled = COALESCE(?, telegram_enabled)
+          WHERE id = ? AND group_name = 'biller'
+        `, [
+          cleanName,
+          company || cleanName,
+          code || cleanSlug,
+          cleanSlug,
+          cleanSlug,
+          cleanTagline,
+          address || 'Phnom Penh, Cambodia',
+          city,
+          phone,
+          email,
+          logo,
+          cleanBanner,
+          theme_color,
+          operating_hours,
+          emenuFlag,
+          telegramFlag,
+          parseInt(id)
+        ]);
+        return sendSuccess(res, { id: parseInt(id), name: cleanName, slug: cleanSlug, emenu_enabled: emenuFlag !== null ? Boolean(emenuFlag) : undefined, telegram_enabled: telegramFlag !== null ? Boolean(telegramFlag) : undefined }, 'Store updated successfully');
+      } else {
+        const [ins] = await db.query(`
+          INSERT INTO aura_companies (
+            group_name, group_id, code, name, company, slug, store_slug,
+            tagline, address, city, country, phone, email, logo, banner,
+            theme_color, operating_hours, emenu_enabled, telegram_enabled, rating, reviews_count
+          ) VALUES (
+            'biller', NULL, ?, ?, ?, ?, ?,
+            ?, ?, ?, 'Cambodia', ?, ?, ?, ?,
+            ?, ?, ?, ?, 5.0, 1
+          )
+        `, [
+          code || cleanSlug,
+          cleanName,
+          company || cleanName,
+          cleanSlug,
+          cleanSlug,
+          cleanTagline,
+          address || 'Phnom Penh, Cambodia',
+          city,
+          phone,
+          email,
+          logo,
+          cleanBanner,
+          theme_color,
+          operating_hours,
+          emenuFlag !== null ? emenuFlag : 0,
+          telegramFlag !== null ? telegramFlag : 1
+        ]);
+        return sendSuccess(res, { id: ins.insertId, name: cleanName, slug: cleanSlug, emenu_enabled: Boolean(emenuFlag), telegram_enabled: telegramFlag !== null ? Boolean(telegramFlag) : true }, 'Store created successfully', null, 201);
+      }
+    } catch (err) {
+      console.error('[ThemePublicController.saveShop]', err);
+      return sendError(res, 'Failed to save store: ' + err.message, 500);
+    }
+  },
 
-      for (const field of allowedFields) {
-        if (data[field] !== undefined) {
-          updates.push(`${field} = ?`);
-          params.push(data[field]);
-        }
+  /**
+   * PATCH /api/shops/:id/emenu & PUT /api/shops/:id/emenu
+   * Toggle per-store eMenu availability
+   */
+  async toggleShopEmenu(req, res) {
+    try {
+      const { id } = req.params;
+      const { emenu_enabled } = req.body || {};
+
+      const [rows] = await db.query(
+        "SELECT id, name, slug, COALESCE(emenu_enabled, 0) AS emenu_enabled FROM aura_companies WHERE id = ? AND group_name = 'biller' LIMIT 1",
+        [id]
+      );
+      if (!rows || rows.length === 0) {
+        return sendError(res, 'Store not found', 404);
       }
 
-      if (updates.length > 0) {
-        params.push(id);
-        await db.query(`UPDATE aura_products SET ${updates.join(', ')} WHERE id = ?`, params);
+      const nextFlag = emenu_enabled !== undefined
+        ? ((emenu_enabled === true || emenu_enabled === 1 || emenu_enabled === '1' || emenu_enabled === 'true') ? 1 : 0)
+        : (Number(rows[0].emenu_enabled) === 1 ? 0 : 1);
+
+      await db.query(
+        "UPDATE aura_companies SET emenu_enabled = ?, updated_at = NOW() WHERE id = ? AND group_name = 'biller'",
+        [nextFlag, id]
+      );
+
+      return sendSuccess(
+        res,
+        { id: Number(id), slug: rows[0].slug, emenu_enabled: Boolean(nextFlag) },
+        `Store eMenu ${nextFlag ? 'enabled' : 'disabled'} successfully`
+      );
+    } catch (err) {
+      console.error('[ThemePublicController.toggleShopEmenu]', err);
+      return sendError(res, 'Failed to toggle store eMenu: ' + err.message, 500);
+    }
+  },
+
+  /**
+   * PATCH /api/shops/:id/telegram & PUT /api/shops/:id/telegram
+   * Toggle per-store Telegram Mini App availability
+   */
+  async toggleShopTelegram(req, res) {
+    try {
+      const { id } = req.params;
+      const { telegram_enabled } = req.body || {};
+
+      const [rows] = await db.query(
+        "SELECT id, name, slug, COALESCE(telegram_enabled, 1) AS telegram_enabled FROM aura_companies WHERE id = ? AND group_name = 'biller' LIMIT 1",
+        [id]
+      );
+      if (!rows || rows.length === 0) {
+        return sendError(res, 'Store not found', 404);
       }
 
-      // Update gallery if supplied
-      if (Array.isArray(data.gallery)) {
-        await db.query('DELETE FROM aura_product_photos WHERE product_id = ?', [id]);
-        for (const p of data.gallery) {
-          if (p && String(p).trim()) {
-            await db.query('INSERT INTO aura_product_photos (product_id, photo) VALUES (?, ?)', [id, String(p).trim()]);
+      const nextFlag = telegram_enabled !== undefined
+        ? ((telegram_enabled === true || telegram_enabled === 1 || telegram_enabled === '1' || telegram_enabled === 'true') ? 1 : 0)
+        : (Number(rows[0].telegram_enabled) === 1 ? 0 : 1);
+
+      await db.query(
+        "UPDATE aura_companies SET telegram_enabled = ?, updated_at = NOW() WHERE id = ? AND group_name = 'biller'",
+        [nextFlag, id]
+      );
+
+      return sendSuccess(
+        res,
+        { id: Number(id), slug: rows[0].slug, telegram_enabled: Boolean(nextFlag) },
+        `Store Telegram Mini App ${nextFlag ? 'enabled' : 'disabled'} successfully`
+      );
+    } catch (err) {
+      console.error('[ThemePublicController.toggleShopTelegram]', err);
+      return sendError(res, 'Failed to toggle store Telegram Mini App: ' + err.message, 500);
+    }
+  },
+
+  /**
+   * POST /api/banners & PUT /api/banners/:id — Save Hero Banner (aura_theme_banners)
+   */
+  async saveBanner(req, res) {
+    try {
+      const rawId = req.params.id || req.body.bannerId || req.body.id;
+      const numericId = rawId ? String(rawId).replace(/^promo-/, '') : null;
+      const {
+        biller_id = 3,
+        title,
+        subtitle = '',
+        image = '',
+        link_url,
+        link,
+        button_text,
+        buttonText,
+        badge = 'SPECIAL OFFER',
+        status = 1,
+        active = true,
+        sort_order = 1
+      } = req.body;
+
+      if (!title || !String(title).trim()) {
+        return sendError(res, 'Banner title is required', 400);
+      }
+
+      const finalLink = link_url || link || '/products';
+      const finalBtn = button_text || buttonText || 'Shop Now';
+      const finalStatus = (status === 0 || active === false) ? 0 : 1;
+
+      if (numericId && /^\d+$/.test(numericId)) {
+        await db.query(`
+          UPDATE aura_theme_banners
+          SET biller_id = ?, title = ?, subtitle = ?, image = COALESCE(?, image),
+              link_url = ?, button_text = ?, badge = ?, status = ?, sort_order = ?
+          WHERE id = ?
+        `, [
+          parseInt(biller_id) || 3,
+          title.trim(),
+          subtitle,
+          image || null,
+          finalLink,
+          finalBtn,
+          badge,
+          finalStatus,
+          parseInt(sort_order) || 1,
+          parseInt(numericId)
+        ]);
+        return sendSuccess(res, { id: parseInt(numericId), title }, 'Hero banner updated successfully');
+      } else {
+        const [ins] = await db.query(`
+          INSERT INTO aura_theme_banners (
+            biller_id, title, subtitle, image, link_url, button_text, badge, status, sort_order
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `, [
+          parseInt(biller_id) || 3,
+          title.trim(),
+          subtitle,
+          image || '/assets/uploads/no_image.png',
+          finalLink,
+          finalBtn,
+          badge,
+          finalStatus,
+          parseInt(sort_order) || 1
+        ]);
+        return sendSuccess(res, { id: ins.insertId, title }, 'Hero banner created successfully', null, 201);
+      }
+    } catch (err) {
+      console.error('[ThemePublicController.saveBanner]', err);
+      return sendError(res, 'Failed to save banner: ' + err.message, 500);
+    }
+  },
+
+  /**
+   * DELETE /api/banners/:id — Delete Hero Banner
+   */
+  async deleteBanner(req, res) {
+    try {
+      const numericId = String(req.params.id || '').replace(/^promo-/, '');
+      if (!/^\d+$/.test(numericId)) {
+        return sendError(res, 'Invalid banner ID', 400);
+      }
+      await db.query('DELETE FROM aura_theme_banners WHERE id = ?', [parseInt(numericId)]);
+      return sendSuccess(res, { id: parseInt(numericId) }, 'Banner deleted successfully');
+    } catch (err) {
+      console.error('[ThemePublicController.deleteBanner]', err);
+      return sendError(res, 'Failed to delete banner: ' + err.message, 500);
+    }
+  },
+
+  /**
+   * POST /api/shop-settings & PUT /api/shop-settings — Update Website Branding & Contact Settings
+   */
+  async saveShopSettings(req, res) {
+    try {
+      const {
+        shopName,
+        site_name,
+        storefront_title,
+        tagline,
+        site_tagline,
+        description,
+        phone,
+        support_phone,
+        email,
+        support_email,
+        address,
+        logo,
+        site_logo,
+        facebook,
+        facebook_url,
+        twitter,
+        instagram,
+        primaryColor,
+        accentColor,
+        currency,
+        owner_telegram_username,
+        owner_telegram_phone,
+        telegram_bot_username,
+        announcement_bar,
+        min_order_amount,
+        free_delivery_threshold,
+        exchange_rate_khr,
+        admin_login_ui
+      } = req.body;
+
+      const hasBrandingFields = [
+        storefront_title, shopName, site_name, tagline, site_tagline,
+        description, phone, support_phone, email, support_email,
+        address, logo, site_logo, facebook, facebook_url, twitter, instagram,
+        primaryColor, accentColor, currency, owner_telegram_username,
+        owner_telegram_phone, telegram_bot_username, announcement_bar,
+        min_order_amount, free_delivery_threshold, exchange_rate_khr
+      ].some((v) => v !== undefined);
+
+      if (hasBrandingFields) {
+        const finalName = storefront_title || shopName || site_name || undefined;
+        const finalTagline = tagline || site_tagline || undefined;
+        const finalPhone = support_phone || phone;
+        const finalEmail = support_email || email;
+        const finalLogo = site_logo || logo;
+        const finalFacebook = facebook_url || facebook;
+
+        // Update aura_shop_settings
+        try {
+          const [rows] = await db.query('SELECT shop_id FROM aura_shop_settings LIMIT 1');
+          if (rows && rows.length > 0) {
+            await db.query(`
+              UPDATE aura_shop_settings
+              SET shop_name = COALESCE(?, shop_name), description = COALESCE(?, description),
+                  phone = COALESCE(?, phone),
+                  email = COALESCE(?, email), logo = COALESCE(?, logo),
+                  facebook = COALESCE(?, facebook), twitter = COALESCE(?, twitter), instagram = COALESCE(?, instagram)
+              WHERE shop_id = ?
+            `, [finalName || null, description || finalTagline || null, finalPhone || null, finalEmail || null, finalLogo || null, finalFacebook || null, twitter || null, instagram || null, rows[0].shop_id]);
+          }
+        } catch (_) {}
+
+        // Update aura_theme_settings branding keys
+        const kvPairs = [
+          ['site_name', finalName],
+          ['site_tagline', finalTagline],
+          ['contact_phone', finalPhone],
+          ['contact_email', finalEmail],
+          ['contact_address', address],
+          ['theme_primary_color', primaryColor],
+          ['theme_accent_color', accentColor],
+          ['currency_default', currency],
+          ['owner_telegram_username', owner_telegram_username],
+          ['owner_telegram_phone', owner_telegram_phone],
+          ['telegram_bot_username', telegram_bot_username],
+          ['announcement_bar', announcement_bar],
+          ['min_order_amount', min_order_amount],
+          ['free_delivery_threshold', free_delivery_threshold],
+          ['exchange_rate_khr', exchange_rate_khr],
+          ['facebook_url', finalFacebook]
+        ];
+        for (const [k, v] of kvPairs) {
+          if (v !== undefined && v !== null) {
+            try {
+              await db.query(`
+                INSERT INTO aura_theme_settings (biller_id, setting_key, setting_value)
+                VALUES (1, ?, ?)
+                ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+              `, [k, String(v)]);
+            } catch (_) {}
           }
         }
       }
 
-      // Update stock if supplied
-      if (data.quantity !== undefined) {
+      if (admin_login_ui !== undefined && admin_login_ui !== null) {
+        const serializedLoginUi = typeof admin_login_ui === 'string'
+          ? admin_login_ui
+          : JSON.stringify(admin_login_ui);
         await db.query(`
-          INSERT INTO aura_warehouses_products (product_id, warehouse_id, quantity, avg_cost)
-          VALUES (?, 1, ?, ?)
-          ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)
-        `, [id, data.quantity, data.cost || 0]);
+          INSERT INTO aura_theme_settings (biller_id, setting_key, setting_value)
+          VALUES (1, 'admin_login_ui', ?)
+          ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+        `, [serializedLoginUi]);
       }
 
-      return sendSuccess(res, 'Product updated successfully', { id, ...data });
+      return sendSuccess(res, req.body, 'Website settings updated successfully');
     } catch (err) {
-      console.error('[ThemePublicController.updateProduct]', err);
-      return sendError(res, 'Failed to update product: ' + err.message, 500);
+      console.error('[ThemePublicController.saveShopSettings]', err);
+      return sendError(res, 'Failed to save website settings: ' + err.message, 500);
     }
   }
 };

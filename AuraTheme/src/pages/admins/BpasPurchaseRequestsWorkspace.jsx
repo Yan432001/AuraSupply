@@ -46,10 +46,14 @@ import {
 } from '@ant-design/icons';
 import axios from 'axios';
 import TableActionDropdown from '../../components/common/TableActionDropdown';
+import { buildDetailRowProps } from '../../utils/tableRowClick';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { useAdminTheme } from '../../hooks/useAdminTheme';
+import { useAdminModules } from '../../hooks/useAdminModules';
 import { formatCurrency } from '../../utils/uiTheme';
+import useTableBulkSelection from '../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../components/common/ListBulkActionsBar';
 
 const { Title, Text, Paragraph } = Typography;
 const { Option } = Select;
@@ -57,12 +61,15 @@ const { TextArea } = Input;
 
 export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
   const adminTheme = useAdminTheme();
+  const { isSubmoduleOpen } = useAdminModules() || {};
   const navigate = useNavigate();
+  const purchaseOrderEnabled = isSubmoduleOpen ? Boolean(isSubmoduleOpen('purchase_order')) : true;
 
   // State
   const [loading, setLoading] = useState(false);
   const [records, setRecords] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
+  const prSelection = useTableBulkSelection({ dataSource: records, rowKey: 'id' });
   const [metrics, setMetrics] = useState({
     total_requests: 0,
     pending_count: 0,
@@ -398,6 +405,18 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
             label: 'Reject Request',
             onClick: () => handleOpenRejectModal(record.id),
           }] : []),
+          ...(isApproved && purchaseOrderEnabled ? [{
+            key: 'create_po',
+            icon: <ShoppingCartOutlined style={{ color: '#2563eb' }} />,
+            label: 'Create Purchase Order (PO)',
+            onClick: () => navigate(`/admins/purchases_orders/add?pr_id=${record.id}`),
+          }] : []),
+          ...(isApproved ? [{
+            key: 'create_purchase_direct',
+            icon: <ShoppingCartOutlined style={{ color: '#16a34a' }} />,
+            label: purchaseOrderEnabled ? 'Create Purchase (Direct)' : 'Create Purchase (Final)',
+            onClick: () => navigate(`/admins/purchases?pr_id=${record.id}&tab=form`),
+          }] : []),
           ...(isApproved ? [{
             key: 'unapprove',
             icon: <RollbackOutlined style={{ color: '#d97706' }} />,
@@ -443,10 +462,10 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
         <Col xs={24} sm={12} md={6} lg={4}>
           <Card bordered={false} style={{ borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
             <Statistic
-              title={<span style={{ color: '#64748b', fontSize: 13, fontWeight: 500 }}>Total Requests</span>}
+              title={<span style={{ color: adminTheme.subtext, fontSize: 13, fontWeight: 500 }}>Total Requests</span>}
               value={metrics.total_requests || 0}
               prefix={<ShoppingCartOutlined style={{ color: '#2563eb', marginRight: 6 }} />}
-              valueStyle={{ fontWeight: 700, color: '#1e293b' }}
+              valueStyle={{ fontWeight: 700, color: adminTheme.text }}
             />
           </Card>
         </Col>
@@ -454,7 +473,7 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
         <Col xs={24} sm={12} md={6} lg={4}>
           <Card bordered={false} style={{ borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
             <Statistic
-              title={<span style={{ color: '#64748b', fontSize: 13, fontWeight: 500 }}>Pending Approval</span>}
+              title={<span style={{ color: adminTheme.subtext, fontSize: 13, fontWeight: 500 }}>Pending Approval</span>}
               value={metrics.pending_count || 0}
               prefix={<ClockCircleOutlined style={{ color: '#d97706', marginRight: 6 }} />}
               valueStyle={{ fontWeight: 700, color: '#d97706' }}
@@ -465,7 +484,7 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
         <Col xs={24} sm={12} md={6} lg={4}>
           <Card bordered={false} style={{ borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
             <Statistic
-              title={<span style={{ color: '#64748b', fontSize: 13, fontWeight: 500 }}>Approved</span>}
+              title={<span style={{ color: adminTheme.subtext, fontSize: 13, fontWeight: 500 }}>Approved</span>}
               value={metrics.approved_count || 0}
               prefix={<CheckCircleOutlined style={{ color: '#10b981', marginRight: 6 }} />}
               valueStyle={{ fontWeight: 700, color: '#10b981' }}
@@ -476,7 +495,7 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
         <Col xs={24} sm={12} md={6} lg={4}>
           <Card bordered={false} style={{ borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
             <Statistic
-              title={<span style={{ color: '#64748b', fontSize: 13, fontWeight: 500 }}>Rejected</span>}
+              title={<span style={{ color: adminTheme.subtext, fontSize: 13, fontWeight: 500 }}>Rejected</span>}
               value={metrics.rejected_count || 0}
               prefix={<CloseCircleOutlined style={{ color: '#ef4444', marginRight: 6 }} />}
               valueStyle={{ fontWeight: 700, color: '#ef4444' }}
@@ -487,7 +506,7 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
         <Col xs={24} sm={12} md={6} lg={4}>
           <Card bordered={false} style={{ borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
             <Statistic
-              title={<span style={{ color: '#64748b', fontSize: 13, fontWeight: 500 }}>Requested Units</span>}
+              title={<span style={{ color: adminTheme.subtext, fontSize: 13, fontWeight: 500 }}>Requested Units</span>}
               value={metrics.total_requested_qty || 0}
               suffix="units"
               prefix={<FileTextOutlined style={{ color: '#6366f1', marginRight: 6 }} />}
@@ -499,7 +518,7 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
         <Col xs={24} sm={12} md={6} lg={4}>
           <Card bordered={false} style={{ borderRadius: 12, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
             <Statistic
-              title={<span style={{ color: '#64748b', fontSize: 13, fontWeight: 500 }}>Est. Value</span>}
+              title={<span style={{ color: adminTheme.subtext, fontSize: 13, fontWeight: 500 }}>Est. Value</span>}
               value={metrics.total_estimated_amount || 0}
               prefix={<span style={{ fontSize: 14, color: '#059669', marginRight: 4 }}>$</span>}
               precision={2}
@@ -515,7 +534,8 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
         style={{
           borderRadius: 14,
           boxShadow: '0 4px 16px rgba(0,0,0,0.05)',
-          background: '#fff'
+          background: adminTheme.card,
+          border: `1px solid ${adminTheme.border}`
         }}
       >
         {/* Header Toolbar */}
@@ -526,15 +546,16 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
                 width: 40,
                 height: 40,
                 borderRadius: 10,
-                background: '#eff6ff',
+                background: adminTheme.isDark ? 'rgba(59, 130, 246, 0.16)' : '#eff6ff',
+                border: `1px solid ${adminTheme.isDark ? 'rgba(59, 130, 246, 0.30)' : 'rgba(37, 99, 235, 0.14)'}`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center'
               }}>
-                <ShoppingCartOutlined style={{ fontSize: 22, color: '#2563eb' }} />
+                <ShoppingCartOutlined style={{ fontSize: 22, color: adminTheme.isDark ? '#60a5fa' : '#2563eb' }} />
               </div>
               <div>
-                <Title level={4} style={{ margin: 0, fontWeight: 700, color: '#0f172a' }}>
+                <Title level={4} style={{ margin: 0, fontWeight: 700, color: adminTheme.text }}>
                   Purchase Requests Management
                 </Title>
                 <Text type="secondary" style={{ fontSize: 13 }}>
@@ -566,7 +587,16 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
         </Row>
 
         {/* Filter Toolbar */}
-        <Row gutter={[12, 12]} style={{ marginBottom: 18, background: '#f8fafc', padding: 14, borderRadius: 10 }}>
+        <Row
+          gutter={[12, 12]}
+          style={{
+            marginBottom: 18,
+            background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f8fafc',
+            border: `1px solid ${adminTheme.border}`,
+            padding: 14,
+            borderRadius: 12
+          }}
+        >
           <Col xs={24} sm={12} md={6} lg={5}>
             <Input
               placeholder="Search Ref, Supplier, Purpose..."
@@ -647,11 +677,28 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
           </Col>
         </Row>
 
+        <ListBulkActionsBar
+          selectedCount={prSelection.selectedCount}
+          totalCount={pagination.total || records.length}
+          itemLabel="purchase requests"
+          onExportSelected={() => prSelection.exportSelected({ columns, fileName: 'aura_purchase_requests' })}
+          onBulkDelete={() =>
+            prSelection.runBulkDelete(
+              (id) => axios.delete(`/api/admin/purchase_requests/${id}`),
+              { onRefresh: () => fetchRecords(pagination.page), entityLabel: 'purchase request' }
+            )
+          }
+          bulkDeleting={prSelection.bulkDeleting}
+          onClear={prSelection.clearSelection}
+        />
+
         {/* Data Table */}
         <Table
           dataSource={records}
           columns={columns}
           rowKey="id"
+          rowSelection={prSelection.rowSelection}
+          onRow={buildDetailRowProps((record) => handleOpenDetail(record))}
           loading={loading}
           pagination={{
             current: pagination.page,
@@ -721,11 +768,11 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
           <div>
             {/* Header Voucher Card */}
             <div style={{
-              background: '#f8fafc',
+              background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f8fafc',
               padding: 16,
               borderRadius: 8,
               marginBottom: 16,
-              border: '1px solid #e2e8f0'
+              border: `1px solid ${adminTheme.border}`
             }}>
               <Row gutter={[16, 12]}>
                 <Col span={12}>
@@ -828,12 +875,12 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
                 const totalAmt = pageData.reduce((acc, it) => acc + parseFloat(it.subtotal || 0), 0);
                 return (
                   <Table.Summary fixed>
-                    <Table.Summary.Row style={{ background: '#fafafa', fontWeight: 700 }}>
+                    <Table.Summary.Row style={{ background: adminTheme.isDark ? 'rgba(255, 255, 255, 0.04)' : '#fafafa', fontWeight: 700 }}>
                       <Table.Summary.Cell index={0}>Grand Total Requisition</Table.Summary.Cell>
                       <Table.Summary.Cell index={1} />
                       <Table.Summary.Cell index={2} align="center">{totalUnits.toLocaleString()} units</Table.Summary.Cell>
                       <Table.Summary.Cell index={3} />
-                      <Table.Summary.Cell index={4} align="right" style={{ color: '#0f172a', fontSize: 14 }}>
+                      <Table.Summary.Cell index={4} align="right" style={{ color: adminTheme.text, fontSize: 14 }}>
                         {formatCurrency(totalAmt)}
                       </Table.Summary.Cell>
                     </Table.Summary.Row>
@@ -846,7 +893,7 @@ export default function BpasPurchaseRequestsWorkspace({ embedded = false }) {
             {selectedRecord.note && (
               <div style={{ marginTop: 16 }}>
                 <Text type="secondary">Request Remarks / Business Need:</Text>
-                <div style={{ background: '#f8fafc', padding: '8px 12px', borderRadius: 6, marginTop: 4 }}>
+                <div style={{ background: adminTheme.isDark ? 'rgba(15, 23, 42, 0.55)' : '#f8fafc', border: `1px solid ${adminTheme.border}`, padding: '8px 12px', borderRadius: 6, marginTop: 4 }}>
                   <Text>{selectedRecord.note}</Text>
                 </div>
               </div>

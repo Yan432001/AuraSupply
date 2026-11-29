@@ -127,8 +127,8 @@ export default function BpasEditStockReceivedPage({ onBack = null, onSuccess = n
             unit_cost: parseFloat(it.unit_cost || 0),
             real_unit_cost: parseFloat(it.real_unit_cost || it.unit_cost || 0),
             net_unit_cost: parseFloat(it.net_unit_cost || it.unit_cost || 0),
-            quantity: parseFloat(it.quantity || 0),
-            quantity_ordered: parseFloat(it.quantity_ordered || it.po_ordered_quantity || it.quantity || 0),
+            quantity: parseFloat(it.display_quantity ?? it.unit_quantity ?? it.quantity ?? 0),
+            quantity_ordered: parseFloat(it.quantity_ordered || it.po_ordered_quantity || it.display_quantity || it.quantity || 0),
             quantity_previously_received: parseFloat(it.po_received_quantity || 0),
             quantity_rejected: parseFloat(it.quantity_rejected || 0),
             batch_no: it.batch_no || '',
@@ -313,11 +313,12 @@ export default function BpasEditStockReceivedPage({ onBack = null, onSuccess = n
 
       const res = await axios.put(`/api/admin/stock_received/${id}`, payload);
       if (res.data?.success) {
+        window.dispatchEvent(new Event('aura_live_products_updated'));
         message.success('Stock received voucher updated successfully and stock re-synced!');
         if (onSuccess) {
           onSuccess(res.data.data);
         } else {
-          navigate('/admins/products?tab=stock-received');
+          navigate('/admins/stock-received');
         }
       }
     } catch (err) {
@@ -332,7 +333,7 @@ export default function BpasEditStockReceivedPage({ onBack = null, onSuccess = n
     if (onBack) {
       onBack();
     } else {
-      navigate('/admins/products?tab=stock-received');
+      navigate('/admins/stock-received');
     }
   };
 
@@ -603,7 +604,7 @@ export default function BpasEditStockReceivedPage({ onBack = null, onSuccess = n
                 <Select>
                   <Option value="completed">Completed (Post to Stock)</Option>
                   <Option value="received">Received (Post to Stock)</Option>
-                  <Option value="partial">Partial Shipment</Option>
+                  <Option value="partial">Partial Shipment (Post Received Qty to Stock)</Option>
                   <Option value="pending">Pending Inspection (No Stock Post)</Option>
                   <Option value="cancelled">Cancelled (Revert Stock)</Option>
                 </Select>

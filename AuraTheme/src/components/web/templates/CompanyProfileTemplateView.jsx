@@ -66,19 +66,19 @@ const caseStudies = [
     client: 'SBC Coffee Group',
     industry: 'Commercial Roastery & Retail',
     outcome: 'Automated 12-branch replenishment, cutting warehouse stockout by 92% with live Telegram E-Menu.',
-    image: 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb?w=800&auto=format&fit=crop&q=60'
+    image: '/assets/uploads/s1.jpg'
   },
   {
     client: 'Aura Artisan Boulangerie',
     industry: 'Wholesale Bakery Chain',
     outcome: 'Scaled daily sourdough dispatches across 40 hospitality cafes with standardized temperature control.',
-    image: 'https://images.unsplash.com/photo-1555396273-367ea4eb4db5?w=800&auto=format&fit=crop&q=60'
+    image: '/assets/uploads/s2.jpg'
   },
   {
     client: 'Apex Logistics Corp',
     industry: 'Dry Port & Haulage Fleet',
     outcome: 'Implemented real-time GPS container waybill tracking and instant driver fuel expense reconciliation.',
-    image: 'https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?w=800&auto=format&fit=crop&q=60'
+    image: '/assets/uploads/s3.jpg'
   }
 ];
 

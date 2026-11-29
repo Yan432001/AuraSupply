@@ -356,8 +356,8 @@ class UnitsModel {
     if (!productRows.length) return null;
 
     const product = productRows[0];
-    const baseUnitId = product.unit;
-    if (!baseUnitId) {
+    const rawUnitId = product.unit || product.sale_unit || product.purchase_unit;
+    if (!rawUnitId) {
       return {
         product,
         baseUnitId: null,
@@ -367,6 +367,23 @@ class UnitsModel {
       };
     }
 
+    // Resolve true root base unit (e.g., if product.unit is Case [base_unit=18], rootBaseId = 18 [Can])
+    const [uCheck] = await db.query(
+      'SELECT id, base_unit, name, code FROM aura_units WHERE id = ? LIMIT 1',
+      [rawUnitId]
+    );
+    const rootBaseId = (uCheck[0]?.base_unit && Number(uCheck[0].base_unit) > 0)
+      ? Number(uCheck[0].base_unit)
+      : Number(rawUnitId);
+
+    const [rootRows] = await db.query(
+      'SELECT id, code, name FROM aura_units WHERE id = ? LIMIT 1',
+      [rootBaseId]
+    );
+    const rootUnitName = rootRows[0]?.name || rootRows[0]?.code || 'Unit';
+
+    // Include: (1) root base unit, (2) all sub-units in its base_unit family,
+    // (3) any custom units explicitly attached to this product in aura_product_units or aura_cost_price_by_units
     const [units] = await db.query(`
       SELECT 
         u.id, 
@@ -376,23 +393,48 @@ class UnitsModel {
         u.operator, 
         u.unit_value,
         u.operation_value,
-        CASE WHEN u.id = ? THEN 1 ELSE COALESCE(CAST(u.operation_value AS DECIMAL(15,4)), 1) END AS unit_qty,
-        COALESCE(cp.price, CASE WHEN u.id = ? THEN ? ELSE 0 END) AS unit_price,
-        COALESCE(cp.cost, CASE WHEN u.id = ? THEN ? ELSE 0 END) AS unit_cost,
+        ? AS base_unit_name,
+        CASE
+          WHEN u.id = ? THEN 1
+          WHEN u.operation_value IS NOT NULL AND u.operation_value != '' THEN CAST(u.operation_value AS DECIMAL(15,4))
+          WHEN pu.unit_qty IS NOT NULL AND pu.unit_qty > 0 THEN pu.unit_qty
+          ELSE 1
+        END AS unit_qty,
+        COALESCE(
+          NULLIF(cp.price, 0),
+          NULLIF(pu.unit_price, 0),
+          CASE WHEN u.id = ? THEN ? ELSE 0 END
+        ) AS unit_price,
+        COALESCE(
+          NULLIF(cp.cost, 0),
+          CASE WHEN u.id = ? THEN ? ELSE 0 END
+        ) AS unit_cost,
         cp.product_code AS unit_barcode
       FROM aura_units u
       LEFT JOIN aura_cost_price_by_units cp 
         ON cp.unit_id = u.id AND cp.product_id = ?
-      WHERE u.id = ? OR u.base_unit = ?
+      LEFT JOIN aura_product_units pu
+        ON pu.unit_id = u.id AND pu.product_id = ?
+      WHERE u.id = ?
+         OR u.base_unit = ?
+         OR u.id = ?
+         OR u.id = ?
+         OR cp.product_id IS NOT NULL
+         OR pu.product_id IS NOT NULL
       GROUP BY u.id
-      ORDER BY (u.id = ?) DESC, u.id ASC
+      ORDER BY (u.id = ?) DESC, (u.base_unit IS NULL) DESC, u.id ASC
     `, [
-      baseUnitId,
-      baseUnitId, product.price || 0,
-      baseUnitId, product.cost || 0,
+      rootUnitName,
+      rootBaseId,
+      rootBaseId, product.price || 0,
+      rootBaseId, product.cost || 0,
       productId,
-      baseUnitId, baseUnitId,
-      baseUnitId
+      productId,
+      rootBaseId,
+      rootBaseId,
+      product.sale_unit || 0,
+      product.purchase_unit || 0,
+      rootBaseId
     ]);
 
     const [stockRows] = await db.query(
@@ -404,7 +446,8 @@ class UnitsModel {
 
     return {
       product,
-      baseUnitId,
+      baseUnitId: rootBaseId,
+      baseUnitName: rootUnitName,
       totalBaseQty,
       stockFormatted,
       units

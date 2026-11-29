@@ -57,6 +57,7 @@ exports.listPurchaseRequests = async (req, res) => {
       warehouse_id,
       department_id,
       supplier_id,
+      biller_ids: req.storeScope?.effectiveBillerIds ?? null,
       start_date,
       end_date,
     };

@@ -36,6 +36,8 @@ import {
 import axios from 'axios';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import TableActionDropdown from '../../../components/common/TableActionDropdown';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -44,6 +46,7 @@ const ChartOfAccountsPage = ({ onSelectAccountForLedger }) => {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [accounts, setAccounts] = useState([]);
+  const coaSelection = useTableBulkSelection({ dataSource: accounts, rowKey: 'id' });
   const [sections, setSections] = useState([]);
   const [search, setSearch] = useState('');
   const [selectedSection, setSelectedSection] = useState(null);
@@ -341,10 +344,25 @@ const ChartOfAccountsPage = ({ onSelectAccountForLedger }) => {
 
       {/* Accounts Table */}
       <Card bordered={false} style={{ borderRadius: 10 }}>
+        <ListBulkActionsBar
+          selectedCount={coaSelection.selectedCount}
+          totalCount={pagination.total || accounts.length}
+          itemLabel="accounts"
+          onExportSelected={() => coaSelection.exportSelected({ columns, fileName: 'aura_chart_of_accounts' })}
+          onBulkDelete={() =>
+            coaSelection.runBulkDelete(
+              (id) => axios.delete(`/api/admin/accounting/accounts/${id}`),
+              { onRefresh: () => fetchAccounts(pagination.current), entityLabel: 'account' }
+            )
+          }
+          bulkDeleting={coaSelection.bulkDeleting}
+          onClear={coaSelection.clearSelection}
+        />
         <Table
           dataSource={accounts}
           columns={columns}
           rowKey="id"
+          rowSelection={coaSelection.rowSelection}
           loading={loading}
           pagination={{
             current: pagination.current,

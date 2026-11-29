@@ -28,15 +28,20 @@ import {
 import axios from 'axios';
 import dayjs from 'dayjs';
 import { useTranslation } from '../../../contexts/LanguageContext';
+import { useAdminTheme } from '../../../hooks/useAdminTheme';
+import useTableBulkSelection from '../../../hooks/useTableBulkSelection';
+import ListBulkActionsBar from '../../../components/common/ListBulkActionsBar';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
 
 const AssetDisposalPage = () => {
+  const adminTheme = useAdminTheme();
   const { t } = useTranslation();
   const [loading, setLoading] = useState(false);
   const [disposals, setDisposals] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0 });
+  const disposalSelection = useTableBulkSelection({ dataSource: disposals, rowKey: 'id' });
 
   // Assets list for modal
   const [assets, setAssets] = useState([]);
@@ -232,10 +237,19 @@ const AssetDisposalPage = () => {
         </Space>
       </div>
 
+      <ListBulkActionsBar
+        selectedCount={disposalSelection.selectedCount}
+        totalCount={pagination.total || disposals.length}
+        itemLabel="asset disposals"
+        onExportSelected={() => disposalSelection.exportSelected({ columns, fileName: 'aura_asset_disposals' })}
+        onClear={disposalSelection.clearSelection}
+      />
+
       <Table
         dataSource={disposals}
         columns={columns}
         rowKey="id"
+        rowSelection={disposalSelection.rowSelection}
         loading={loading}
         size="middle"
         pagination={{
@@ -277,7 +291,7 @@ const AssetDisposalPage = () => {
           </Form.Item>
 
           {selectedAsset && (
-            <Card size="small" style={{ marginBottom: 16, background: '#f8fafc', borderColor: '#cbd5e1' }}>
+            <Card size="small" style={{ marginBottom: 16, background: adminTheme.cardMuted, borderColor: adminTheme.border }}>
               <Row gutter={16}>
                 <Col span={8}>
                   <Statistic

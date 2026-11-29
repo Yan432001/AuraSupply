@@ -328,7 +328,10 @@ exports.updateOrderStatus = async (req, res) => {
  * Create new sales order
  */
 exports.createOrder = async (req, res) => {
+  const conn = await db.getConnection();
   try {
+    await conn.beginTransaction();
+
     const {
       customer_id = 2,
       customer = 'General Customer',
@@ -339,112 +342,105 @@ exports.createOrder = async (req, res) => {
       grand_total,
       items = [],
       note = '',
-      payment_status = 'due'
+      payment_status = 'due',
+      user_id = null
     } = req.body;
 
+    const actorUserId = req.user?.id || user_id || 1;
     const calcTotal = grand_total || total || items.reduce((acc, it) => acc + (it.quantity * it.unit_price), 0);
     const refNo = `SO-${Date.now().toString().slice(-6)}`;
+    const whId = parseInt(warehouse_id, 10) || 1;
+    const bid = parseInt(biller_id, 10) || 1;
 
-    const [saleRes] = await db.query(`
+    const [saleRes] = await conn.query(`
       INSERT INTO aura_sales 
-      (date, reference_no, customer_id, customer, biller_id, biller, warehouse_id, total, grand_total, paid, sale_status, payment_status, note, total_items)
-      VALUES (NOW(), ?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending', ?, ?, ?)
+      (date, reference_no, customer_id, customer, biller_id, biller, warehouse_id, total, grand_total, paid, sale_status, payment_status, note, total_items, created_by)
+      VALUES (NOW(), ?, ?, ?, ?, ?, ?, ?, ?, 0, 'pending', ?, ?, ?, ?)
     `, [
       refNo,
-      parseInt(customer_id) || 2,
+      parseInt(customer_id, 10) || 2,
       customer,
-      parseInt(biller_id) || 1,
+      bid,
       biller,
-      parseInt(warehouse_id) || 1,
+      whId,
       calcTotal,
       calcTotal,
       payment_status,
       note,
-      items.length
+      items.length,
+      actorUserId
     ]);
 
     const newSaleId = saleRes.insertId;
-
-    const inventoryService = require('../../services/inventory.service');
+    const StockLedger = require('../../services/stockLedger.service');
 
     for (const item of items) {
-      const prodId = parseInt(item.product_id) || 0;
-      let unitId = item.product_unit_id || item.unit_id || null;
-      let unitCode = item.product_unit_code || item.unit_code || null;
-      let unitObj = null;
-
-      if (unitId) {
-        const [uRows] = await db.query('SELECT * FROM aura_units WHERE id = ?', [unitId]);
-        if (uRows.length) {
-          unitObj = uRows[0];
-          unitCode = unitObj.code;
-        }
-      } else if (prodId) {
-        const [pRows] = await db.query('SELECT p.sale_unit, p.unit, u.code, u.operator, u.operation_value FROM aura_products p LEFT JOIN aura_units u ON u.id = COALESCE(p.sale_unit, p.unit) WHERE p.id = ?', [prodId]);
-        if (pRows.length && pRows[0].code) {
-          unitId = pRows[0].sale_unit || pRows[0].unit;
-          unitCode = pRows[0].code;
-          unitObj = pRows[0];
-        }
-      }
-
+      const prodId = parseInt(item.product_id, 10) || 0;
       const itemQty = parseFloat(item.quantity) || 1;
-      const baseUnitQty = inventoryService.unitToBaseQty(itemQty, unitObj);
       const unitPrice = parseFloat(item.unit_price) || 0;
       const subtotal = parseFloat(item.subtotal || (itemQty * unitPrice)) || 0;
-      const whId = parseInt(warehouse_id) || 1;
 
-      // Validate overselling rules from AURA_v1
-      if (prodId > 0) {
-        await inventoryService.checkOverselling({
-          productId: prodId,
-          warehouseId: whId,
-          requestedBaseQty: baseUnitQty,
-          productName: item.product_name
-        }, db);
-      }
+      const conv = await StockLedger.resolveUnitConversion(conn, {
+        productId: prodId || null,
+        unitId: item.product_unit_id || item.unit_id || null,
+        unitCode: item.product_unit_code || item.unit_code || 'pcs',
+        quantity: itemQty,
+      });
 
-      await db.query(`
+      const [siRes] = await conn.query(`
         INSERT INTO aura_sale_items 
-        (sale_id, product_id, product_code, product_name, quantity, unit_quantity, product_unit_id, product_unit_code, unit_price, net_unit_price, real_unit_price, subtotal, warehouse_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (sale_id, product_id, product_code, product_name, quantity, unit_quantity, product_unit_id, product_unit_code, unit_price, net_unit_price, real_unit_price, subtotal, warehouse_id, option_id, batch_no, rack_id, expiry, serial_no)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `, [
         newSaleId,
         prodId,
         item.product_code || '',
         item.product_name || 'Item',
         itemQty,
-        baseUnitQty,
-        unitId,
-        unitCode,
+        conv.baseQuantity,
+        conv.unitId,
+        conv.unitCode,
         unitPrice,
         unitPrice,
         unitPrice,
         subtotal,
-        whId
+        whId,
+        StockLedger.normalizePositiveInt(item.option_id),
+        StockLedger.normalizeStr(item.batch_no, 100),
+        StockLedger.normalizePositiveInt(item.rack_id),
+        StockLedger.normalizeDateOnly(item.expiry),
+        StockLedger.normalizeStr(item.serial_no, 100) || ''
       ]);
 
-      // Record in stock movement ledger (trigger insertStock updates warehouse & master products automatically)
+      // Deduct via StockLedgerService (enforces overselling rules, supports negative stock when allowed, FEFO/Batch/Rack)
       if (prodId > 0) {
-        await inventoryService.recordStockMovement({
+        await StockLedger.postStockOut(conn, {
           date: new Date(),
           reference_no: refNo,
-          transaction: 'Sale',
+          transaction: StockLedger.TX.SALE,
           transaction_id: newSaleId,
+          transaction_item_id: siRes.insertId,
           warehouse_id: whId,
+          biller_id: bid,
           product_id: prodId,
-          product_type: 'standard',
           product_code: item.product_code || '',
           product_name: item.product_name || 'Item',
-          real_unit_cost: 0,
-          quantity: -baseUnitQty,
           unit_quantity: itemQty,
-          unit_code: unitCode || 'pcs',
-          unit_id: unitId || 1,
-          user_id: user_id || 1
-        }, db);
+          base_quantity: conv.baseQuantity,
+          unit_factor: conv.unitFactor,
+          unit_code: conv.unitCode,
+          unit_id: conv.unitId,
+          option_id: item.option_id || null,
+          rack_id: item.rack_id || null,
+          batch_no: item.batch_no || null,
+          expiry: item.expiry || null,
+          serial_no: item.serial_no || null,
+          user_id: actorUserId,
+        });
       }
     }
+
+    await conn.commit();
 
     res.status(201).json({
       status: true,
@@ -457,7 +453,13 @@ exports.createOrder = async (req, res) => {
       }
     });
   } catch (err) {
+    await conn.rollback();
     console.error("Create order error:", err);
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ status: false, code: err.code, message: err.message, details: err.details });
+    }
     logError("orders.controller.createOrder", err, res);
+  } finally {
+    conn.release();
   }
 };

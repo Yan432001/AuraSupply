@@ -49,7 +49,7 @@ const sampleCourses = [
     rating: 4.9,
     price: '$280',
     tag: 'Accredited',
-    image: 'https://images.unsplash.com/photo-1552664730-d307ca884978?w=800&auto=format&fit=crop&q=60',
+    image: '/assets/uploads/s1.jpg',
     instructor: 'Dr. Sarah Leng',
     instructorRole: 'Hospitality Dean',
     syllabus: ['Revenue Management', 'Inventory FIFO Accounting', 'Staff Rota Scheduling', 'Customer Service Quality']
@@ -64,7 +64,7 @@ const sampleCourses = [
     rating: 5.0,
     price: '$190',
     tag: 'Hands-on Lab',
-    image: 'https://images.unsplash.com/photo-1514432324607-a09d9b4aefdd?w=800&auto=format&fit=crop&q=60',
+    image: '/assets/uploads/s2.jpg',
     instructor: 'Master Barista K. Chan',
     instructorRole: 'SCA Certified Roaster',
     syllabus: ['Espresso Calibration', 'Sensory Cupping', 'Milk Micro-texture', 'Roast Profile Logging']
@@ -79,7 +79,7 @@ const sampleCourses = [
     rating: 4.8,
     price: '$240',
     tag: 'Practical Lab',
-    image: 'https://images.unsplash.com/photo-1509440159596-0249088772ff?w=800&auto=format&fit=crop&q=60',
+    image: '/assets/uploads/s3.jpg',
     instructor: 'Chef Laurent V.',
     instructorRole: 'Executive Pastry Chef',
     syllabus: ['Wild Yeast Starters', 'Lamination Science', 'Baguette Proofing', 'Commercial Bakery Scaling']
@@ -94,7 +94,7 @@ const sampleCourses = [
     rating: 4.9,
     price: '$150',
     tag: 'Tech Track',
-    image: 'https://images.unsplash.com/photo-1556742049-0a67c5574f73?w=800&auto=format&fit=crop&q=60',
+    image: '/assets/uploads/no_image.png',
     instructor: 'Eng. Sovann Dara',
     instructorRole: 'Lead Systems Architect',
     syllabus: ['Telegram Bot APIs', 'QR Table Menus', 'Receipt Printer Thermal Pins', 'Offline Register Sync']

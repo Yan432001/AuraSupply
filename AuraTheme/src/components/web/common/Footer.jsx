@@ -16,12 +16,14 @@ import AuraLogo from '../../common/AuraLogo';
 import { submitNewsletter, fetchShopSettings, fetchBranches } from '../../../utils/apiconfig';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import { useAuth } from '../../../contexts/AuthContext';
+import { useAdminModules } from '../../../contexts/AdminModulesContext';
 
 const { Text, Title } = Typography;
 
 export default function Footer() {
   const { t } = useTranslation();
   const { canAccessOperationsPortal } = useAuth();
+  const { canShowWebsiteEmenu, canShowWebsiteTelegram } = useAdminModules();
   const [rfqEmail, setRfqEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [settings, setSettings] = useState(null);
@@ -30,7 +32,12 @@ export default function Footer() {
   const footerSolutions = [
     { label: t('wholesale_catalog', 'Wholesale Catalog'), to: '/products' },
     { label: t('verified_suppliers_directory', 'Verified Suppliers Directory'), to: '/shops' },
-    { label: t('telegram_mini_app_emenu', 'Telegram Mini App E-Menu'), to: '/service' },
+    ...(canShowWebsiteEmenu
+      ? [{ label: t('digital_emenu_web', 'Digital E-Menu (/menu)'), to: '/menu' }]
+      : []),
+    ...(canShowWebsiteTelegram
+      ? [{ label: t('telegram_mini_app', 'Telegram Mini App (/tma)'), to: '/tma/sbc-store' }]
+      : []),
     { label: t('specialty_coffee_wholesale', 'Specialty Coffee Wholesale'), to: '/service' },
     { label: t('artisan_bakery_distribution', 'Artisan Bakery Distribution'), to: '/service' },
     { label: t('pos_kds_setup', 'POS & Kitchen Display Setup'), to: '/service' },

@@ -659,14 +659,14 @@ export default function BpasEditPurchaseOrderPage({ onBack = null, onSuccess = n
                             onClick={() => handleOpenEditModal(r, idx)}
                             disabled={isLocked}
                             style={{
-                              border: '1px solid #cbd5e1',
+                              border: `1px solid ${adminTheme.border}`,
                               borderRadius: 4,
                               width: 26,
                               height: 26,
                               display: 'inline-flex',
                               alignItems: 'center',
                               justifyContent: 'center',
-                              background: '#f8fafc',
+                              background: adminTheme.cardMuted,
                               marginTop: 2
                             }}
                           />

@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
-import { message, notification } from 'antd';
+import { Button, Result, message, notification } from 'antd';
+import { useAdminModules } from '../contexts/AdminModulesContext';
 import {
   DownOutlined,
   CloseOutlined,
@@ -128,6 +129,7 @@ export default function EMenuPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { tg, triggerHaptic } = useTelegram();
+  const { isTelegramEnabled } = useAdminModules();
   const { headerRef } = useHeaderHeight();
 
   // Extract active store slug with seller mapping
@@ -176,9 +178,28 @@ export default function EMenuPage() {
   });
   const [isCartOpen, setIsCartOpen] = useState(false);
 
-  // Table & Dining Context
-  const [diningMode, setDiningMode] = useState('delivery');
-  const [customerLocation, setCustomerLocation] = useState('Table #06');
+  // Table & Dining Context (sync with QR query parameters ?table=... / ?room=... / ?mode=takeaway)
+  const [diningMode, setDiningMode] = useState(() => {
+    const q = new URLSearchParams(location.search);
+    const mode = String(q.get('mode') || q.get('type') || '').toLowerCase();
+    if (mode === 'takeaway' || mode === 'pickup') return 'pickup';
+    return q.get('table') || q.get('table_name') || q.get('room') || q.get('tableId') ? 'dinein' : 'delivery';
+  });
+  const [customerLocation, setCustomerLocation] = useState(() => {
+    const q = new URLSearchParams(location.search);
+    const mode = String(q.get('mode') || q.get('type') || '').toLowerCase();
+    if (mode === 'takeaway' || mode === 'pickup') return 'Takeaway Counter';
+    const rawRoom = q.get('room');
+    const rawTable = q.get('table') || q.get('table_name') || rawRoom || q.get('counter');
+    if (rawTable) {
+      const cleaned = rawTable.trim();
+      if (/^\d+$/.test(cleaned)) {
+        return `${rawRoom ? 'Room' : 'Table'} #${cleaned.padStart(2, '0')}`;
+      }
+      return cleaned;
+    }
+    return 'Table #06';
+  });
   const [isLocationModalOpen, setIsLocationModalOpen] = useState(false);
   const [customerName, setCustomerName] = useState('Telegram Customer');
   const [customerPhone, setCustomerPhone] = useState('+855 12 345 678');
@@ -680,6 +701,33 @@ export default function EMenuPage() {
     return ownerStores.length > 0 ? ownerStores : allEightMerchantStores.slice(0, 2);
   }, [storeSwitchScope, currentStoreOwner, allEightMerchantStores]);
 
+  if (!isTelegramEnabled || (!loading && currentStore && currentStore.telegram_enabled === false)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+          <Result
+            status="warning"
+            title={
+              !isTelegramEnabled
+                ? 'Telegram Mini App Disabled'
+                : `Telegram Mini App Is Disabled for ${currentStore?.name || 'This Store'}`
+            }
+            subTitle={
+              !isTelegramEnabled
+                ? 'The Telegram Mini App module is currently disabled in System Module Settings.'
+                : 'This merchant has currently turned off Telegram Mini App & Bot storefront ordering.'
+            }
+            extra={[
+              <Button key="home" type="primary" onClick={() => navigate('/')}>
+                Return to Website Home
+              </Button>,
+            ]}
+          />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       style={{
@@ -965,9 +1013,9 @@ export default function EMenuPage() {
           /* 4A. COMPACT 2-COLUMN GRID (NATIVE MOBILE APP)  */
           /* ============================================== */
           <div className="grid grid-cols-2 gap-2">
-            {filteredProducts.map((prod) => (
+            {filteredProducts.map((prod, idx) => (
               <div
-                key={prod.id}
+                key={`${prod.id}-${idx}`}
                 id={`product-${prod.id}`}
                 className="bg-[var(--tg-theme-section-bg-color,#ffffff)] rounded-xl border border-[var(--tg-theme-secondary-bg-color,#e2e8f0)] p-2 flex flex-col justify-between shadow-2xs hover:shadow-xs transition"
               >
@@ -1094,9 +1142,9 @@ export default function EMenuPage() {
           /* 4B. COMPACT LIST VIEW (NATIVE MOBILE APP)      */
           /* ============================================== */
           <div className="space-y-2">
-            {filteredProducts.map((prod) => (
+            {filteredProducts.map((prod, idx) => (
               <div
-                key={prod.id}
+                key={`${prod.id}-${idx}`}
                 id={`product-${prod.id}`}
                 className="bg-[var(--tg-theme-section-bg-color,#ffffff)] rounded-xl border border-[var(--tg-theme-secondary-bg-color,#e2e8f0)] p-2 flex items-center justify-between gap-2.5 shadow-2xs hover:shadow-xs transition"
               >

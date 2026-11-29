@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, isValidElement } from 'react';
 import {
   calculateHeaderHeight,
   updateHeaderHeightCSS,
@@ -31,14 +31,14 @@ export function useHeaderHeight(targetOrOptions) {
   let externalRef = null;
   let selector = null;
 
-  if (targetOrOptions) {
+  if (targetOrOptions && !isValidElement(targetOrOptions)) {
     if (targetOrOptions.current !== undefined) {
       externalRef = targetOrOptions;
     } else if (typeof targetOrOptions === 'string') {
       selector = targetOrOptions;
     } else if (targetOrOptions.selector) {
       selector = targetOrOptions.selector;
-    } else if (targetOrOptions.ref) {
+    } else if (typeof targetOrOptions === 'object' && 'ref' in targetOrOptions && targetOrOptions.ref) {
       externalRef = targetOrOptions.ref;
     }
   }

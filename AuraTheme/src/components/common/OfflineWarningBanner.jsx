@@ -9,6 +9,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import { useNetworkStatus } from '../../contexts/NetworkStatusContext';
+import { useAdminTheme } from '../../hooks/useAdminTheme';
 
 const { Text } = Typography;
 
@@ -17,6 +18,8 @@ export default function OfflineWarningBanner({
   className = '',
   style = {},
 }) {
+  const adminTheme = useAdminTheme();
+  const isDark = Boolean(adminTheme?.isDark);
   const {
     isOnline,
     realOnline,
@@ -164,9 +167,9 @@ export default function OfflineWarningBanner({
               fontSize: 11,
               fontWeight: 700,
               borderRadius: 6,
-              background: '#ffffff',
+              background: isDark ? 'rgba(245, 158, 11, 0.18)' : '#ffffff',
               borderColor: '#f59e0b',
-              color: '#b45309',
+              color: isDark ? '#fbbf24' : '#b45309',
             }}
           >
             Exit Simulation
@@ -184,9 +187,9 @@ export default function OfflineWarningBanner({
             fontSize: 11.5,
             fontWeight: 700,
             borderRadius: 6,
-            background: '#ffffff',
+            background: isDark ? 'rgba(217, 119, 6, 0.22)' : '#ffffff',
             borderColor: '#d97706',
-            color: '#b45309',
+            color: isDark ? '#fcd34d' : '#b45309',
             boxShadow: '0 1px 2px rgba(0,0,0,0.06)',
           }}
         >

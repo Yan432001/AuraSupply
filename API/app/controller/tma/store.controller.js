@@ -1,22 +1,31 @@
 const { db } = require('../../config/utill/helper');
+const { isTelegramModuleActive } = require('../admin/adminModules.controller');
 
 const StoreController = {
   /**
-   * Get all stores for the Store Selection screen:
+   * Get all stores for the Telegram Mini App Store Selection screen:
    * Queries real aura_companies and counts aura_products
    */
   async getStores(req, res) {
     try {
+      const onlyTelegram = req.query.telegram === '1' || req.query.telegram === 'true';
+      const onlyEmenu = req.query.emenu === '1' || req.query.emenu === 'true';
+      const telegramModuleActive = await isTelegramModuleActive();
+
       const [rows] = await db.query(`
         SELECT 
           c.id, c.code, c.name, c.company, c.slug, c.store_slug, c.address,
           c.phone, c.email, c.city, c.country, c.logo, c.banner, c.theme_color,
           c.currency_code, c.currency_symbol, c.tagline, c.rating, c.reviews_count,
           c.operating_hours,
+          COALESCE(c.emenu_enabled, 0) AS emenu_enabled,
+          COALESCE(c.telegram_enabled, 1) AS telegram_enabled,
           COUNT(DISTINCT p.id) AS productsCount
         FROM aura_companies c
         LEFT JOIN aura_products p ON p.biller_id = c.id AND p.status = 1
         WHERE c.group_name = 'biller' AND c.group_id IS NULL
+        ${onlyTelegram ? 'AND COALESCE(c.telegram_enabled, 1) = 1' : ''}
+        ${onlyEmenu ? 'AND COALESCE(c.emenu_enabled, 0) = 1' : ''}
         GROUP BY c.id
         ORDER BY c.id ASC
       `);
@@ -45,13 +54,29 @@ const StoreController = {
           reviewsCount: parseInt(s.reviews_count) || 120,
           productsCount: parseInt(s.productsCount) || 0,
           categoriesCount: 4,
+          emenu_enabled: Boolean(Number(s.emenu_enabled)),
+          telegram_enabled: s.telegram_enabled === undefined ? true : Boolean(Number(s.telegram_enabled)),
           is_active: 1,
           is_open: true
         }));
-        return res.status(200).json({ success: true, status: true, data: stores, stores, shops: stores });
+        return res.status(200).json({
+          success: true,
+          status: true,
+          telegram_module_active: telegramModuleActive,
+          data: stores,
+          stores,
+          shops: stores
+        });
       }
 
-      return res.status(200).json({ success: true, status: true, data: [], stores: [], shops: [] });
+      return res.status(200).json({
+        success: true,
+        status: true,
+        telegram_module_active: telegramModuleActive,
+        data: [],
+        stores: [],
+        shops: []
+      });
     } catch (err) {
       console.warn('DB getStores error:', err.message);
       return res.status(500).json({ status: false, error: err.message, data: [], stores: [] });
@@ -62,13 +87,16 @@ const StoreController = {
     try {
       const { slug } = req.params;
       const isNumeric = /^\d+$/.test(slug);
+      const telegramModuleActive = await isTelegramModuleActive();
 
       const [storeRows] = await db.query(`
         SELECT 
           c.id, c.code, c.name, c.company, c.slug, c.store_slug, c.address,
           c.phone, c.email, c.city, c.country, c.logo, c.banner, c.theme_color,
           c.currency_code, c.currency_symbol, c.tagline, c.rating, c.reviews_count,
-          c.operating_hours
+          c.operating_hours,
+          COALESCE(c.emenu_enabled, 0) AS emenu_enabled,
+          COALESCE(c.telegram_enabled, 1) AS telegram_enabled
         FROM aura_companies c
         WHERE (${isNumeric ? 'c.id = ? OR c.slug = ? OR c.store_slug = ?' : 'c.slug = ? OR c.store_slug = ? OR c.id = ?'})
           AND c.group_name = 'biller' AND c.group_id IS NULL
@@ -97,6 +125,9 @@ const StoreController = {
           rating: parseFloat(s.rating) || 4.90,
           reviews: parseInt(s.reviews_count) || 120,
           operating_hours: s.operating_hours || '8:00 AM - 9:00 PM',
+          emenu_enabled: Boolean(Number(s.emenu_enabled)),
+          telegram_enabled: s.telegram_enabled === undefined ? true : Boolean(Number(s.telegram_enabled)),
+          telegram_module_active: telegramModuleActive,
           is_active: 1,
           is_open: true
         };

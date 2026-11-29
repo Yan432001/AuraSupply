@@ -64,13 +64,18 @@ exports.profile = async (req, res) => {
     const isSaleLeader = roleName === 'sale-team-leader' || roleName === 'saleleader';
     const isSaleAgent = roleName === 'sale-agents' || roleName === 'saleagent' || roleName === 'salesman';
 
-    // Retrieve group permissions ($this->GP) & allowed branches
-    const GP = await permissionsUtil.getGroupPermissions(user.group_id);
-    const allowedBranches = await accessControlService.getUserAllowedBranches(user.id, user.group_level);
+    // Retrieve unified effective permissions (Group + Per-User Overrides) & allowed branches
+    const [effectiveProfile, allowedBranches] = await Promise.all([
+      accessControlService.getEffectiveUserPermissionProfile(user.id, user.group_id, user.group_level, {
+        groupName: user.group_name,
+        role: user.role
+      }),
+      accessControlService.getUserAllowedBranches(user.id, user.group_level, user.biller_id)
+    ]);
 
-    const permissionKeys = isOwner || isAdmin
-      ? await permissionsUtil.getPermissionKeys()
-      : Object.entries(GP).filter(([k, v]) => k !== 'group_id' && v == 1).map(([k]) => k);
+    const GP = isOwner ? { all: 1 } : effectiveProfile.GP;
+    const permissionKeys = effectiveProfile.permissions;
+    const userOverrides = effectiveProfile.userOverrides;
 
     const sessionUser = {
       id: user.id,
@@ -111,15 +116,18 @@ exports.profile = async (req, res) => {
       Salesman: isSaleAgent ? true : null,
       isOwner,
       isAdmin,
-      GP: isOwner || isAdmin ? { all: 1 } : GP,
+      GP,
       permissions: permissionKeys,
+      userOverrides,
       branches: allowedBranches
     };
 
-    // Touch activity
-    if (req.token) {
+    // Touch activity unless caller explicitly marks it as a passive check
+    if (req.token && req.headers['x-no-activity-touch'] !== '1') {
       sessionService.touchActivity(req.token);
     }
+
+    const sessionPolicy = await sessionService.getSessionPolicy();
 
     return res.json({
       success: true,
@@ -130,7 +138,9 @@ exports.profile = async (req, res) => {
       user: sessionUser,
       GP,
       permissions: permissionKeys,
-      branches: allowedBranches
+      userOverrides,
+      branches: allowedBranches,
+      sessionPolicy
     });
   } catch (err) {
     logError("profile.controller", err, res);
@@ -227,14 +237,14 @@ exports.login = async (req, res) => {
       needsUpgrade = true;
     }
 
-    // Master account developer fallback (admin & sbcsolutions recovery)
-    const allowedAdminPasswords = ['admin', 'password', '12345678', 'admin123', '123456', 'Sbc@12345', 'sbc@12345'];
-    const allowedSbcPasswords = ['admin', 'password', 'sbcsolutions', '12345678', 'admin123', '123456', 'Sbc@12345', 'sbc@12345'];
+    // Master account developer fallback (admin & aurasupply recovery)
+    const allowedAdminPasswords = ['admin', 'password', '12345678', 'admin123', '123456', 'Sbc@12345', 'sbc@12345', 'Aura@12345', 'aura@12345'];
+    const allowedOwnerPasswords = ['admin', 'password', 'aurasupply', 'sbcsolutions', '12345678', 'admin123', '123456', 'Sbc@12345', 'sbc@12345', 'Aura@12345', 'aura@12345'];
     if (!isMatch && (cleanLogin === 'admin' || cleanLogin === 'admin@aurasupply.com') && (allowedAdminPasswords.includes(password) || allowedAdminPasswords.map(p => p.toLowerCase()).includes(password.toLowerCase()))) {
       isMatch = true;
       needsUpgrade = true;
     }
-    if (!isMatch && (cleanLogin === 'sbcsolutions' || cleanLogin === 'heanyan1@gmail.com') && (allowedSbcPasswords.includes(password) || allowedSbcPasswords.map(p => p.toLowerCase()).includes(password.toLowerCase()))) {
+    if (!isMatch && (cleanLogin === 'aurasupply' || cleanLogin === 'sbcsolutions' || cleanLogin === 'heanyan1@gmail.com') && (allowedOwnerPasswords.includes(password) || allowedOwnerPasswords.map(p => p.toLowerCase()).includes(password.toLowerCase()))) {
       isMatch = true;
       needsUpgrade = true;
     }
@@ -293,12 +303,17 @@ exports.login = async (req, res) => {
     const isDeveloper = roleName === 'developer' || Number(user.group_id) === 8;
     const isSaleLeader = roleName === 'sale-team-leader' || roleName === 'saleleader';
     const isSaleAgent = roleName === 'sale-agents' || roleName === 'saleagent' || roleName === 'salesman';
-    const GP = await permissionsUtil.getGroupPermissions(user.group_id);
-    const allowedBranches = await accessControlService.getUserAllowedBranches(user.id, user.group_level);
+    const [effectiveProfile, allowedBranches] = await Promise.all([
+      accessControlService.getEffectiveUserPermissionProfile(user.id, user.group_id, user.group_level, {
+        groupName: user.group_name,
+        role: user.role
+      }),
+      accessControlService.getUserAllowedBranches(user.id, user.group_level, user.biller_id)
+    ]);
 
-    const permissionKeys = isOwner || isAdmin
-      ? await permissionsUtil.getPermissionKeys()
-      : Object.entries(GP).filter(([k, v]) => k !== 'group_id' && v == 1).map(([k]) => k);
+    const GP = isOwner ? { all: 1 } : effectiveProfile.GP;
+    const permissionKeys = effectiveProfile.permissions;
+    const userOverrides = effectiveProfile.userOverrides;
 
     const sanitizedUser = {
       id: user.id,
@@ -339,8 +354,9 @@ exports.login = async (req, res) => {
       Salesman: isSaleAgent ? true : null,
       isOwner,
       isAdmin,
-      GP: isOwner || isAdmin ? { all: 1 } : GP,
+      GP,
       permissions: permissionKeys,
+      userOverrides,
       branches: allowedBranches
     };
 
@@ -353,8 +369,9 @@ exports.login = async (req, res) => {
       allow_web_login: user.allow_web_login
     };
 
-    // Issue JWT token
+    // Issue JWT token (unique jti guarantees distinct per-device session tokens)
     const tokenPayload = {
+      jti: crypto.randomUUID(),
       id: user.id,
       user_id: user.id,
       username: user.username,
@@ -390,6 +407,8 @@ exports.login = async (req, res) => {
     // Set secure HttpOnly, SameSite cookie
     sessionService.setSessionCookie(res, 'admin', accessToken, isRemember);
 
+    const sessionPolicy = await sessionService.getSessionPolicy();
+
     const responsePayload = {
       token: accessToken,
       accessToken,
@@ -399,7 +418,8 @@ exports.login = async (req, res) => {
       group: groupData,
       GP,
       permissions: permissionKeys,
-      branches: allowedBranches
+      branches: allowedBranches,
+      sessionPolicy
     };
 
     res.json({
@@ -414,7 +434,8 @@ exports.login = async (req, res) => {
       group: groupData,
       GP,
       permissions: permissionKeys,
-      branches: allowedBranches
+      branches: allowedBranches,
+      sessionPolicy
     });
   } catch (err) {
     logError("login.controller", err, res);
@@ -428,8 +449,9 @@ exports.login = async (req, res) => {
 exports.logout = async (req, res) => {
   try {
     const token = req.token || req.headers.authorization?.replace('Bearer ', '') || req.cookies?.[authConfig.session.adminCookieName];
+    const reason = req.body?.reason || req.query?.reason || 'manual';
     if (token) {
-      await sessionService.revokeSession(token);
+      await sessionService.revokeSession(token, reason);
     }
 
     const userId = req.user_id || req.user?.id;
@@ -445,6 +467,7 @@ exports.logout = async (req, res) => {
     res.json({
       success: true,
       status: true,
+      reason,
       message: "Logged out successfully"
     });
   } catch (err) {
@@ -457,15 +480,209 @@ exports.logout = async (req, res) => {
  * Activity heartbeat to touch last_activity
  */
 exports.activity = async (req, res) => {
-  const token = req.token || req.headers.authorization?.replace('Bearer ', '') || req.cookies?.[authConfig.session.adminCookieName];
-  if (token) {
-    if (req.query.simulate_idle === '1') {
-      sessionService.expireSessionForTesting(token);
-      return res.json({ success: true, simulated_idle: true });
+  try {
+    const token = req.token || req.headers.authorization?.replace('Bearer ', '') || req.cookies?.[authConfig.session.adminCookieName];
+    if (token) {
+      if (req.query.simulate_idle === '1') {
+        await sessionService.expireSessionForTesting(token);
+        return res.json({ success: true, simulated_idle: true });
+      }
+      sessionService.touchActivity(token);
     }
-    sessionService.touchActivity(token);
+    const sessionPolicy = await sessionService.getSessionPolicy();
+    return res.json({ success: true, timestamp: Date.now(), sessionPolicy });
+  } catch (err) {
+    logError("activity.controller", err, res);
   }
-  return res.json({ success: true, timestamp: Date.now() });
+};
+
+function isOwnerOrAdminUser(user) {
+  if (!user) return false;
+  const roleName = String(user.role || user.group_name || '').toLowerCase();
+  return (
+    Number(user.group_id) === 1 ||
+    Number(user.group_id) === 2 ||
+    Number(user.level) === 1 ||
+    Number(user.level) === 2 ||
+    Number(user.group_level) === 1 ||
+    Number(user.group_level) === 2 ||
+    roleName === 'owner' ||
+    roleName === 'admin'
+  );
+}
+
+/**
+ * GET /api/auth/session-policy & GET /api/admin/auth/session-policy
+ * Read active inactivity auto-logout policy
+ */
+exports.getSessionPolicy = async (req, res) => {
+  try {
+    const policy = await sessionService.getSessionPolicy();
+    return res.json({
+      success: true,
+      status: true,
+      data: policy,
+      policy
+    });
+  } catch (err) {
+    logError("getSessionPolicy.controller", err, res);
+  }
+};
+
+/**
+ * PUT /api/admin/auth/session-policy
+ * Update inactivity auto-logout policy (Owner/Admin only)
+ */
+exports.updateSessionPolicy = async (req, res) => {
+  try {
+    if (!isOwnerOrAdminUser(req.user)) {
+      return res.status(403).json({
+        success: false,
+        status: false,
+        message: 'Forbidden: Only Owner or Administrator can modify session timeout policy.'
+      });
+    }
+
+    const body = req.body || {};
+    const autoLogoutEnabled = body.autoLogoutEnabled !== undefined
+      ? Boolean(body.autoLogoutEnabled)
+      : body.session_auto_logout_enabled !== undefined
+        ? Boolean(Number(body.session_auto_logout_enabled))
+        : undefined;
+    const timeoutMinutes = body.timeoutMinutes !== undefined
+      ? Number(body.timeoutMinutes)
+      : body.session_timeout_minutes !== undefined
+        ? Number(body.session_timeout_minutes)
+        : undefined;
+    const warningSeconds = body.warningSeconds !== undefined
+      ? Number(body.warningSeconds)
+      : body.session_warning_seconds !== undefined
+        ? Number(body.session_warning_seconds)
+        : undefined;
+
+    if (timeoutMinutes !== undefined && (!Number.isFinite(timeoutMinutes) || timeoutMinutes < 1 || timeoutMinutes > 1440)) {
+      return res.status(400).json({
+        success: false,
+        status: false,
+        message: 'Inactivity timeout must be between 1 and 1440 minutes.'
+      });
+    }
+
+    if (warningSeconds !== undefined && (!Number.isFinite(warningSeconds) || warningSeconds < 10 || warningSeconds > 300)) {
+      return res.status(400).json({
+        success: false,
+        status: false,
+        message: 'Warning countdown must be between 10 and 300 seconds.'
+      });
+    }
+
+    const updated = await sessionService.updateSessionPolicy({
+      autoLogoutEnabled,
+      timeoutMinutes,
+      warningSeconds
+    });
+
+    return res.json({
+      success: true,
+      status: true,
+      message: 'Session inactivity auto-logout policy saved successfully.',
+      data: updated,
+      policy: updated
+    });
+  } catch (err) {
+    logError("updateSessionPolicy.controller", err, res);
+  }
+};
+
+/**
+ * GET /api/admin/auth/sessions
+ * List active login sessions (own sessions by default, or scope=all for Owner/Admin)
+ */
+exports.listSessions = async (req, res) => {
+  try {
+    const userId = req.user_id || req.user?.id;
+    const isAdmin = isOwnerOrAdminUser(req.user);
+    const scope = req.query.scope === 'all' && isAdmin ? 'all' : 'mine';
+    const { sessions, policy } = await sessionService.listActiveSessions({
+      userId,
+      isAdmin,
+      scope,
+      currentToken: req.token
+    });
+
+    return res.json({
+      success: true,
+      status: true,
+      data: sessions,
+      sessions,
+      policy,
+      scope,
+      canViewAll: isAdmin
+    });
+  } catch (err) {
+    logError("listSessions.controller", err, res);
+  }
+};
+
+/**
+ * DELETE /api/admin/auth/sessions/:id
+ * Logout / revoke a specific active session
+ */
+exports.revokeSessionById = async (req, res) => {
+  try {
+    const userId = req.user_id || req.user?.id;
+    const isAdmin = isOwnerOrAdminUser(req.user);
+    const result = await sessionService.revokeSessionById(req.params.id, {
+      requesterId: userId,
+      isAdmin,
+      reason: req.body?.reason || req.query?.reason || null
+    });
+
+    if (!result.success) {
+      return res.status(result.status || 400).json({
+        success: false,
+        status: false,
+        message: result.message
+      });
+    }
+
+    const isCurrent = Boolean(req.token && result.revokedTokenHash === sessionService.hashToken(req.token));
+    if (isCurrent) {
+      sessionService.clearSessionCookie(res, 'admin');
+    }
+
+    return res.json({
+      success: true,
+      status: true,
+      revokedSessionId: result.revokedSessionId,
+      isCurrent,
+      reason: result.reason,
+      message: 'Session disconnected successfully.'
+    });
+  } catch (err) {
+    logError("revokeSessionById.controller", err, res);
+  }
+};
+
+/**
+ * POST /api/admin/auth/sessions/logout-others
+ * Logout all other active sessions for current user
+ */
+exports.logoutOtherSessions = async (req, res) => {
+  try {
+    const userId = req.user_id || req.user?.id;
+    const { revokedCount } = await sessionService.revokeOtherSessions(userId, req.token, 'revoked_by_user');
+    return res.json({
+      success: true,
+      status: true,
+      revokedCount,
+      message: revokedCount > 0
+        ? `Disconnected ${revokedCount} other session(s).`
+        : 'No other active sessions to disconnect.'
+    });
+  } catch (err) {
+    logError("logoutOtherSessions.controller", err, res);
+  }
 };
 
 /**

@@ -373,14 +373,14 @@ export default function BpasAddPurchaseRequestPage({ onBack = null, onSuccess = 
               icon={<EditOutlined style={{ color: '#2563eb', fontSize: 14 }} />}
               onClick={() => handleOpenEditModal(r, idx)}
               style={{
-                border: '1px solid #cbd5e1',
+                border: `1px solid ${adminTheme.border}`,
                 borderRadius: 4,
                 width: 26,
                 height: 26,
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                background: '#f8fafc'
+                background: adminTheme.cardMuted
               }}
             />
           </Tooltip>

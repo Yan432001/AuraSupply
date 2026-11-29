@@ -28,12 +28,14 @@ exports.getSales = async (req, res) => {
       limit = 20
     } = req.query;
 
+    const scopedIds = req.storeScope?.effectiveBillerIds ?? null;
     const result = await SalesModel.getSales({
       search,
       sale_status,
       payment_status,
       customer_id,
-      biller_id,
+      biller_id: scopedIds ? null : biller_id,
+      biller_ids: scopedIds,
       warehouse_id,
       pos_type,
       start_date,
@@ -109,6 +111,10 @@ exports.createSale = async (req, res) => {
         status: false,
         message: 'A sale invoice must contain at least one product item.'
       });
+    }
+
+    if (!saleData.biller_id && req.storeScope?.activeBillerId) {
+      saleData.biller_id = req.storeScope.activeBillerId;
     }
 
     const newSale = await SalesModel.createSale(saleData, items, payment, req.user || {});

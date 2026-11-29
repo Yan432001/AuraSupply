@@ -7,31 +7,11 @@ class Permissions {
         this.usersTable = `${DB_PREFIX}users`;
     }
 
-    // Check if user has specific permission (Owner and Admin bypass all checks)
+    // Check if user has specific permission (delegates to unified accessControlService: Owner -> Per-User Override -> Group)
     async hasPermission(userId, permissionKey) {
         try {
-            const [users] = await db.query(
-                `SELECT u.group_id, g.name AS role, g.level 
-                 FROM ${this.usersTable} u 
-                 JOIN ${this.groupsTable} g ON g.id = u.group_id 
-                 WHERE u.id = ? LIMIT 1`,
-                [userId]
-            );
-
-            if (!users || users.length === 0) return false;
-            const u = users[0];
-
-            // Owner (level 1 or role 'owner') and Admin (level 2 or role 'admin') have full access
-            if (u.level === 1 || u.level === 2 || u.role === 'owner' || u.role === 'admin' || u.group_id === 1) {
-                return true;
-            }
-
-            // Check specific permission column in aura_permissions
-            const cleanKey = permissionKey.replace(/[^a-zA-Z0-9_\-]/g, '');
-            const sql = `SELECT \`${cleanKey}\` AS allowed FROM ${this.table} WHERE group_id = ? LIMIT 1`;
-            const [rows] = await db.query(sql, [u.group_id]);
-
-            return rows && rows.length > 0 && Number(rows[0].allowed) === 1;
+            const accessControlService = require("../../services/accessControl.service");
+            return await accessControlService.userCan(userId, permissionKey);
         } catch (error) {
             console.error(`[Permissions.hasPermission error for user ${userId}, key ${permissionKey}]:`, error.message);
             return false;

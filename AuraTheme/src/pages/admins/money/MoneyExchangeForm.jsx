@@ -37,6 +37,7 @@ import axios from 'axios';
 import { useAdminTheme } from '../../../hooks/useAdminTheme';
 import { useTranslation } from '../../../contexts/LanguageContext';
 import MoneyModuleNav from './MoneyModuleNav';
+import AuraAssetUploader from '../../../components/common/AuraAssetUploader';
 
 const { Title, Text } = Typography;
 const { Option } = Select;
@@ -1456,14 +1457,19 @@ const MoneyExchangeForm = ({ mode = 'create', exchangeId = null }) => {
             <Divider style={{ margin: '14px 0' }} />
 
             <Row gutter={16}>
-              <Col xs={24} md={12}>
+              <Col xs={24} md={8}>
                 <Form.Item name="note" label={t('exchange_note', 'Customer Receipt Note')}>
                   <TextArea rows={3} placeholder="Customer receipt remarks or serial numbers..." />
                 </Form.Item>
               </Col>
-              <Col xs={24} md={12}>
+              <Col xs={24} md={8}>
                 <Form.Item name="staff_note" label={t('staff_note', 'Internal Teller Note')}>
                   <TextArea rows={3} placeholder="Internal audit remarks..." />
+                </Form.Item>
+              </Col>
+              <Col xs={24} md={8}>
+                <Form.Item name="attachment" label={t('documentary_attachment', 'Documentary / Slip Attachment (assets/files/documents)')}>
+                  <AuraAssetUploader section="document" folder="files/documents" mode="document" compact />
                 </Form.Item>
               </Col>
             </Row>
